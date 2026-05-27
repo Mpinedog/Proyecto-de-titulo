@@ -1,26 +1,97 @@
-@import "tailwindcss";
-
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --app-surface: #ffffff;
+  --app-primary: #5f8bff;
+  --app-border: #e7ecf5;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
+html,
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  min-height: 100%;
+}
+
+.app-body {
+  background: linear-gradient(180deg, #f8fbff 0%, #f4f6fb 100%);
+  color: #1f2937;
+  font-family: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.app-shell {
+  min-height: 100vh;
+}
+
+.app-navbar {
+  background: rgba(255, 255, 255, 0.85);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--app-border);
+}
+
+.app-card {
+  border: 1px solid var(--app-border);
+  border-radius: 1rem;
+  background-color: var(--app-surface);
+  box-shadow: 0 8px 20px rgba(33, 60, 115, 0.06);
+}
+
+.app-stat {
+  border-left: 4px solid var(--app-primary);
+}
+
+.app-title-gradient {
+  background: linear-gradient(90deg, #567dff 0%, #7aa2ff 60%, #8bb8ff 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.app-section-title {
+  font-weight: 700;
+  color: #25324a;
+}
+
+.app-soft-badge {
+  border-radius: 999px;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.app-hero {
+  background: radial-gradient(circle at 20% 20%, #e9f1ff 0%, #f8fbff 45%, #f4f7ff 100%);
+  border: 1px solid var(--app-border);
+  border-radius: 1.25rem;
+}
+
+.sidebar-link {
+  border-radius: 0.75rem;
+  color: #3c4b68;
+}
+
+.sidebar-link:hover,
+.sidebar-link.active {
+  background: #edf2ff;
+  color: #2849a8;
+}
+
+.sidebar-toggle {
+  top: 84px;
+  right: 16px;
+  z-index: 1030;
+}
+
+.app-sidebar {
+  width: 260px;
+  min-height: calc(100vh - 72px);
+}
+
+.table thead th {
+  color: #475569;
+  font-weight: 600;
+  border-bottom-width: 1px;
+  border-color: var(--app-border);
+}
+
+.table tbody td {
+  border-color: var(--app-border);
+  vertical-align: middle;
 }

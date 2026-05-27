@@ -1,0 +1,45 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Course {
+  id          String       @id @default(cuid())
+  name        String
+  createdAt   DateTime     @default(now())
+  evaluations Evaluation[]
+  records     OcrRecord[]
+}
+
+model Evaluation {
+  id        String      @id @default(cuid())
+  courseId  String
+  name      String
+  createdAt DateTime    @default(now())
+  course    Course      @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  records   OcrRecord[]
+
+  @@index([courseId])
+}
+
+model OcrRecord {
+  id           String     @id @default(cuid())
+  courseId     String
+  evaluationId String
+  apellido     String
+  nombre       String
+  fileName     String
+  textoExtraido String
+  createdAt    DateTime   @default(now())
+
+  course       Course     @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  evaluation   Evaluation @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+
+  @@index([courseId])
+  @@index([evaluationId])
+  @@unique([evaluationId, fileName])
+}
