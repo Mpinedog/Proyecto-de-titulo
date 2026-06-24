@@ -1,8 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
   reactCompiler: true,
+  serverExternalPackages: ["@prisma/client", ".prisma/client", "@anthropic-ai/sdk"],
 };
 
 export default nextConfig;

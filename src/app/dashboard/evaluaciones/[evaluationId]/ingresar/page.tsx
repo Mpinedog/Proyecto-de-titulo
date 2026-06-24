@@ -1,0 +1,455 @@
+"use client";
+import { use, useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { ArrowLeft, Upload, X, CheckCircle, AlertCircle, FolderOpen, FileText, ImageIcon } from "lucide-react";
+import { Card } from "@/components/common";
+
+type Student = { id: string; name: string; email: string };
+type Enrollment = { id: string; student: Student };
+type Evaluation = {
+    id: string;
+    title: string;
+    course: { id: string; name: string; enrollments: Enrollment[] };
+};
+
+type MatchLevel = "rut" | "high" | "low" | "none";
+type FileEntry = {
+    id: string;
+    file: File;
+    previewUrl: string | null;
+    studentId: string | null;
+    matchLevel: MatchLevel;
+    status: "pending" | "uploading" | "success" | "error";
+    message: string;
+};
+
+// ─── Matching logic ───────────────────────────────────────────────────────────
+
+// Canonical normalization applied to BOTH stored names and filenames.
+// Strips accents, lowercases, keeps only letters/digits/spaces.
+// Mirrors the normalization used at import time so word sets align.
+function norm(s: string): string {
+    return s
+        .normalize("NFD")
+        .replace(/[̀-ͯ]/g, "")   // combining diacritics → gone (á→a, ñ→n)
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, " ")       // slash, dash, dot, etc. → space
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
+// Split CamelCase tokens before normalization: BalbiCapellaro → Balbi Capellaro
+function splitCamelCase(s: string): string {
+    return s.replace(/([a-z])([A-Z])/g, "$1 $2");
+}
+
+// Tokenize a name or filename to a comparable word set
+function tokenize(s: string): Set<string> {
+    return new Set(
+        norm(splitCamelCase(s).replace(/[_\-]/g, " "))
+            .split(/\s+/)
+            .filter((w) => w.length >= 2),
+    );
+}
+
+function matchStudent(filename: string, students: Student[]): { student: Student | null; level: MatchLevel } {
+    if (students.length === 0) return { student: null, level: "none" };
+
+    const base = filename.replace(/\.[^.]+$/, "");
+
+    // 1. RUT match — strip dots so "22.544.731-4" and "22544731-4" both work
+    const rutBase = base.replace(/\./g, "");
+    const rutMatch = rutBase.match(/\b(\d{7,8})-?([\dkK])\b/);
+    if (rutMatch) {
+        const rutKey = `${rutMatch[1]}-${rutMatch[2].toLowerCase()}`;
+        const found = students.find((s) => s.email.startsWith(rutKey));
+        if (found) return { student: found, level: "rut" };
+    }
+
+    // 2a. Word overlap — works for CamelCase / underscore / space separated filenames
+    const fileWords = tokenize(base);
+
+    // 2b. Substring search — works for fully-concatenated lowercase filenames
+    //     e.g. "balbicapellaroclementeandres" contains "balbi", "capellaro", "clemente"
+    //     Use words >= 4 chars to keep false-positive rate low
+    const fileFlat = norm(base.replace(/[_\-]/g, ""));
+
+    let best: Student | null = null;
+    let bestScore = 0;
+
+    for (const student of students) {
+        const nameWords = [...tokenize(student.name)];
+
+        const wordScore = nameWords.filter((w) => fileWords.has(w)).length / Math.max(nameWords.length, 1);
+
+        const substrHits = nameWords.filter((w) => w.length >= 4 && fileFlat.includes(w)).length;
+        const substrScore = substrHits / Math.max(nameWords.length, 1);
+
+        const score = Math.max(wordScore, substrScore);
+        if (score > bestScore) {
+            bestScore = score;
+            best = student;
+        }
+    }
+
+    if (bestScore >= 0.6) return { student: best, level: "high" };
+    if (bestScore >= 0.3) return { student: best, level: "low" };
+    return { student: null, level: "none" };
+}
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function isImage(file: File): boolean {
+    return /^image\//i.test(file.type) || /\.(jpg|jpeg|png|webp|gif)$/i.test(file.name);
+}
+
+function makeEntry(file: File, students: Student[]): FileEntry {
+    const { student, level } = matchStudent(file.name, students);
+    return {
+        id: `${file.name}-${file.size}-${Date.now()}`,
+        file,
+        previewUrl: isImage(file) ? URL.createObjectURL(file) : null,
+        studentId: student?.id ?? null,
+        matchLevel: level,
+        status: "pending",
+        message: "",
+    };
+}
+
+const MATCH_BADGE: Record<MatchLevel, { label: string; cls: string }> = {
+    rut:  { label: "RUT",       cls: "bg-success-subtle text-success" },
+    high: { label: "Nombre",    cls: "bg-success-subtle text-success" },
+    low:  { label: "Probable",  cls: "bg-warning-subtle text-warning" },
+    none: { label: "Sin match", cls: "bg-danger-subtle text-danger" },
+};
+
+// ─── Page ─────────────────────────────────────────────────────────────────────
+
+export default function IngresarPage({ params }: { params: Promise<{ evaluationId: string }> }) {
+    const { evaluationId } = use(params);
+    const [evaluation, setEvaluation] = useState<Evaluation | null>(null);
+    const [loading, setLoading] = useState(true);
+    const [files, setFiles] = useState<FileEntry[]>([]);
+    const [dragging, setDragging] = useState(false);
+    const [uploading, setUploading] = useState(false);
+
+    const inputFilesRef = useRef<HTMLInputElement>(null);
+    const inputFolderRef = useRef<HTMLInputElement>(null);
+
+    // Attach webkitdirectory to folder input via ref (not a standard React prop)
+    useEffect(() => {
+        if (inputFolderRef.current) {
+            inputFolderRef.current.setAttribute("webkitdirectory", "");
+        }
+    }, []);
+
+    useEffect(() => {
+        fetch(`/api/evaluations/${evaluationId}`)
+            .then((r) => r.json())
+            .then((d: { success: boolean; evaluation?: Evaluation }) => {
+                if (d.success && d.evaluation) setEvaluation(d.evaluation);
+                setLoading(false);
+            })
+            .catch(() => setLoading(false));
+    }, [evaluationId]);
+
+    const students: Student[] = (evaluation?.course.enrollments ?? []).map((e) => e.student);
+
+    const addFiles = useCallback((incoming: FileList | File[]) => {
+        const accepted = Array.from(incoming).filter((f) => {
+            const ext = f.name.split(".").pop()?.toLowerCase() ?? "";
+            return ["jpg", "jpeg", "png", "webp", "pdf"].includes(ext);
+        });
+        setFiles((prev) => {
+            const existingIds = new Set(prev.map((e) => `${e.file.name}-${e.file.size}`));
+            const fresh = accepted
+                .filter((f) => !existingIds.has(`${f.name}-${f.size}`))
+                .map((f) => makeEntry(f, students));
+            return [...prev, ...fresh];
+        });
+    }, [students]);
+
+    function handleDrop(e: React.DragEvent) {
+        e.preventDefault();
+        setDragging(false);
+        if (e.dataTransfer.files.length > 0) addFiles(e.dataTransfer.files);
+    }
+
+    function removeFile(id: string) {
+        setFiles((prev) => {
+            const entry = prev.find((f) => f.id === id);
+            if (entry?.previewUrl) URL.revokeObjectURL(entry.previewUrl);
+            return prev.filter((f) => f.id !== id);
+        });
+    }
+
+    function updateStudent(id: string, studentId: string) {
+        setFiles((prev) => prev.map((f) => f.id === id ? { ...f, studentId: studentId || null } : f));
+    }
+
+    const uploadOne = useCallback(async (entry: FileEntry): Promise<FileEntry> => {
+        if (!entry.studentId) {
+            return { ...entry, status: "error", message: "Sin alumno asignado" };
+        }
+
+        // 1. Upload the actual file to /public/uploads/[evaluationId]/
+        const form = new FormData();
+        form.append("file", entry.file);
+        form.append("evaluationId", evaluationId);
+        const uploadRes = await fetch("/api/upload", { method: "POST", body: form });
+        const uploadData = await uploadRes.json() as { success: boolean; url?: string; error?: string };
+        if (!uploadData.success) {
+            return { ...entry, status: "error", message: uploadData.error ?? "Error al subir archivo" };
+        }
+
+        // 2. Register the submission with the saved file URL
+        const res = await fetch("/api/records/batch", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                assessmentId: evaluationId,
+                records: [{
+                    studentId: entry.studentId,
+                    fileName: uploadData.url,
+                    textoExtraido: `Archivo subido: ${entry.file.name} (${(entry.file.size / 1024).toFixed(1)} KB)`,
+                }],
+            }),
+        });
+        const data = await res.json() as { success: boolean; error?: string };
+        return data.success
+            ? { ...entry, status: "success", message: "Ingresado" }
+            : { ...entry, status: "error", message: data.error ?? "Error" };
+    }, [evaluationId]);
+
+    async function handleUploadAll() {
+        const pending = files.filter((f) => f.status === "pending");
+        if (pending.length === 0) return;
+        setUploading(true);
+        for (const entry of pending) {
+            setFiles((prev) => prev.map((f) => f.id === entry.id ? { ...f, status: "uploading" } : f));
+            const result = await uploadOne(entry);
+            setFiles((prev) => prev.map((f) => f.id === entry.id ? result : f));
+        }
+        setUploading(false);
+    }
+
+    if (loading) return <div className="d-flex justify-content-center py-5"><div className="spinner-border text-primary" role="status" /></div>;
+
+    const pending = files.filter((f) => f.status === "pending");
+    const succeeded = files.filter((f) => f.status === "success");
+    const unmatched = pending.filter((f) => !f.studentId);
+    const allDone = files.length > 0 && succeeded.length === files.length;
+
+    return (
+        <div className="container-fluid px-0">
+            <Link href={`/dashboard/evaluaciones/${evaluationId}`} className="btn btn-link text-decoration-none ps-0 mb-2 d-inline-flex align-items-center gap-2">
+                <ArrowLeft size={16} /> {evaluation?.title ?? "Evaluación"}
+            </Link>
+
+            <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-start gap-3 mb-4">
+                <div>
+                    <h1 className="h2 fw-bold mb-1">Ingresar Exámenes</h1>
+                    <p className="text-secondary mb-0">
+                        {evaluation?.course.name} — {evaluation?.title}
+                        {students.length > 0 && <span className="ms-2 badge text-bg-secondary">{students.length} alumnos inscritos</span>}
+                    </p>
+                </div>
+                {files.length > 0 && pending.length > 0 && (
+                    <button
+                        type="button"
+                        className="btn btn-primary d-flex align-items-center gap-2"
+                        disabled={uploading}
+                        onClick={() => void handleUploadAll()}
+                    >
+                        {uploading
+                            ? <><span className="spinner-border spinner-border-sm" role="status" /> Subiendo...</>
+                            : <><Upload size={15} /> Ingresar {pending.length} examen{pending.length !== 1 ? "es" : ""}</>
+                        }
+                    </button>
+                )}
+            </div>
+
+            {/* Drop zone */}
+            <Card className="border-0 mb-4">
+                <div
+                    onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+                    onDragLeave={() => setDragging(false)}
+                    onDrop={handleDrop}
+                    className={`import-drop-zone rounded-3 border d-flex flex-column align-items-center justify-content-center py-5 px-3 text-center ${dragging ? "border-primary bg-primary-subtle" : ""}`}
+                    role="presentation"
+                >
+                    <Upload size={36} className={`mb-3 ${dragging ? "text-primary" : "text-secondary"}`} />
+                    <p className="fw-medium mb-1">{dragging ? "Suelta aquí" : "Arrastra imágenes o una carpeta aquí"}</p>
+                    <p className="text-secondary small mb-3">JPG · PNG · PDF — el nombre del archivo identifica al alumno</p>
+                    <div className="d-flex gap-2">
+                        <button type="button" className="btn btn-outline-primary btn-sm d-flex align-items-center gap-2" onClick={() => inputFilesRef.current?.click()}>
+                            <FileText size={14} /> Seleccionar archivos
+                        </button>
+                        <button type="button" className="btn btn-outline-secondary btn-sm d-flex align-items-center gap-2" onClick={() => inputFolderRef.current?.click()}>
+                            <FolderOpen size={14} /> Seleccionar carpeta
+                        </button>
+                    </div>
+                </div>
+
+                <input
+                    ref={inputFilesRef}
+                    type="file"
+                    multiple
+                    accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx"
+                    className="d-none"
+                    aria-label="Seleccionar archivos de exámenes"
+                    onChange={(e) => { if (e.target.files) { addFiles(e.target.files); e.target.value = ""; } }}
+                />
+                <input
+                    ref={inputFolderRef}
+                    type="file"
+                    multiple
+                    accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx"
+                    className="d-none"
+                    aria-label="Seleccionar carpeta de exámenes"
+                    onChange={(e) => { if (e.target.files) { addFiles(e.target.files); e.target.value = ""; } }}
+                />
+            </Card>
+
+            {/* Summary bar */}
+            {files.length > 0 && !allDone && (
+                <div className="d-flex align-items-center gap-3 mb-3 small">
+                    <span className="text-secondary">{files.length} archivo{files.length !== 1 ? "s" : ""}</span>
+                    <span className="text-success fw-semibold">
+                        <CheckCircle size={13} className="me-1" />
+                        {pending.filter((f) => !!f.studentId).length} identificados
+                    </span>
+                    {unmatched.length > 0 && (
+                        <span className="text-danger fw-semibold">
+                            <AlertCircle size={13} className="me-1" />
+                            {unmatched.length} sin asignar
+                        </span>
+                    )}
+                    {succeeded.length > 0 && (
+                        <span className="text-secondary">{succeeded.length} ingresados</span>
+                    )}
+                </div>
+            )}
+
+            {/* File table */}
+            {files.length > 0 && (
+                <Card className="border-0">
+                    {allDone ? (
+                        <div className="text-center py-4">
+                            <CheckCircle size={48} className="text-success mb-3" />
+                            <h3 className="h5 fw-semibold mb-1">¡Listo!</h3>
+                            <p className="text-secondary mb-3">{succeeded.length} examen{succeeded.length !== 1 ? "es" : ""} ingresado{succeeded.length !== 1 ? "s" : ""} correctamente.</p>
+                            <Link href={`/dashboard/evaluaciones/${evaluationId}`} className="btn btn-success d-inline-flex align-items-center gap-2">
+                                <CheckCircle size={16} /> Ver evaluación
+                            </Link>
+                        </div>
+                    ) : (
+                        <div className="table-responsive">
+                            <table className="table align-middle mb-0">
+                                <thead>
+                                    <tr>
+                                        <th className="ingresar-th-thumb"><span className="visually-hidden">Vista previa</span></th>
+                                        <th>Archivo</th>
+                                        <th>Alumno</th>
+                                        <th className="text-center">Match</th>
+                                        <th className="text-center">Estado</th>
+                                        <th><span className="visually-hidden">Quitar</span></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {files.map((entry) => (
+                                        <tr key={entry.id}>
+                                            {/* Thumbnail */}
+                                            <td className="p-1">
+                                                {entry.previewUrl ? (
+                                                    // eslint-disable-next-line @next/next/no-img-element
+                                                    <img
+                                                        src={entry.previewUrl}
+                                                        alt=""
+                                                        className="rounded ingresar-thumb-img"
+                                                    />
+                                                ) : (
+                                                    <div className="d-flex align-items-center justify-content-center rounded bg-secondary-subtle ingresar-thumb-placeholder">
+                                                        <ImageIcon size={18} className="text-secondary" />
+                                                    </div>
+                                                )}
+                                            </td>
+
+                                            {/* Filename */}
+                                            <td>
+                                                <span className="small text-truncate d-block ingresar-filename">
+                                                    {entry.file.name}
+                                                </span>
+                                                <span className="text-secondary ingresar-filesize">
+                                                    {(entry.file.size / 1024).toFixed(0)} KB
+                                                </span>
+                                            </td>
+
+                                            {/* Student selector */}
+                                            <td className="ingresar-student-col">
+                                                {entry.status === "pending" ? (
+                                                    <select
+                                                        className="form-select form-select-sm"
+                                                        value={entry.studentId ?? ""}
+                                                        onChange={(e) => updateStudent(entry.id, e.target.value)}
+                                                        aria-label={`Alumno para ${entry.file.name}`}
+                                                    >
+                                                        <option value="">— Sin asignar —</option>
+                                                        {students.map((s) => (
+                                                            <option key={s.id} value={s.id}>{s.name}</option>
+                                                        ))}
+                                                    </select>
+                                                ) : (
+                                                    <span className="small">
+                                                        {students.find((s) => s.id === entry.studentId)?.name ?? "—"}
+                                                    </span>
+                                                )}
+                                            </td>
+
+                                            {/* Match badge */}
+                                            <td className="text-center">
+                                                <span className={`app-soft-badge ${MATCH_BADGE[entry.matchLevel].cls}`}>
+                                                    {MATCH_BADGE[entry.matchLevel].label}
+                                                </span>
+                                            </td>
+
+                                            {/* Status */}
+                                            <td className="text-center">
+                                                {entry.status === "pending" && (
+                                                    entry.studentId
+                                                        ? <span className="badge text-bg-secondary">Pendiente</span>
+                                                        : <span className="badge text-bg-danger">Sin alumno</span>
+                                                )}
+                                                {entry.status === "uploading" && <span className="spinner-border spinner-border-sm text-primary" role="status" />}
+                                                {entry.status === "success" && <CheckCircle size={16} className="text-success" />}
+                                                {entry.status === "error" && (
+                                                    <span className="d-flex align-items-center gap-1 text-danger small justify-content-center">
+                                                        <AlertCircle size={14} /> {entry.message}
+                                                    </span>
+                                                )}
+                                            </td>
+
+                                            {/* Remove */}
+                                            <td>
+                                                {entry.status === "pending" && (
+                                                    <button
+                                                        type="button"
+                                                        className="btn btn-sm btn-outline-danger"
+                                                        onClick={() => removeFile(entry.id)}
+                                                        aria-label={`Quitar ${entry.file.name}`}
+                                                    >
+                                                        <X size={13} />
+                                                    </button>
+                                                )}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </Card>
+            )}
+        </div>
+    );
+}

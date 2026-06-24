@@ -5,12 +5,17 @@ export async function GET(request: NextRequest) {
     try {
         const courseId = request.nextUrl.searchParams.get("courseId");
 
-        const evaluations = await prisma.evaluation.findMany({
+        const assessments = await prisma.assessment.findMany({
             where: courseId ? { courseId } : undefined,
-            orderBy: { createdAt: "asc" },
+            include: {
+                _count: {
+                    select: { submissions: true, rubricCriteria: true },
+                },
+            },
+            orderBy: { title: "asc" },
         });
 
-        return NextResponse.json({ success: true, evaluations });
+        return NextResponse.json({ success: true, evaluations: assessments });
     } catch {
         return NextResponse.json({ success: false, error: "Error al listar evaluaciones" }, { status: 500 });
     }
@@ -20,24 +25,23 @@ export async function POST(request: NextRequest) {
     try {
         const body = await request.json();
         const courseId = (body?.courseId ?? "").toString();
-        const name = (body?.name ?? "").toString().trim();
+        const title = (body?.title ?? body?.name ?? "").toString().trim();
+        const description = (body?.description ?? "").toString().trim() || null;
+        const maxTotalScore = body?.maxTotalScore != null ? Number(body.maxTotalScore) : 100;
 
-        if (!courseId || !name) {
+        if (!courseId || !title) {
             return NextResponse.json(
-                { success: false, error: "courseId y nombre de evaluacion son requeridos" },
+                { success: false, error: "courseId y título de evaluación son requeridos" },
                 { status: 400 },
             );
         }
 
-        const evaluation = await prisma.evaluation.create({
-            data: {
-                courseId,
-                name,
-            },
+        const assessment = await prisma.assessment.create({
+            data: { courseId, title, description, maxTotalScore },
         });
 
-        return NextResponse.json({ success: true, evaluation }, { status: 201 });
+        return NextResponse.json({ success: true, evaluation: assessment }, { status: 201 });
     } catch {
-        return NextResponse.json({ success: false, error: "Error al crear evaluacion" }, { status: 500 });
+        return NextResponse.json({ success: false, error: "Error al crear evaluación" }, { status: 500 });
     }
 }

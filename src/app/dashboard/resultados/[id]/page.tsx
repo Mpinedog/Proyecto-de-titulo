@@ -1,32 +1,66 @@
+export const dynamic = "force-dynamic";
+
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Download, Flag } from "lucide-react";
+import { ArrowLeft, Download, Flag, FileText } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { Card, Button } from "@/components/common";
-import { formatStudentName, getExamStatus, parseAnswers, parseGeneralFeedback, parsePercentage, parseScore, type DashboardRecord } from "@/lib/dashboard-data";
+import {
+    formatStudentName,
+    getExamStatus,
+    parseAnswers,
+    parseGeneralFeedback,
+    parseNote,
+    parsePercentage,
+    parseScore,
+    type DashboardRecord,
+} from "@/lib/dashboard-data";
 
 function statusTone(status: string) {
     return status === "Correcta" ? "bg-success-subtle text-success" : "bg-warning-subtle text-warning";
 }
 
-export default async function ResultadoDetallePage({ params }: { params: { id: string } }) {
-    const record = (await prisma.ocrRecord.findUnique({
-        where: { id: params.id },
+function gradingStatusLabel(status: string) {
+    const labels: Record<string, string> = {
+        PENDING: "Pendiente",
+        AI_GRADED: "Calificado IA",
+        HUMAN_AUDITED: "Auditado",
+        PUBLISHED: "Publicado",
+    };
+    return labels[status] ?? status;
+}
+
+export default async function ResultadoDetallePage({ params }: { params: Promise<{ id: string }> }) {
+    const { id } = await params;
+
+    const submission = await prisma.submission.findUnique({
+        where: { id },
         include: {
-            course: true,
-            evaluation: true,
+            student: { select: { id: true, name: true, email: true } },
+            assessment: { include: { course: { select: { id: true, name: true } } } },
+            grading: {
+                include: {
+                    gradingDetails: {
+                        include: {
+                            rubricCriteria: { select: { id: true, name: true, maxScore: true } },
+                        },
+                    },
+                },
+            },
         },
-    })) as DashboardRecord | null;
+    });
 
-    if (!record) {
-        notFound();
-    }
+    if (!submission) notFound();
 
-    const score = parseScore(record.textoExtraido);
-    const percentage = parsePercentage(record.textoExtraido);
-    const answers = parseAnswers(record.textoExtraido);
-    const feedback = parseGeneralFeedback(record.textoExtraido);
-    const status = getExamStatus(record.textoExtraido);
+    const record = submission as unknown as DashboardRecord;
+
+    const score = parseScore(record);
+    const percentage = parsePercentage(record);
+    const note = parseNote(record);
+    const answers = parseAnswers(record);
+    const feedback = parseGeneralFeedback(record);
+    const status = getExamStatus(record);
+    const maxScore = submission.assessment ? Number(submission.assessment.maxTotalScore) : 100;
 
     return (
         <div className="container-fluid px-0">
@@ -38,50 +72,113 @@ export default async function ResultadoDetallePage({ params }: { params: { id: s
                 <div className="d-flex flex-column flex-md-row justify-content-between gap-3">
                     <div>
                         <h1 className="h3 fw-bold mb-1">{formatStudentName(record)}</h1>
-                        <p className="text-secondary mb-0">{record.course.name} - {record.evaluation.name}</p>
-                        <small className="text-secondary">Registro #{record.id}</small>
+                        <p className="text-secondary mb-0">
+                            {submission.assessment?.course?.name} — {submission.assessment?.title}
+                        </p>
+                        <small className="text-secondary">
+                            {submission.grading && (
+                                <span className="app-soft-badge bg-info-subtle text-info me-2">
+                                    {gradingStatusLabel(submission.grading.status)}
+                                </span>
+                            )}
+                            ID: {submission.id.slice(0, 8)}
+                        </small>
                     </div>
                     <div className="d-flex gap-2">
-                        <Button variant="secondary"><Download size={16} /> Descargar</Button>
+                        {submission.fileUrl ? (
+                            <a href={submission.fileUrl} download={submission.fileUrl.split("/").pop()} className="btn btn-secondary d-inline-flex align-items-center gap-2">
+                                <Download size={16} /> Descargar
+                            </a>
+                        ) : (
+                            <Button variant="secondary" disabled><Download size={16} /> Descargar</Button>
+                        )}
                         <Button variant="outlined"><Flag size={16} /> Reportar</Button>
                     </div>
                 </div>
             </Card>
 
             <div className="row g-3 mb-3">
-                <div className="col-md-4"><Card className="border-0"><div className="small text-secondary">Puntaje</div><div className="h3 fw-bold mb-0">{score === null ? "Pendiente" : `${score}/100`}</div></Card></div>
-                <div className="col-md-4"><Card className="border-0"><div className="small text-secondary">Porcentaje</div><div className="h3 fw-bold mb-0">{percentage === null ? "Pendiente" : `${percentage}%`}</div></Card></div>
-                <div className="col-md-4"><Card className="border-0"><div className="small text-secondary">Estado</div><div className="h3 fw-bold mb-0">{status}</div></Card></div>
+                <div className="col-md-3">
+                    <Card className="border-0">
+                        <div className="small text-secondary">Puntaje</div>
+                        <div className="h3 fw-bold mb-0">
+                            {score === null ? "—" : `${score}/${maxScore}`}
+                        </div>
+                    </Card>
+                </div>
+                <div className="col-md-3">
+                    <Card className="border-0">
+                        <div className="small text-secondary">Porcentaje</div>
+                        <div className="h3 fw-bold mb-0">{percentage === null ? "—" : `${percentage}%`}</div>
+                    </Card>
+                </div>
+                <div className="col-md-3">
+                    <Card className="border-0">
+                        <div className="small text-secondary">Nota</div>
+                        <div className={`h3 fw-bold mb-0 ${note !== null && note >= 4 ? "text-success" : note !== null ? "text-danger" : ""}`}>
+                            {note === null ? "—" : note.toFixed(1)}
+                        </div>
+                    </Card>
+                </div>
+                <div className="col-md-3">
+                    <Card className="border-0">
+                        <div className="small text-secondary">Estado</div>
+                        <div className="h3 fw-bold mb-0">{status}</div>
+                    </Card>
+                </div>
             </div>
 
+            {submission.fileUrl && (() => {
+                const url = submission.fileUrl!;
+                const filename = url.split("/").pop() ?? url;
+                const isImg = /\.(jpe?g|png|webp)$/i.test(url);
+                const isPdf = /\.pdf$/i.test(url);
+                return (
+                    <Card className="border-0 mb-3">
+                        <h2 className="h5 fw-semibold mb-3">Prueba del estudiante</h2>
+                        {isImg && <img src={url} alt="Prueba del estudiante" className="img-fluid rounded-3 mb-3 w-100 submission-file-img" />}
+                        {isPdf && <iframe src={url} title="Prueba PDF" className="w-100 rounded-3 mb-3 border-0 submission-file-pdf" />}
+                        {!isImg && !isPdf && (
+                            <div className="d-flex align-items-center gap-2 p-3 bg-light rounded-3 mb-3">
+                                <FileText size={28} className="text-secondary flex-shrink-0" />
+                                <span className="text-secondary small">{filename}</span>
+                            </div>
+                        )}
+                        <a href={url} download={filename} className="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-2">
+                            <Download size={14} /> Descargar prueba
+                        </a>
+                    </Card>
+                );
+            })()}
+
             <Card className="border-0 mb-3">
-                <h2 className="h5 fw-semibold">Retroalimentacion general</h2>
-                <p className="mb-0 text-secondary">{feedback || "Sin retroalimentacion disponible para este registro."}</p>
+                <h2 className="h5 fw-semibold">Retroalimentación general</h2>
+                <p className="mb-0 text-secondary">{feedback || "Sin retroalimentación disponible."}</p>
             </Card>
 
             <Card className="border-0">
-                <h2 className="h5 fw-semibold mb-3">Detalle por pregunta</h2>
+                <h2 className="h5 fw-semibold mb-3">Detalle por criterio</h2>
                 <div className="table-responsive">
                     <table className="table align-middle mb-0">
                         <thead>
                             <tr>
-                                <th>Pregunta</th>
-                                <th>Respuesta</th>
+                                <th>#</th>
+                                <th>Criterio</th>
                                 <th>Estado</th>
                                 <th>Puntaje</th>
-                                <th>Feedback</th>
+                                <th>Retroalimentación</th>
                             </tr>
                         </thead>
                         <tbody>
                             {answers.length === 0 ? (
                                 <tr>
                                     <td colSpan={5} className="text-secondary">
-                                        El OCR de este registro todavia no tiene respuestas estructuradas.
+                                        Sin detalle de criterios para esta entrega.
                                     </td>
                                 </tr>
                             ) : (
                                 answers.map((answer) => (
-                                    <tr key={answer.n}>
+                                    <tr key={answer.criteriaId}>
                                         <td className="fw-medium">{answer.n}</td>
                                         <td>{answer.text}</td>
                                         <td>
@@ -89,7 +186,7 @@ export default async function ResultadoDetallePage({ params }: { params: { id: s
                                                 {answer.status}
                                             </span>
                                         </td>
-                                        <td>{answer.score}</td>
+                                        <td>{answer.score}/{answer.maxScore}</td>
                                         <td>{answer.feedback}</td>
                                     </tr>
                                 ))

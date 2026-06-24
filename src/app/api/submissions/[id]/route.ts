@@ -1,0 +1,127 @@
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { getSession } from "@/lib/auth";
+
+export async function GET(
+    _request: NextRequest,
+    context: { params: Promise<{ id: string }> },
+) {
+    try {
+        const { id } = await context.params;
+        const submission = await prisma.submission.findUnique({
+            where: { id },
+            include: {
+                student: { select: { id: true, name: true, email: true } },
+                assessment: {
+                    include: {
+                        course: { select: { id: true, name: true, code: true } },
+                        rubricCriteria: true,
+                    },
+                },
+                grading: {
+                    include: {
+                        gradingDetails: {
+                            include: {
+                                rubricCriteria: true,
+                                traces: { orderBy: { id: "asc" }, take: 1 },
+                            },
+                        },
+                        auditedBy: { select: { id: true, name: true } },
+                    },
+                },
+            },
+        });
+
+        if (!submission) {
+            return NextResponse.json({ success: false, error: "Entrega no encontrada" }, { status: 404 });
+        }
+
+        return NextResponse.json({ success: true, submission });
+    } catch {
+        return NextResponse.json({ success: false, error: "Error al obtener entrega" }, { status: 500 });
+    }
+}
+
+export async function PATCH(
+    request: NextRequest,
+    context: { params: Promise<{ id: string }> },
+) {
+    try {
+        const session = await getSession();
+        if (!session || (session.role !== "PROFESSOR" && session.role !== "ADMIN")) {
+            return NextResponse.json({ success: false, error: "No autorizado" }, { status: 403 });
+        }
+
+        const { id } = await context.params;
+        const body = await request.json() as {
+            action: "approve" | "publish";
+            finalTotalScore: number;
+            finalGrade: number;
+            finalGeneralFeedback: string;
+            criteriaScores?: { gradingDetailId: string; finalScore: number }[];
+        };
+
+        const submission = await prisma.submission.findUnique({
+            where: { id },
+            include: { grading: true },
+        });
+
+        if (!submission) {
+            return NextResponse.json({ success: false, error: "Entrega no encontrada" }, { status: 404 });
+        }
+
+        const newStatus = body.action === "publish" ? "PUBLISHED" : "HUMAN_AUDITED";
+
+        await prisma.$transaction(async (tx) => {
+            if (submission.grading) {
+                await tx.grading.update({
+                    where: { id: submission.grading.id },
+                    data: {
+                        finalTotalScore: body.finalTotalScore,
+                        finalGrade: body.finalGrade,
+                        finalGeneralFeedback: body.finalGeneralFeedback,
+                        status: newStatus,
+                        auditedById: session.id,
+                    },
+                });
+            } else {
+                // Manual grading with no prior AI grading
+                await tx.grading.create({
+                    data: {
+                        submissionId: id,
+                        aiTotalScore: body.finalTotalScore,
+                        aiGrade: body.finalGrade,
+                        aiGeneralFeedback: body.finalGeneralFeedback ?? "",
+                        finalTotalScore: body.finalTotalScore,
+                        finalGrade: body.finalGrade,
+                        finalGeneralFeedback: body.finalGeneralFeedback ?? "",
+                        confidenceScore: 0,
+                        status: newStatus,
+                        auditedById: session.id,
+                    },
+                });
+            }
+
+            if (body.criteriaScores?.length) {
+                for (const cs of body.criteriaScores) {
+                    await tx.gradingDetail.update({
+                        where: { id: cs.gradingDetailId },
+                        data: { finalScore: cs.finalScore },
+                    });
+                }
+            }
+        });
+
+        const updated = await prisma.submission.findUnique({
+            where: { id },
+            include: {
+                grading: { include: { gradingDetails: true } },
+                student: { select: { id: true, name: true } },
+            },
+        });
+
+        return NextResponse.json({ success: true, submission: updated });
+    } catch {
+        return NextResponse.json({ success: false, error: "Error al actualizar calificación" }, { status: 500 });
+    }
+}

@@ -1,174 +1,172 @@
 import Link from "next/link";
-import { ArrowRight, Clock, FileText, Plus, TrendingUp } from "lucide-react";
+import { BookOpen, Clock, Plus, AlertCircle } from "lucide-react";
 import { prisma } from "@/lib/prisma";
-import { Card, Button } from "@/components/common";
-import { formatDate, formatTime, formatStudentName, getExamStatus, parseScore, type DashboardRecord } from "@/lib/dashboard-data";
+import { getSession } from "@/lib/auth";
+import { Card } from "@/components/common";
 
-function statusClass(status: string) {
-    if (status === "Completado") return "bg-success-subtle text-success";
-    if (status === "Procesando") return "bg-primary-subtle text-primary";
-    return "bg-warning-subtle text-warning";
+function gradingStatusLabel(status: string) {
+    const m: Record<string, string> = {
+        PENDING: "Pendiente",
+        AI_GRADED: "Listo para auditar",
+        HUMAN_AUDITED: "Auditado",
+        PUBLISHED: "Publicado",
+    };
+    return m[status] ?? status;
 }
 
-function buildStats(records: DashboardRecord[]) {
-    const scoredRecords = records
-        .map((record) => parseScore(record.textoExtraido))
-        .filter((score): score is number => score !== null);
-
-    const averageScore = scoredRecords.length === 0
-        ? 0
-        : scoredRecords.reduce((total, score) => total + score, 0) / scoredRecords.length;
-
-    return [
-        { label: "Examenes Totales", value: String(records.length), icon: FileText, tone: "primary" },
-        { label: "Procesados Hoy", value: String(records.filter((record) => record.createdAt.toDateString() === new Date().toDateString()).length), icon: TrendingUp, tone: "success" },
-        { label: "Promedio General", value: `${averageScore.toFixed(1)}`, icon: TrendingUp, tone: "info" },
-        { label: "En Cola", value: String(records.length - scoredRecords.length), icon: Clock, tone: "warning" },
-    ];
+function gradingStatusClass(status: string) {
+    if (status === "AI_GRADED") return "bg-warning-subtle text-warning";
+    if (status === "HUMAN_AUDITED") return "bg-info-subtle text-info";
+    if (status === "PUBLISHED") return "bg-success-subtle text-success";
+    return "bg-secondary-subtle text-secondary";
 }
 
 export default async function Dashboard() {
-    const records = (await prisma.ocrRecord.findMany({
+    const session = await getSession();
+
+    const courses = await prisma.course.findMany({
+        where: session?.role === "PROFESSOR" ? { professorId: session.id } : {},
         include: {
-            course: true,
-            evaluation: true,
+            _count: { select: { assessments: true, enrollments: true } },
         },
-        orderBy: { createdAt: "desc" },
-    })) as DashboardRecord[];
+        orderBy: { name: "asc" },
+    });
 
-    const stats = buildStats(records);
-    const recentExams = records.slice(0, 3).map((record) => ({
-        id: record.id,
-        course: record.course.name,
-        student: formatStudentName(record),
-        date: formatDate(record.createdAt),
-        time: formatTime(record.createdAt),
-        status: getExamStatus(record.textoExtraido),
-    }));
-
-    const activityRows = records.slice(0, 3).map((record) => {
-        const status = getExamStatus(record.textoExtraido);
-        return {
-            time: formatTime(record.createdAt),
-            event: `${status === "Completado" ? "OCR de" : "Revision pendiente de"} ${record.course.name} - ${record.evaluation.name}`,
-            status,
-        };
+    const pendingAudits = await prisma.submission.findMany({
+        where: {
+            grading: { status: "AI_GRADED" },
+            ...(session?.role === "PROFESSOR"
+                ? { assessment: { course: { professorId: session.id } } }
+                : {}),
+        },
+        include: {
+            student: { select: { name: true } },
+            assessment: {
+                include: { course: { select: { name: true } } },
+            },
+            grading: { select: { id: true, status: true, aiGrade: true, confidenceScore: true } },
+        },
+        orderBy: { submittedAt: "desc" },
+        take: 10,
     });
 
     return (
         <div className="container-fluid px-0">
             <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
                 <div>
-                    <h1 className="h2 fw-bold mb-1">Dashboard</h1>
-                    <p className="text-secondary mb-0">Resumen general de escaneo, transcripcion y evaluacion IA.</p>
+                    <h1 className="h2 fw-bold mb-1">
+                        Hola, {session?.name?.split(" ")[0] ?? "Profesor"}
+                    </h1>
+                    <p className="text-secondary mb-0">Panel de gestión académica y corrección IA.</p>
                 </div>
-                <Link href="/dashboard/nuevo-escaneo" className="text-decoration-none">
-                    <Button className="d-inline-flex align-items-center gap-2">
-                        <Plus size={16} />
-                        Nuevo escaneo
-                    </Button>
+            </div>
+
+            {/* Mis Cursos */}
+            <div className="d-flex justify-content-between align-items-center mb-3">
+                <h2 className="h5 fw-semibold mb-0">Mis Cursos</h2>
+                <Link href="/dashboard/cursos" className="btn btn-outline-primary btn-sm d-flex align-items-center gap-2">
+                    <Plus size={14} /> Nuevo curso
                 </Link>
             </div>
 
-            <div className="row g-3 mb-4">
-                {stats.map((stat) => {
-                    const Icon = stat.icon;
-                    return (
-                        <div className="col-12 col-md-6 col-xl-3" key={stat.label}>
-                            <Card className="app-stat border-0">
-                                <div className="d-flex justify-content-between align-items-start">
-                                    <div>
-                                        <p className="text-secondary mb-1 small">{stat.label}</p>
-                                        <h3 className="fw-bold mb-0">{stat.value}</h3>
+            {courses.length === 0 ? (
+                <Card className="border-0 text-center py-5 mb-4">
+                    <BookOpen size={40} className="text-secondary mb-2" />
+                    <p className="text-secondary mb-2">Sin cursos asignados.</p>
+                    <Link href="/dashboard/cursos" className="btn btn-primary btn-sm">Crear primer curso</Link>
+                </Card>
+            ) : (
+                <div className="row g-3 mb-4">
+                    {courses.map((course) => (
+                        <div key={course.id} className="col-12 col-md-6 col-xl-4">
+                            <Link href={`/dashboard/cursos/${course.id}`} className="text-decoration-none">
+                                <Card className="border-0 h-100 app-course-card">
+                                    <div className="d-flex justify-content-between align-items-start mb-3">
+                                        <div className="rounded-3 bg-primary-subtle text-primary p-2">
+                                            <BookOpen size={20} />
+                                        </div>
+                                        <span className="badge text-bg-secondary">{course.semester}</span>
                                     </div>
-                                    <div className={`p-2 rounded-3 bg-${stat.tone}-subtle text-${stat.tone}`}>
-                                        <Icon size={18} />
+                                    <h3 className="h6 fw-bold mb-1">{course.name}</h3>
+                                    <p className="text-secondary small mb-3">{course.code}</p>
+                                    <div className="d-flex gap-3">
+                                        <span className="small text-secondary">
+                                            <strong className="text-dark">{course._count.enrollments}</strong> estudiantes
+                                        </span>
+                                        <span className="small text-secondary">
+                                            <strong className="text-dark">{course._count.assessments}</strong> evaluaciones
+                                        </span>
                                     </div>
-                                </div>
-                            </Card>
+                                </Card>
+                            </Link>
                         </div>
-                    );
-                })}
+                    ))}
+                </div>
+            )}
+
+            {/* Pendientes de Auditoría */}
+            <div className="d-flex justify-content-between align-items-center mb-3">
+                <h2 className="h5 fw-semibold mb-0 d-flex align-items-center gap-2">
+                    <AlertCircle size={18} className="text-warning" />
+                    Pendientes de Auditoría
+                    {pendingAudits.length > 0 && (
+                        <span className="badge text-bg-warning">{pendingAudits.length}</span>
+                    )}
+                </h2>
             </div>
 
-            <Card className="border-0 mb-4">
-                <div className="d-flex justify-content-between align-items-center mb-3">
-                    <h2 className="h4 fw-semibold mb-0">Examenes Recientes</h2>
-                    <Link href="/dashboard/mis-examenes" className="text-decoration-none small fw-semibold d-inline-flex align-items-center gap-1">
-                        Ver todos <ArrowRight size={14} />
-                    </Link>
-                </div>
-                <div className="table-responsive">
-                    <table className="table table-hover align-middle mb-0">
-                        <thead>
-                            <tr>
-                                <th>Curso</th>
-                                <th>Estudiante</th>
-                                <th>Fecha</th>
-                                <th>Estado</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {recentExams.map((exam) => (
-                                <tr key={exam.id}>
-                                    <td className="fw-medium">{exam.course}</td>
-                                    <td>{exam.student}</td>
-                                    <td>{exam.date}</td>
-                                    <td>
-                                        <span className={`app-soft-badge ${statusClass(exam.status)}`}>{exam.status}</span>
-                                    </td>
+            <Card className="border-0">
+                {pendingAudits.length === 0 ? (
+                    <div className="text-center py-4">
+                        <Clock size={32} className="text-secondary mb-2" />
+                        <p className="text-secondary mb-0">No hay entregas pendientes de revisión.</p>
+                    </div>
+                ) : (
+                    <div className="table-responsive">
+                        <table className="table table-hover align-middle mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Estudiante</th>
+                                    <th>Evaluación</th>
+                                    <th>Curso</th>
+                                    <th>Estado</th>
+                                    <th>Conf. IA</th>
+                                    <th className="text-end">Acción</th>
                                 </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
-            </Card>
-
-            <div className="row g-3">
-                <div className="col-12 col-lg-4">
-                    <Card className="border-0">
-                        <h3 className="h5 fw-semibold">Acciones Rapidas</h3>
-                        <p className="text-secondary small">Tareas frecuentes para el equipo docente.</p>
-                        <div className="d-grid gap-2">
-                            <Link href="/dashboard/nuevo-escaneo" className="text-decoration-none">
-                                <Button variant="secondary" className="w-100">Escanear prueba</Button>
-                            </Link>
-                            <Link href="/dashboard/resultados" className="text-decoration-none">
-                                <Button variant="secondary" className="w-100">Ver resultados</Button>
-                            </Link>
-                        </div>
-                    </Card>
-                </div>
-                <div className="col-12 col-lg-8">
-                    <Card className="border-0">
-                        <h3 className="h5 fw-semibold">Actividad del Sistema</h3>
-                        <div className="table-responsive">
-                            <table className="table align-middle mb-0">
-                                <thead>
-                                    <tr>
-                                        <th>Hora</th>
-                                        <th>Evento</th>
-                                        <th>Estado</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {activityRows.map((row) => (
-                                        <tr key={`${row.time}-${row.event}`}>
-                                            <td>{row.time}</td>
-                                            <td>{row.event}</td>
-                                            <td>
-                                                <span className={`app-soft-badge ${statusClass(row.status)}`}>
-                                                    {row.status}
+                            </thead>
+                            <tbody>
+                                {pendingAudits.map((sub) => (
+                                    <tr key={sub.id}>
+                                        <td className="fw-medium">{sub.student.name}</td>
+                                        <td>{sub.assessment.title}</td>
+                                        <td className="text-secondary">{sub.assessment.course.name}</td>
+                                        <td>
+                                            <span className={`app-soft-badge ${gradingStatusClass(sub.grading?.status ?? "")}`}>
+                                                {gradingStatusLabel(sub.grading?.status ?? "")}
+                                            </span>
+                                        </td>
+                                        <td>
+                                            {sub.grading?.confidenceScore != null ? (
+                                                <span className={`small fw-medium ${sub.grading.confidenceScore >= 0.8 ? "text-success" : "text-warning"}`}>
+                                                    {Math.round(sub.grading.confidenceScore * 100)}%
                                                 </span>
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    </Card>
-                </div>
-            </div>
+                                            ) : "—"}
+                                        </td>
+                                        <td className="text-end">
+                                            <Link
+                                                href={`/dashboard/evaluaciones/${sub.assessmentId}/auditar/${sub.id}`}
+                                                className="btn btn-warning btn-sm"
+                                            >
+                                                Auditar
+                                            </Link>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </Card>
         </div>
     );
 }

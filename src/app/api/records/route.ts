@@ -2,12 +2,29 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 
 export async function GET(request: NextRequest) {
-    const evaluationId = request.nextUrl.searchParams.get("evaluationId");
+    try {
+        const assessmentId = request.nextUrl.searchParams.get("assessmentId")
+            ?? request.nextUrl.searchParams.get("evaluationId");
 
-    const records = await prisma.ocrRecord.findMany({
-        where: evaluationId ? { evaluationId } : undefined,
-        orderBy: { createdAt: "asc" },
-    });
+        const submissions = await prisma.submission.findMany({
+            where: assessmentId ? { assessmentId } : undefined,
+            include: {
+                student: { select: { id: true, name: true, email: true } },
+                grading: {
+                    include: {
+                        gradingDetails: {
+                            include: {
+                                rubricCriteria: { select: { id: true, name: true, maxScore: true } },
+                            },
+                        },
+                    },
+                },
+            },
+            orderBy: { submittedAt: "asc" },
+        });
 
-    return NextResponse.json({ success: true, records });
+        return NextResponse.json({ success: true, records: submissions, submissions });
+    } catch {
+        return NextResponse.json({ success: false, error: "Error al listar submissions" }, { status: 500 });
+    }
 }

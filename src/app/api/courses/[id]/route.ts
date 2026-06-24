@@ -1,6 +1,44 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 
+export async function GET(
+    _request: NextRequest,
+    context: { params: Promise<{ id: string }> },
+) {
+    try {
+        const { id } = await context.params;
+        const course = await prisma.course.findUnique({
+            where: { id },
+            include: {
+                professor: { select: { id: true, name: true, email: true } },
+                assessments: {
+                    include: {
+                        _count: { select: { submissions: true, rubricCriteria: true } },
+                        submissions: {
+                            select: {
+                                id: true,
+                                grading: { select: { id: true, status: true, aiGrade: true, finalGrade: true } },
+                            },
+                        },
+                    },
+                    orderBy: { title: "asc" },
+                },
+                enrollments: {
+                    include: { student: { select: { id: true, name: true, email: true } } },
+                    orderBy: { student: { name: "asc" } },
+                },
+                materials: { orderBy: { title: "asc" } },
+            },
+        });
+        if (!course) {
+            return NextResponse.json({ success: false, error: "Curso no encontrado" }, { status: 404 });
+        }
+        return NextResponse.json({ success: true, course });
+    } catch {
+        return NextResponse.json({ success: false, error: "Error al obtener curso" }, { status: 500 });
+    }
+}
+
 export async function PUT(
     request: NextRequest,
     context: { params: Promise<{ id: string }> },
@@ -14,17 +52,17 @@ export async function PUT(
             return NextResponse.json({ success: false, error: "Nombre de curso requerido" }, { status: 400 });
         }
 
-        const existingCourse = await prisma.course.findUnique({ where: { id } });
-        if (!existingCourse) {
+        const existing = await prisma.course.findUnique({ where: { id } });
+        if (!existing) {
             return NextResponse.json({ success: false, error: "Curso no encontrado" }, { status: 404 });
         }
 
-        const updatedCourse = await prisma.course.update({
-            where: { id },
-            data: { name },
-        });
+        const data: { name: string; code?: string; semester?: string } = { name };
+        if (body?.code) data.code = body.code.toString().trim();
+        if (body?.semester) data.semester = body.semester.toString().trim();
 
-        return NextResponse.json({ success: true, course: updatedCourse });
+        const course = await prisma.course.update({ where: { id }, data });
+        return NextResponse.json({ success: true, course });
     } catch {
         return NextResponse.json({ success: false, error: "Error al actualizar curso" }, { status: 500 });
     }
@@ -37,8 +75,8 @@ export async function DELETE(
     try {
         const { id } = await context.params;
 
-        const existingCourse = await prisma.course.findUnique({ where: { id } });
-        if (!existingCourse) {
+        const existing = await prisma.course.findUnique({ where: { id } });
+        if (!existing) {
             return NextResponse.json({ success: false, error: "Curso no encontrado" }, { status: 404 });
         }
 

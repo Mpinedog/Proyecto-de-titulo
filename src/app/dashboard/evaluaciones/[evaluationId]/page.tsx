@@ -1,0 +1,1144 @@
+"use client";
+import { use, useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { ArrowLeft, Brain, Check, Pencil, Plus, RefreshCw, Save, Trash2, Upload, Download, FileText, X } from "lucide-react";
+import { Card, Button, Modal } from "@/components/common";
+import { percentageToGrade } from "@/lib/grading";
+
+type RubricCriteria = {
+    id: string;
+    name: string;
+    maxScore: string | number;
+    description: string | null;
+    referenceAnswer: string | null;
+};
+
+type GradingDetail = {
+    id: string;
+    rubricCriteriaId: string;
+    aiScore: string | number;
+    aiFeedback: string;
+    finalScore: string | number | null;
+    rubricCriteria: { id: string; name: string; maxScore: string | number };
+};
+
+type Grading = {
+    id: string;
+    aiTotalScore: string | number;
+    aiGrade: string | number | null;
+    finalGrade: string | number | null;
+    finalTotalScore: string | number | null;
+    aiGeneralFeedback: string;
+    finalGeneralFeedback: string | null;
+    status: string;
+    confidenceScore: number;
+    gradingDetails: GradingDetail[];
+};
+
+type Submission = {
+    id: string;
+    student: { id: string; name: string };
+    fileUrl: string | null;
+    ocrTranscript: string | null;
+    submittedAt: string;
+    grading: Grading | null;
+};
+
+type Assessment = {
+    id: string;
+    courseId: string;
+    title: string;
+    description: string | null;
+    maxTotalScore: string | number;
+    rubricFileUrl: string | null;
+    aiExamType: string | null;
+    aiTemperature: number | null;
+    aiPassingPct: number | null;
+    aiSystemPrompt: string | null;
+    aiExtraContext: string | null;
+    aiModel: string | null;
+    course: { id: string; name: string };
+    rubricCriteria: RubricCriteria[];
+};
+
+type CriteriaForm = {
+    tempId: string;
+    name: string;
+    maxScore: number | "";
+    description: string;
+    referenceAnswer: string;
+};
+
+function num(val: string | number | null | undefined): number {
+    return val == null ? 0 : Number(val);
+}
+
+function numFmt(n: number): string {
+    return n.toFixed(1);
+}
+
+function avg(nums: number[]): number {
+    return nums.length === 0 ? 0 : nums.reduce((a, b) => a + b, 0) / nums.length;
+}
+
+function getDetailScore(grading: Grading | null, rubricCriteriaId: string): number | null {
+    if (!grading?.gradingDetails) return null;
+    const d = grading.gradingDetails.find((x) => x.rubricCriteriaId === rubricCriteriaId);
+    return d != null ? num(d.aiScore) : null;
+}
+
+function statusLabel(status: string) {
+    const m: Record<string, string> = {
+        PENDING: "Pendiente", AI_GRADED: "IA lista", HUMAN_AUDITED: "Auditado", PUBLISHED: "Publicado",
+    };
+    return m[status] ?? status;
+}
+
+function statusClass(status: string) {
+    if (status === "AI_GRADED") return "bg-warning-subtle text-warning";
+    if (status === "HUMAN_AUDITED") return "bg-info-subtle text-info";
+    if (status === "PUBLISHED") return "bg-success-subtle text-success";
+    return "bg-secondary-subtle text-secondary";
+}
+
+export default function EvaluacionDetallePage({ params }: { params: Promise<{ evaluationId: string }> }) {
+    const { evaluationId } = use(params);
+
+    const [tab, setTab] = useState<"resultados" | "rubrica" | "config">("resultados");
+    const [assessment, setAssessment] = useState<Assessment | null>(null);
+    const [submissions, setSubmissions] = useState<Submission[]>([]);
+    const [loading, setLoading] = useState(true);
+
+    const [criteriaList, setCriteriaList] = useState<CriteriaForm[]>([]);
+    const [newName, setNewName] = useState("");
+    const [newMaxScore, setNewMaxScore] = useState<number | "">(10);
+    const [newDescription, setNewDescription] = useState("");
+    const [newReferenceAnswer, setNewReferenceAnswer] = useState("");
+    const [isSaving, setIsSaving] = useState(false);
+    const [uploadingRubric, setUploadingRubric] = useState(false);
+    const [gradingAll, setGradingAll] = useState(false);
+    const rubricInputRef = useRef<HTMLInputElement>(null);
+
+    // AI config state
+    const [aiExamType, setAiExamType] = useState<string>("auto");
+    const [aiTemperature, setAiTemperature] = useState<number>(0.2);
+    const [aiPassingPct, setAiPassingPct] = useState<number>(60);
+    const [aiSystemPrompt, setAiSystemPrompt] = useState<string>("");
+    const [aiExtraContext, setAiExtraContext] = useState<string>("");
+    const [aiModel, setAiModel] = useState<string>("claude-sonnet-4-6");
+    const [isSavingConfig, setIsSavingConfig] = useState(false);
+    const [gradingRows, setGradingRows] = useState<Record<string, boolean>>({});
+
+    // Inline row editing
+    const [editingRow, setEditingRow] = useState<string | null>(null); // submissionId
+    const [rowScores, setRowScores] = useState<Record<string, number>>({}); // rubricCriteriaId → score
+    const [rowStatus, setRowStatus] = useState<"HUMAN_AUDITED" | "PUBLISHED">("HUMAN_AUDITED");
+    const [rowSaving, setRowSaving] = useState(false);
+
+    // Quick-edit modal state
+    const [editSub, setEditSub] = useState<Submission | null>(null);
+    const [editGrade, setEditGrade] = useState(4.0);
+    const [editFeedback, setEditFeedback] = useState("");
+    const [editStatus, setEditStatus] = useState<"HUMAN_AUDITED" | "PUBLISHED">("HUMAN_AUDITED");
+    const [editSaving, setEditSaving] = useState(false);
+    const [editCriteriaScores, setEditCriteriaScores] = useState<Record<string, number>>({}); // gradingDetailId → score
+
+    const loadData = useCallback(async () => {
+        setLoading(true);
+        const [evalRes, subRes] = await Promise.all([
+            fetch(`/api/evaluations/${evaluationId}`),
+            fetch(`/api/records?assessmentId=${evaluationId}`),
+        ]);
+        const evalData = await evalRes.json() as { success: boolean; evaluation: Assessment };
+        const subData = await subRes.json() as { success: boolean; submissions?: Submission[]; records?: Submission[] };
+
+        if (evalData.success) {
+            const ev = evalData.evaluation;
+            setAssessment(ev);
+            setCriteriaList(
+                ev.rubricCriteria.map((c) => ({
+                    tempId: c.id,
+                    name: c.name,
+                    maxScore: num(c.maxScore),
+                    description: c.description ?? "",
+                    referenceAnswer: c.referenceAnswer ?? "",
+                })),
+            );
+            setAiExamType(ev.aiExamType ?? "auto");
+            setAiTemperature(ev.aiTemperature ?? 0.2);
+            setAiPassingPct(ev.aiPassingPct ?? 60);
+            setAiSystemPrompt(ev.aiSystemPrompt ?? "");
+            setAiExtraContext(ev.aiExtraContext ?? "");
+            setAiModel(ev.aiModel ?? "claude-sonnet-4-6");
+        }
+        if (subData.success) {
+            setSubmissions(subData.submissions ?? subData.records ?? []);
+        }
+        setLoading(false);
+    }, [evaluationId]);
+
+    useEffect(() => { void loadData(); }, [loadData]);
+
+    function addCriteria() {
+        const name = newName.trim();
+        if (!name || !newMaxScore || newMaxScore <= 0) { alert("Ingresa un nombre y puntaje máximo válido."); return; }
+        setCriteriaList((prev) => [
+            ...prev,
+            { tempId: `new-${prev.length}`, name, maxScore: Number(newMaxScore), description: newDescription.trim(), referenceAnswer: newReferenceAnswer.trim() },
+        ]);
+        setNewName(""); setNewMaxScore(10); setNewDescription(""); setNewReferenceAnswer("");
+    }
+
+    async function saveRubric() {
+        if (criteriaList.length === 0) { alert("Define al menos un criterio."); return; }
+        setIsSaving(true);
+        const res = await fetch(`/api/evaluations/${evaluationId}/rubric`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ criterios: criteriaList.map((c) => ({ name: c.name, maxScore: Number(c.maxScore), description: c.description || null, referenceAnswer: c.referenceAnswer || null })) }),
+        });
+        const result = await res.json() as { success: boolean; evaluation?: Assessment; error?: string };
+        if (!result.success) { alert(result.error ?? "Error al guardar rúbrica."); }
+        else if (result.evaluation) {
+            // Preserve course and other fields the rubric endpoint doesn't return
+            setAssessment((prev) => prev ? { ...prev, rubricCriteria: result.evaluation!.rubricCriteria } : prev);
+            setCriteriaList(result.evaluation.rubricCriteria.map((c) => ({ tempId: c.id, name: c.name, maxScore: num(c.maxScore), description: c.description ?? "", referenceAnswer: c.referenceAnswer ?? "" })));
+            alert("Rúbrica guardada correctamente.");
+        }
+        setIsSaving(false);
+    }
+
+    async function uploadRubricFile(file: File) {
+        setUploadingRubric(true);
+        const fd = new FormData();
+        fd.append("file", file);
+        fd.append("evaluationId", `rubric-${evaluationId}`);
+        const upRes = await fetch("/api/upload", { method: "POST", body: fd });
+        const upData = await upRes.json() as { success: boolean; url?: string; error?: string };
+        if (!upData.success || !upData.url) { alert(upData.error ?? "Error al subir archivo."); setUploadingRubric(false); return; }
+
+        const patchRes = await fetch(`/api/evaluations/${evaluationId}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ title: assessment?.title ?? "", rubricFileUrl: upData.url }),
+        });
+        const patchData = await patchRes.json() as { success: boolean; error?: string };
+        if (!patchData.success) { alert(patchData.error ?? "Error al guardar URL."); }
+        else { setAssessment((prev) => prev ? { ...prev, rubricFileUrl: upData.url! } : prev); }
+        setUploadingRubric(false);
+    }
+
+    async function saveAIConfig() {
+        setIsSavingConfig(true);
+        const res = await fetch(`/api/evaluations/${evaluationId}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                title: assessment?.title ?? "",
+                aiExamType: aiExamType === "auto" ? null : aiExamType,
+                aiTemperature,
+                aiPassingPct,
+                aiSystemPrompt: aiSystemPrompt.trim() || null,
+                aiExtraContext: aiExtraContext.trim() || null,
+                aiModel: aiModel || null,
+            }),
+        });
+        const data = await res.json() as { success: boolean; error?: string };
+        if (!data.success) alert(data.error ?? "Error al guardar configuración.");
+        else {
+            setAssessment((prev) => prev ? {
+                ...prev,
+                aiExamType: aiExamType === "auto" ? null : aiExamType,
+                aiTemperature, aiPassingPct,
+                aiSystemPrompt: aiSystemPrompt.trim() || null,
+                aiExtraContext: aiExtraContext.trim() || null,
+                aiModel: aiModel || null,
+            } : prev);
+            alert("Configuración guardada.");
+        }
+        setIsSavingConfig(false);
+    }
+
+    function startRowEdit(sub: Submission) {
+        const scores: Record<string, number> = {};
+        for (const c of assessment?.rubricCriteria ?? []) {
+            const detail = sub.grading?.gradingDetails.find((d) => d.rubricCriteriaId === c.id);
+            scores[c.id] = num(detail?.finalScore ?? detail?.aiScore ?? 0);
+        }
+        setRowScores(scores);
+        setRowStatus(sub.grading?.status === "PUBLISHED" ? "PUBLISHED" : "HUMAN_AUDITED");
+        setEditingRow(sub.id);
+    }
+
+    async function saveRow(sub: Submission) {
+        if (!assessment) return;
+        setRowSaving(true);
+        const scores = assessment.rubricCriteria.map((c) => ({
+            rubricCriteriaId: c.id,
+            score: Math.min(num(c.maxScore), Math.max(0, rowScores[c.id] ?? 0)),
+        }));
+        const res = await fetch(`/api/evaluations/${evaluationId}/submissions/${sub.id}/scores`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ scores, status: rowStatus }),
+        });
+        const data = await res.json() as { success: boolean; error?: string };
+        if (!data.success) alert(data.error ?? "Error al guardar puntajes.");
+        else { setEditingRow(null); await loadData(); }
+        setRowSaving(false);
+    }
+
+    function openEdit(sub: Submission) {
+        const currentGrade = num(sub.grading?.finalGrade ?? sub.grading?.aiGrade ?? 4);
+        setEditGrade(currentGrade || 4.0);
+        setEditFeedback(sub.grading?.finalGeneralFeedback ?? sub.grading?.aiGeneralFeedback ?? "");
+        setEditStatus(sub.grading?.status === "PUBLISHED" ? "PUBLISHED" : "HUMAN_AUDITED");
+        // Init per-criterion scores: prefer finalScore, fall back to aiScore
+        const scores: Record<string, number> = {};
+        for (const d of sub.grading?.gradingDetails ?? []) {
+            scores[d.id] = num(d.finalScore ?? d.aiScore);
+        }
+        setEditCriteriaScores(scores);
+        setEditSub(sub);
+    }
+
+    async function saveEdit() {
+        if (!editSub) return;
+        setEditSaving(true);
+        const maxTotal = num(assessment?.maxTotalScore ?? 100);
+        const passingPct = assessment?.aiPassingPct ?? 60;
+        const hasCriteria = Object.keys(editCriteriaScores).length > 0;
+
+        let finalTotalScore: number;
+        let finalGrade: number;
+
+        if (hasCriteria) {
+            // Compute from criterion scores
+            finalTotalScore = Math.round(Object.values(editCriteriaScores).reduce((a, b) => a + b, 0) * 10) / 10;
+            finalGrade = percentageToGrade(maxTotal > 0 ? (finalTotalScore / maxTotal) * 100 : 0, passingPct);
+        } else {
+            // Compute from direct grade input
+            const grade = Math.max(1, Math.min(7, editGrade));
+            const pct = grade <= 4
+                ? ((grade - 1) / 3) * passingPct
+                : passingPct + ((grade - 4) / 3) * (100 - passingPct);
+            finalTotalScore = Math.round((pct / 100) * maxTotal * 10) / 10;
+            finalGrade = grade;
+        }
+
+        const criteriaScores = hasCriteria
+            ? Object.entries(editCriteriaScores).map(([gradingDetailId, finalScore]) => ({ gradingDetailId, finalScore }))
+            : undefined;
+
+        const res = await fetch(`/api/submissions/${editSub.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                action: editStatus === "PUBLISHED" ? "publish" : "approve",
+                finalTotalScore,
+                finalGrade,
+                finalGeneralFeedback: editFeedback,
+                criteriaScores,
+            }),
+        });
+        const data = await res.json() as { success: boolean; error?: string };
+        if (!data.success) alert(data.error ?? "Error al guardar.");
+        else { setEditSub(null); await loadData(); }
+        setEditSaving(false);
+    }
+
+    async function gradeOne(submission: Submission) {
+        if (!assessment?.rubricCriteria?.length) { alert("Define una rúbrica antes de calificar con IA."); return; }
+        if (!submission.ocrTranscript?.trim()) { alert("Esta entrega no tiene texto OCR. Vuelve a ingresar el examen."); return; }
+        setGradingRows((prev) => ({ ...prev, [submission.id]: true }));
+        try {
+            const res = await fetch(`/api/evaluations/${evaluationId}/grade`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    prueba: submission.ocrTranscript,
+                    submissionId: submission.id,
+                    passingPercentage: assessment.aiPassingPct ?? 60,
+                }),
+            });
+            const data = await res.json() as { success: boolean; error?: string };
+            if (!data.success) alert(data.error ?? "Error al calificar.");
+            else await loadData();
+        } finally {
+            setGradingRows((prev) => ({ ...prev, [submission.id]: false }));
+        }
+    }
+
+    function exportCSV() {
+        const headers = ["Estudiante", ...criteria.map((c) => c.name), "Total", "Nota IA", "Estado"];
+        const dataRows = submissions.map((s) => [
+            s.student.name,
+            ...criteria.map((c) => {
+                const score = getDetailScore(s.grading, c.id);
+                return score !== null ? String(score) : "";
+            }),
+            s.grading ? String(num(s.grading.aiTotalScore)) : "",
+            s.grading?.aiGrade != null ? numFmt(num(s.grading.aiGrade)) : "",
+            s.grading ? statusLabel(s.grading.status) : "Sin calificar",
+        ]);
+        if (gradedSubmissions.length > 1) {
+            dataRows.push([
+                "PROMEDIO",
+                ...criteria.map((c) => {
+                    const scores = gradedSubmissions.map((s) => getDetailScore(s.grading, c.id)).filter((x): x is number => x !== null);
+                    return scores.length > 0 ? numFmt(avg(scores)) : "";
+                }),
+                numFmt(avg(totales)),
+                numFmt(avg(notas)),
+                "",
+            ]);
+        }
+        const csv = [headers, ...dataRows]
+            .map((row) => row.map((cell) => `"${cell.replace(/"/g, '""')}"`).join(","))
+            .join("\n");
+        const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${assessment?.title ?? "notas"} - Notas.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+    }
+
+    async function gradeAll() {
+        if (!assessment?.rubricCriteria?.length) { alert("Define una rúbrica antes de calificar con IA."); return; }
+        const pendingCount = submissions.filter((s) => !s.grading || s.grading.status === "PENDING").length;
+        if (pendingCount === 0) {
+            if (!confirm("Todas las entregas ya tienen calificación IA. ¿Re-calificar todas de todas formas?")) return;
+        }
+        setGradingAll(true);
+        try {
+            const res = await fetch(`/api/evaluations/${evaluationId}/grade-all`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ onlyPending: pendingCount > 0, passingPercentage: 60 }),
+            });
+            const data = await res.json() as { success: boolean; graded?: number; skipped?: number; errors?: number; error?: string };
+            if (!data.success) { alert(data.error ?? "Error al calificar."); }
+            else {
+                alert(`Calificación completada:\n✓ Calificadas: ${data.graded ?? 0}\n— Omitidas (sin OCR): ${data.skipped ?? 0}\n✗ Errores: ${data.errors ?? 0}`);
+                await loadData();
+            }
+        } finally {
+            setGradingAll(false);
+        }
+    }
+
+    async function removeRubricFile() {
+        const res = await fetch(`/api/evaluations/${evaluationId}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ title: assessment?.title ?? "", rubricFileUrl: null }),
+        });
+        const data = await res.json() as { success: boolean };
+        if (data.success) setAssessment((prev) => prev ? { ...prev, rubricFileUrl: null } : prev);
+    }
+
+    if (loading) {
+        return <div className="d-flex justify-content-center align-items-center py-5"><div className="spinner-border text-primary" role="status" /></div>;
+    }
+    if (!assessment) return <p className="text-secondary">Evaluación no encontrada.</p>;
+    if (!assessment.course) return null;
+
+    const criteria = assessment.rubricCriteria;
+    const gradedSubmissions = submissions.filter((s) => s.grading !== null);
+    const aiGradedCount = submissions.filter((s) => s.grading?.status === "AI_GRADED").length;
+    const auditedCount = submissions.filter((s) => s.grading?.status === "HUMAN_AUDITED").length;
+    const publishedCount = submissions.filter((s) => s.grading?.status === "PUBLISHED").length;
+    const notas = gradedSubmissions.map((s) => num(s.grading?.aiGrade));
+    const totales = gradedSubmissions.map((s) => num(s.grading?.aiTotalScore));
+    const hasRubric = criteria.length > 0;
+    const colSpanTotal = criteria.length + 4;
+
+    return (
+        <div className="container-fluid px-0">
+            <Link href={`/dashboard/cursos/${assessment.courseId}`} className="btn btn-link text-decoration-none ps-0 mb-2 d-inline-flex align-items-center gap-2">
+                <ArrowLeft size={16} /> {assessment.course.name}
+            </Link>
+
+            <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-start gap-3 mb-4">
+                <div>
+                    <h1 className="h2 fw-bold mb-1">{assessment.title}</h1>
+                    <p className="text-secondary mb-0">
+                        {assessment.course.name}
+                        {assessment.description && ` — ${assessment.description}`}
+                        {" · Puntaje máx: "}{num(assessment.maxTotalScore)}
+                    </p>
+                </div>
+                <div className="d-flex gap-2 flex-wrap">
+                    <button
+                        type="button"
+                        className="btn btn-outline-primary d-flex align-items-center gap-2"
+                        onClick={() => void gradeAll()}
+                        disabled={gradingAll || submissions.length === 0}
+                        title={!hasRubric ? "Define una rúbrica primero" : "Calificar todas las entregas pendientes con IA"}
+                    >
+                        {gradingAll
+                            ? <><span className="spinner-border spinner-border-sm" role="status" /> Calificando...</>
+                            : <><Brain size={16} /> Calificar con IA</>}
+                    </button>
+                    <Link href={`/dashboard/evaluaciones/${evaluationId}/ingresar`} className="btn btn-primary d-flex align-items-center gap-2">
+                        <Upload size={16} /> Ingresar exámenes
+                    </Link>
+                </div>
+            </div>
+
+            <div className="row g-3 mb-4">
+                <div className="col-6 col-md-3">
+                    <Card className="border-0"><div className="small text-secondary">Entregas</div><div className="h3 fw-bold mb-0">{submissions.length}</div></Card>
+                </div>
+                <div className="col-6 col-md-3">
+                    <Card className="border-0"><div className="small text-secondary">Listas para auditar</div><div className={`h3 fw-bold mb-0 ${aiGradedCount > 0 ? "text-warning" : ""}`}>{aiGradedCount}</div></Card>
+                </div>
+                <div className="col-6 col-md-3">
+                    <Card className="border-0"><div className="small text-secondary">Auditadas</div><div className="h3 fw-bold mb-0">{auditedCount}</div></Card>
+                </div>
+                <div className="col-6 col-md-3">
+                    <Card className="border-0"><div className="small text-secondary">Publicadas</div><div className="h3 fw-bold mb-0 text-success">{publishedCount}</div></Card>
+                </div>
+            </div>
+
+            <ul className="nav nav-tabs mb-4">
+                <li className="nav-item">
+                    <button type="button" className={`nav-link ${tab === "resultados" ? "active" : ""}`} onClick={() => setTab("resultados")}>Resultados</button>
+                </li>
+                <li className="nav-item">
+                    <button type="button" className={`nav-link d-flex align-items-center gap-2 ${tab === "rubrica" ? "active" : ""}`} onClick={() => setTab("rubrica")}>
+                        Rúbrica
+                        {hasRubric ? <span className="badge text-bg-success">Definida</span> : <span className="badge text-bg-warning">Sin definir</span>}
+                    </button>
+                </li>
+                <li className="nav-item">
+                    <button type="button" className={`nav-link d-flex align-items-center gap-2 ${tab === "config" ? "active" : ""}`} onClick={() => setTab("config")}>
+                        <Brain size={14} /> Config IA
+                    </button>
+                </li>
+            </ul>
+
+            {tab === "resultados" && (
+                <Card className="border-0">
+                    <div className="d-flex justify-content-between align-items-center mb-3">
+                        <span className="text-secondary small">{submissions.length} entregas · {gradedSubmissions.length} calificadas</span>
+                        <button
+                            type="button"
+                            className="btn btn-outline-secondary btn-sm d-flex align-items-center gap-2"
+                            onClick={exportCSV}
+                            disabled={submissions.length === 0}
+                        >
+                            <Download size={14} /> Exportar CSV
+                        </button>
+                    </div>
+                    <div className="table-responsive">
+                        <table className="table table-hover align-middle mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Estudiante</th>
+                                    {criteria.map((c) => (
+                                        <th key={c.id} className="text-center text-nowrap">
+                                            {c.name}<div className="text-secondary fw-normal small">/{num(c.maxScore)}</div>
+                                        </th>
+                                    ))}
+                                    <th className="text-center">Total</th>
+                                    <th className="text-center">Nota</th>
+                                    <th className="text-center">Estado</th>
+                                    <th className="text-end"><span className="visually-hidden">Acciones</span></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {submissions.length === 0 && (
+                                    <tr><td colSpan={colSpanTotal} className="text-secondary">Sin entregas. Usa &ldquo;Ingresar exámenes&rdquo; para cargar archivos.</td></tr>
+                                )}
+                                {submissions.map((submission) => {
+                                    const isEditing = editingRow === submission.id;
+                                    const maxTotal = num(assessment.maxTotalScore);
+                                    const passingPct = assessment.aiPassingPct ?? 60;
+
+                                    // Live-computed values while editing
+                                    const liveTotal = isEditing
+                                        ? Math.round(criteria.reduce((s, c) => s + (rowScores[c.id] ?? 0), 0) * 10) / 10
+                                        : null;
+                                    const liveGrade = isEditing && maxTotal > 0
+                                        ? percentageToGrade((liveTotal! / maxTotal) * 100, passingPct)
+                                        : null;
+
+                                    return (
+                                        <tr key={submission.id} className={isEditing ? "table-active" : ""}>
+                                            <td>
+                                                <Link href={`/dashboard/resultados/${submission.id}`} className="text-decoration-none fw-medium">
+                                                    {submission.student.name}
+                                                </Link>
+                                            </td>
+
+                                            {/* Criterion cells — editable when row is active */}
+                                            {criteria.map((c) => {
+                                                if (isEditing) {
+                                                    const max = num(c.maxScore);
+                                                    return (
+                                                        <td key={c.id} className="text-center p-1">
+                                                            <input
+                                                                type="number"
+                                                                min={0} max={max} step={0.5}
+                                                                aria-label={c.name}
+                                                                className="form-control form-control-sm text-center inline-score-input"
+                                                                value={rowScores[c.id] ?? 0}
+                                                                onChange={(e) => {
+                                                                    const v = Math.min(max, Math.max(0, Number(e.target.value)));
+                                                                    setRowScores((prev) => ({ ...prev, [c.id]: v }));
+                                                                }}
+                                                            />
+                                                            <div className="text-secondary inline-score-max">/{max}</div>
+                                                        </td>
+                                                    );
+                                                }
+                                                const score = getDetailScore(submission.grading, c.id);
+                                                return (
+                                                    <td key={c.id} className="text-center">
+                                                        {score !== null ? score : <span className="text-secondary">—</span>}
+                                                    </td>
+                                                );
+                                            })}
+
+                                            {/* Total */}
+                                            <td className="text-center fw-medium">
+                                                {isEditing ? (
+                                                    <span className={liveGrade! >= 4 ? "text-success" : "text-danger"}>{liveTotal}</span>
+                                                ) : submission.grading ? (
+                                                    num(submission.grading.finalTotalScore ?? submission.grading.aiTotalScore)
+                                                ) : <span className="text-secondary">—</span>}
+                                            </td>
+
+                                            {/* Nota */}
+                                            <td className="text-center">
+                                                {isEditing ? (
+                                                    <span className={`fw-bold ${liveGrade! >= 4 ? "text-success" : "text-danger"}`}>
+                                                        {numFmt(liveGrade!)}
+                                                    </span>
+                                                ) : (() => {
+                                                    const g = submission.grading;
+                                                    if (!g) return <span className="text-secondary">—</span>;
+                                                    const hasFinal = g.finalGrade != null;
+                                                    const displayGrade = num(hasFinal ? g.finalGrade : g.aiGrade);
+                                                    const color = displayGrade >= 4 ? "bg-success-subtle text-success" : "bg-danger-subtle text-danger";
+                                                    if (!hasFinal) return <span className={`app-soft-badge ${color}`}><span className="text-warning-emphasis">{numFmt(displayGrade)}</span> <span className="badge bg-warning-subtle text-warning grades-badge">IA</span></span>;
+                                                    if (g.status === "PUBLISHED") return <span className={`app-soft-badge ${color} fw-bold`}>{numFmt(displayGrade)}</span>;
+                                                    return <span className={`app-soft-badge ${color}`}>{numFmt(displayGrade)} <span className="badge bg-info-subtle text-info grades-badge">A</span></span>;
+                                                })()}
+                                            </td>
+
+                                            {/* Estado */}
+                                            <td className="text-center">
+                                                {isEditing ? (
+                                                    <select
+                                                        className="form-select form-select-sm"
+                                                        aria-label="Estado"
+                                                        value={rowStatus}
+                                                        onChange={(e) => setRowStatus(e.target.value as "HUMAN_AUDITED" | "PUBLISHED")}
+                                                    >
+                                                        <option value="HUMAN_AUDITED">Auditado</option>
+                                                        <option value="PUBLISHED">Publicado</option>
+                                                    </select>
+                                                ) : submission.grading ? (
+                                                    <span className={`app-soft-badge ${statusClass(submission.grading.status)}`}>
+                                                        {statusLabel(submission.grading.status)}
+                                                    </span>
+                                                ) : <span className="text-secondary small">—</span>}
+                                            </td>
+
+                                            {/* Acciones */}
+                                            <td className="text-end">
+                                                {isEditing ? (
+                                                    <div className="d-flex gap-1 justify-content-end flex-nowrap">
+                                                        <button
+                                                            type="button"
+                                                            className="btn btn-success btn-sm d-flex align-items-center gap-1"
+                                                            disabled={rowSaving}
+                                                            onClick={() => void saveRow(submission)}
+                                                            aria-label="Guardar puntajes"
+                                                        >
+                                                            {rowSaving
+                                                                ? <span className="spinner-border spinner-border-sm" role="status" />
+                                                                : <Check size={13} />}
+                                                            Guardar
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className="btn btn-outline-secondary btn-sm"
+                                                            onClick={() => setEditingRow(null)}
+                                                            aria-label="Cancelar edición"
+                                                        >
+                                                            <X size={13} />
+                                                        </button>
+                                                    </div>
+                                                ) : (
+                                                    <div className="d-flex gap-1 justify-content-end flex-nowrap">
+                                                        {gradingRows[submission.id] ? (
+                                                            <button type="button" className="btn btn-outline-primary btn-sm" disabled aria-label="Calificando">
+                                                                <span className="spinner-border spinner-border-sm" role="status" />
+                                                            </button>
+                                                        ) : !submission.grading && submission.ocrTranscript ? (
+                                                            <button type="button" className="btn btn-outline-primary btn-sm d-flex align-items-center gap-1" onClick={() => void gradeOne(submission)}>
+                                                                <Brain size={13} /> Calificar
+                                                            </button>
+                                                        ) : submission.grading && submission.ocrTranscript ? (
+                                                            <>
+                                                                {submission.grading.status === "AI_GRADED" ? (
+                                                                    <Link href={`/dashboard/evaluaciones/${evaluationId}/auditar/${submission.id}`} className="btn btn-warning btn-sm">Auditar</Link>
+                                                                ) : (
+                                                                    <Link href={`/dashboard/resultados/${submission.id}`} className="btn btn-outline-secondary btn-sm">Ver</Link>
+                                                                )}
+                                                                <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => void gradeOne(submission)} title="Re-calificar con IA" aria-label="Re-calificar con IA">
+                                                                    <RefreshCw size={13} />
+                                                                </button>
+                                                            </>
+                                                        ) : submission.grading ? (
+                                                            <Link href={`/dashboard/resultados/${submission.id}`} className="btn btn-outline-secondary btn-sm">Ver</Link>
+                                                        ) : (
+                                                            <span className="text-secondary small" title="Sin texto OCR para calificar">Sin OCR</span>
+                                                        )}
+                                                        {!gradingRows[submission.id] && (
+                                                            <button
+                                                                type="button"
+                                                                className="btn btn-outline-secondary btn-sm"
+                                                                onClick={() => startRowEdit(submission)}
+                                                                title="Editar puntajes por criterio"
+                                                                aria-label="Editar puntajes"
+                                                            >
+                                                                <Pencil size={13} />
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                            {gradedSubmissions.length > 1 && (
+                                <tfoot className="table-light fw-semibold">
+                                    {([
+                                        { label: "Promedio", fn: (nums: number[]) => numFmt(avg(nums)) },
+                                        { label: "Máximo", fn: (nums: number[]) => nums.length > 0 ? String(Math.max(...nums)) : "—" },
+                                        { label: "Mínimo", fn: (nums: number[]) => nums.length > 0 ? String(Math.min(...nums)) : "—" },
+                                    ] as const).map(({ label, fn }) => (
+                                        <tr key={label}>
+                                            <td>{label}</td>
+                                            {criteria.map((c) => {
+                                                const scores = gradedSubmissions.map((s) => getDetailScore(s.grading, c.id)).filter((x): x is number => x !== null);
+                                                return <td key={c.id} className="text-center">{fn(scores)}</td>;
+                                            })}
+                                            <td className="text-center">{fn(totales)}</td>
+                                            <td className="text-center">{fn(notas)}</td>
+                                            <td /><td />
+                                        </tr>
+                                    ))}
+                                </tfoot>
+                            )}
+                        </table>
+                    </div>
+                </Card>
+            )}
+
+            {tab === "rubrica" && (
+                <div className="row g-3">
+                    {/* Rubric file upload */}
+                    <div className="col-12">
+                        <Card className="border-0">
+                            <div className="d-flex justify-content-between align-items-center mb-2">
+                                <h2 className="h6 fw-semibold mb-0">Archivo de rúbrica</h2>
+                                <input
+                                    ref={rubricInputRef}
+                                    type="file"
+                                    accept=".pdf,.doc,.docx"
+                                    className="d-none"
+                                    aria-label="Subir archivo de rúbrica"
+                                    onChange={(e) => { const f = e.target.files?.[0]; if (f) { void uploadRubricFile(f); e.target.value = ""; } }}
+                                />
+                                <button
+                                    type="button"
+                                    className="btn btn-outline-primary btn-sm d-flex align-items-center gap-2"
+                                    disabled={uploadingRubric}
+                                    onClick={() => rubricInputRef.current?.click()}
+                                >
+                                    {uploadingRubric ? <span className="spinner-border spinner-border-sm" role="status" /> : <Upload size={14} />}
+                                    {assessment?.rubricFileUrl ? "Reemplazar" : "Subir rúbrica"}
+                                </button>
+                            </div>
+                            {assessment?.rubricFileUrl ? (() => {
+                                const url = assessment.rubricFileUrl!;
+                                const filename = url.split("/").pop() ?? url;
+                                const isPdf = /\.pdf$/i.test(url);
+                                return (
+                                    <div>
+                                        {isPdf && <iframe src={url} title="Rúbrica PDF" className="w-100 rounded-3 mb-2 border-0 submission-file-pdf" />}
+                                        {!isPdf && (
+                                            <div className="d-flex align-items-center gap-2 p-3 bg-light rounded-3 mb-2">
+                                                <FileText size={24} className="text-secondary flex-shrink-0" />
+                                                <span className="text-secondary small flex-grow-1">{filename}</span>
+                                            </div>
+                                        )}
+                                        <div className="d-flex gap-2">
+                                            <a href={url} download={filename} className="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-2">
+                                                <Download size={14} /> Descargar
+                                            </a>
+                                            <button type="button" className="btn btn-outline-danger btn-sm d-inline-flex align-items-center gap-2" onClick={() => void removeRubricFile()}>
+                                                <X size={14} /> Quitar
+                                            </button>
+                                        </div>
+                                    </div>
+                                );
+                            })() : (
+                                <p className="text-secondary small mb-0">Sin archivo de rúbrica. Sube un PDF, Word (.doc/.docx) con la pauta.</p>
+                            )}
+                        </Card>
+                    </div>
+                    <div className="col-12 col-lg-5">
+                        <Card className="border-0">
+                            <h2 className="h5 fw-semibold mb-3">Agregar criterio</h2>
+                            <div className="row g-2 mb-3">
+                                <div className="col-12">
+                                    <label className="form-label small">Nombre del criterio</label>
+                                    <input className="form-control" placeholder="Ej: Desarrollo Lógico" value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addCriteria(); }} />
+                                </div>
+                                <div className="col-6">
+                                    <label className="form-label small">Puntaje máximo</label>
+                                    <input className="form-control" type="number" min={1} placeholder="10" value={newMaxScore} onChange={(e) => setNewMaxScore(e.target.value === "" ? "" : Number(e.target.value))} />
+                                </div>
+                                <div className="col-6">
+                                    <label className="form-label small">Descripción (opcional)</label>
+                                    <input className="form-control" placeholder="Qué se evalúa" value={newDescription} onChange={(e) => setNewDescription(e.target.value)} />
+                                </div>
+                                <div className="col-12">
+                                    <label className="form-label small">Respuesta de referencia (pauta)</label>
+                                    <textarea className="form-control" rows={2} placeholder="Respuesta esperada para la IA..." value={newReferenceAnswer} onChange={(e) => setNewReferenceAnswer(e.target.value)} />
+                                </div>
+                            </div>
+                            <Button type="button" onClick={addCriteria} icon={<Plus size={16} />}>Agregar criterio</Button>
+                        </Card>
+                    </div>
+                    <div className="col-12 col-lg-7">
+                        <Card className="border-0">
+                            <div className="d-flex justify-content-between align-items-center mb-3">
+                                <h2 className="h5 fw-semibold mb-0">Criterios definidos</h2>
+                                <span className="text-secondary small">Total: {criteriaList.reduce((s, c) => s + Number(c.maxScore || 0), 0)} pts</span>
+                            </div>
+                            {criteriaList.length === 0 ? (
+                                <p className="text-secondary small mb-3">Sin criterios. Agrega uno desde el panel izquierdo.</p>
+                            ) : (
+                                <div className="table-responsive mb-3">
+                                    <table className="table table-sm align-middle mb-0">
+                                        <thead><tr><th>Criterio</th><th className="text-center">Pts. máx</th><th><span className="visually-hidden">Acciones</span></th></tr></thead>
+                                        <tbody>
+                                            {criteriaList.map((c) => (
+                                                <tr key={c.tempId}>
+                                                    <td>
+                                                        <div className="fw-medium">{c.name}</div>
+                                                        {c.description && <div className="text-secondary small">{c.description}</div>}
+                                                    </td>
+                                                    <td className="text-center">{c.maxScore}</td>
+                                                    <td className="text-end">
+                                                        <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => setCriteriaList((prev) => prev.filter((x) => x.tempId !== c.tempId))} aria-label={`Eliminar ${c.name}`}>
+                                                            <Trash2 size={13} />
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                        <tfoot className="table-light"><tr><td className="fw-semibold">Total</td><td className="fw-semibold text-center">{criteriaList.reduce((s, c) => s + Number(c.maxScore || 0), 0)}</td><td /></tr></tfoot>
+                                    </table>
+                                </div>
+                            )}
+                            <Button type="button" onClick={() => void saveRubric()} isLoading={isSaving} icon={<Save size={16} />}>Guardar rúbrica</Button>
+                        </Card>
+                    </div>
+                </div>
+            )}
+
+            {tab === "config" && (
+                <div className="row g-3">
+                    {/* Model & grading parameters */}
+                    <div className="col-12 col-lg-5">
+                        <Card className="border-0">
+                            <h2 className="h5 fw-semibold mb-3 d-flex align-items-center gap-2"><Brain size={18} /> Modelo y parámetros</h2>
+
+                            <div className="mb-3">
+                                <label htmlFor="ai-model" className="form-label small fw-medium">Modelo</label>
+                                <select id="ai-model" className="form-select" value={aiModel} onChange={(e) => setAiModel(e.target.value)}>
+                                    <option value="claude-sonnet-4-6">Claude Sonnet 4.6 (Recomendado)</option>
+                                    <option value="claude-opus-4-8">Claude Opus 4.8 (Más capaz, más lento)</option>
+                                    <option value="claude-haiku-4-5-20251001">Claude Haiku 4.5 (Rápido, económico)</option>
+                                </select>
+                                <div className="form-text">Sonnet es el mejor balance costo/calidad para corrección.</div>
+                            </div>
+
+                            <div className="mb-3">
+                                <label htmlFor="ai-exam-type" className="form-label small fw-medium">Tipo de examen</label>
+                                <select id="ai-exam-type" className="form-select" value={aiExamType} onChange={(e) => setAiExamType(e.target.value)}>
+                                    <option value="auto">Auto-detectar según nombre del curso</option>
+                                    <option value="math">Matemáticas / Ciencias (paso a paso, riguroso)</option>
+                                    <option value="humanities">Humanidades / Ciencias sociales (conceptual, argumentativo)</option>
+                                    <option value="general">General (balanceado)</option>
+                                </select>
+                                <div className="form-text">
+                                    {aiExamType === "auto"
+                                        ? "El sistema detectará el tipo según palabras clave en el nombre del curso."
+                                        : aiExamType === "math"
+                                          ? "Temperatura 0.1 — el modelo verifica cada paso matemático con rigor."
+                                          : aiExamType === "humanities"
+                                            ? "Temperatura 0.3 — el modelo evalúa profundidad conceptual y calidad argumentativa."
+                                            : "Temperatura 0.2 — evaluación balanceada de contenido y forma."}
+                                </div>
+                            </div>
+
+                            <div className="mb-3">
+                                <label className="form-label small fw-medium d-flex justify-content-between">
+                                    Temperatura
+                                    <span className="text-primary fw-bold">{aiTemperature.toFixed(2)}</span>
+                                </label>
+                                <input
+                                    type="range" className="form-range" min={0} max={1} step={0.05}
+                                    aria-label="Temperatura del modelo"
+                                    value={aiTemperature}
+                                    onChange={(e) => setAiTemperature(Number(e.target.value))}
+                                />
+                                <div className="d-flex justify-content-between text-secondary ai-config-range-labels">
+                                    <span>0.0 — Determinista</span>
+                                    <span>1.0 — Creativo</span>
+                                </div>
+                                <div className="form-text">
+                                    {aiExamType === "auto" ? "Si es Auto, se aplica la temperatura por defecto según el tipo detectado." : "Sobreescribe la temperatura por defecto del tipo de examen."}
+                                </div>
+                            </div>
+
+                            <div className="mb-0">
+                                <label className="form-label small fw-medium">Porcentaje de aprobación (%)</label>
+                                <div className="input-group">
+                                    <input
+                                        type="number" className="form-control" min={1} max={99}
+                                        aria-label="Porcentaje de aprobación"
+                                        value={aiPassingPct}
+                                        onChange={(e) => setAiPassingPct(Number(e.target.value))}
+                                    />
+                                    <span className="input-group-text">%</span>
+                                </div>
+                                <div className="form-text">Umbral para convertir puntaje a nota 4.0 en escala chilena 1–7.</div>
+                            </div>
+                        </Card>
+                    </div>
+
+                    {/* Prompt customization */}
+                    <div className="col-12 col-lg-7">
+                        <Card className="border-0 mb-3">
+                            <h2 className="h5 fw-semibold mb-1">Prompt del sistema</h2>
+                            <p className="text-secondary small mb-2">
+                                Si se deja vacío, se usa el prompt integrado según el tipo de examen. Úsalo para agregar contexto del ramo, lenguaje esperado, bibliografía, etc.
+                            </p>
+                            <textarea
+                                className="form-control font-monospace ai-config-prompt"
+                                rows={9}
+                                aria-label="Prompt del sistema personalizado"
+                                placeholder={`Ejemplo:\nEres un corrector de la Universidad de Buenos Aires para el ramo Cálculo II. El idioma es español rioplatense. Los estudiantes deben demostrar dominio de derivadas e integrales definidas. Penaliza fuertemente los errores conceptuales y permite puntaje parcial cuando el método es correcto.`}
+                                value={aiSystemPrompt}
+                                onChange={(e) => setAiSystemPrompt(e.target.value)}
+                            />
+                        </Card>
+
+                        <Card className="border-0 mb-3">
+                            <h2 className="h5 fw-semibold mb-1">Contexto adicional</h2>
+                            <p className="text-secondary small mb-2">
+                                Se agrega al final del prompt de evaluación (después de la respuesta del estudiante). Úsalo para instrucciones específicas de esta evaluación.
+                            </p>
+                            <textarea
+                                className="form-control ai-config-extra"
+                                rows={4}
+                                aria-label="Contexto adicional para el modelo"
+                                placeholder="Ejemplo: Esta es la primera prueba parcial. La pregunta 1 admite dos enfoques válidos: por sustitución trigonométrica o por partes. Ambos deben recibir puntaje completo si están correctamente ejecutados."
+                                value={aiExtraContext}
+                                onChange={(e) => setAiExtraContext(e.target.value)}
+                            />
+                        </Card>
+
+                        <Button
+                            type="button"
+                            onClick={() => void saveAIConfig()}
+                            isLoading={isSavingConfig}
+                            icon={<Save size={16} />}
+                        >
+                            Guardar configuración IA
+                        </Button>
+                    </div>
+                </div>
+            )}
+
+            {/* Quick-edit grade modal */}
+            <Modal
+                isOpen={editSub !== null}
+                onClose={() => setEditSub(null)}
+                title={`Editar nota — ${editSub?.student.name ?? ""}`}
+                footer={
+                    <div className="d-flex gap-2 justify-content-end w-100">
+                        <button type="button" className="btn btn-outline-secondary" onClick={() => setEditSub(null)}>
+                            Cancelar
+                        </button>
+                        <button
+                            type="button"
+                            className="btn btn-success d-flex align-items-center gap-2"
+                            disabled={editSaving}
+                            onClick={() => void saveEdit()}
+                        >
+                            {editSaving ? <span className="spinner-border spinner-border-sm" role="status" /> : <Save size={15} />}
+                            Guardar
+                        </button>
+                    </div>
+                }
+            >
+                {editSub && (() => {
+                    const maxTotal = num(assessment?.maxTotalScore ?? 100);
+                    const passingPct = assessment?.aiPassingPct ?? 60;
+                    const details = editSub.grading?.gradingDetails ?? [];
+                    const hasCriteria = details.length > 0;
+
+                    // Live-computed values from criterion inputs
+                    const editTotal = hasCriteria
+                        ? Math.round(Object.values(editCriteriaScores).reduce((a, b) => a + b, 0) * 10) / 10
+                        : null;
+                    const computedGrade = hasCriteria && maxTotal > 0
+                        ? percentageToGrade((editTotal! / maxTotal) * 100, passingPct)
+                        : editGrade;
+                    const displayGrade = Math.max(1, Math.min(7, computedGrade));
+                    const isApproved = displayGrade >= 4;
+
+                    return (
+                        <div className="row g-3">
+                            {/* Per-criterion score table */}
+                            {hasCriteria && (
+                                <div className="col-12">
+                                    <div className="fw-medium small mb-2">Puntajes por criterio</div>
+                                    <div className="table-responsive">
+                                        <table className="table table-sm align-middle mb-0 border rounded-3 overflow-hidden">
+                                            <thead className="table-light">
+                                                <tr>
+                                                    <th>Criterio</th>
+                                                    <th className="text-center text-nowrap text-secondary fw-normal">IA propuso</th>
+                                                    <th className="text-center edit-score-col">Puntaje final</th>
+                                                    <th className="text-center">Máx</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {details.map((d) => {
+                                                    const max = num(d.rubricCriteria.maxScore);
+                                                    const current = editCriteriaScores[d.id] ?? num(d.aiScore);
+                                                    const pct = max > 0 ? Math.round((current / max) * 100) : 0;
+                                                    return (
+                                                        <tr key={d.id}>
+                                                            <td>
+                                                                <div className="small fw-medium">{d.rubricCriteria.name}</div>
+                                                                {d.aiFeedback && <div className="text-secondary edit-criterion-hint">{d.aiFeedback}</div>}
+                                                            </td>
+                                                            <td className="text-center text-secondary small">
+                                                                {numFmt(num(d.aiScore))}
+                                                            </td>
+                                                            <td className="text-center">
+                                                                <input
+                                                                    type="number"
+                                                                    min={0} max={max} step={0.5}
+                                                                    aria-label={`Puntaje ${d.rubricCriteria.name}`}
+                                                                    className="form-control form-control-sm text-center"
+                                                                    value={current}
+                                                                    onChange={(e) => {
+                                                                        const v = Math.min(max, Math.max(0, Number(e.target.value)));
+                                                                        setEditCriteriaScores((prev) => ({ ...prev, [d.id]: v }));
+                                                                    }}
+                                                                />
+                                                            </td>
+                                                            <td className="text-center">
+                                                                <span className="text-secondary small">{max}</span>
+                                                                <span className={`d-block grades-badge badge ${pct >= 50 ? "bg-success-subtle text-success" : "bg-warning-subtle text-warning"}`}>
+                                                                    {pct}%
+                                                                </span>
+                                                            </td>
+                                                        </tr>
+                                                    );
+                                                })}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Summary row */}
+                            <div className="col-12">
+                                <div className={`d-flex align-items-center gap-3 p-3 rounded-3 ${isApproved ? "bg-success-subtle" : "bg-danger-subtle"}`}>
+                                    {hasCriteria ? (
+                                        <>
+                                            <div className="text-secondary small">Total:</div>
+                                            <span className="fw-bold">{editTotal}/{maxTotal}</span>
+                                            <div className="text-secondary small ms-2">→ Nota calculada:</div>
+                                        </>
+                                    ) : (
+                                        <div className="text-secondary small">Nota final:</div>
+                                    )}
+                                    <span className={`h4 mb-0 fw-bold ${isApproved ? "text-success" : "text-danger"}`}>
+                                        {numFmt(displayGrade)}
+                                    </span>
+                                    <span className={`fw-medium small ${isApproved ? "text-success" : "text-danger"}`}>
+                                        {isApproved ? "Aprobado" : "Reprobado"}
+                                    </span>
+                                    {editSub.grading?.aiGrade != null && (
+                                        <span className="text-secondary small ms-auto">
+                                            IA: {numFmt(num(editSub.grading.aiGrade))}
+                                        </span>
+                                    )}
+                                </div>
+                            </div>
+
+                            {/* Direct grade input — only when no criteria */}
+                            {!hasCriteria && (
+                                <div className="col-sm-6">
+                                    <label htmlFor="edit-grade" className="form-label fw-medium">Nota final (1.0 – 7.0)</label>
+                                    <input
+                                        id="edit-grade"
+                                        type="number"
+                                        className="form-control form-control-lg text-center fw-bold"
+                                        min={1} max={7} step={0.1}
+                                        value={editGrade}
+                                        onChange={(e) => setEditGrade(Number(e.target.value))}
+                                    />
+                                </div>
+                            )}
+
+                            <div className={hasCriteria ? "col-12" : "col-sm-6"}>
+                                <label htmlFor="edit-status" className="form-label fw-medium">Estado</label>
+                                <select
+                                    id="edit-status"
+                                    className="form-select"
+                                    value={editStatus}
+                                    onChange={(e) => setEditStatus(e.target.value as "HUMAN_AUDITED" | "PUBLISHED")}
+                                >
+                                    <option value="HUMAN_AUDITED">Auditado (no visible al estudiante)</option>
+                                    <option value="PUBLISHED">Publicado (visible al estudiante)</option>
+                                </select>
+                            </div>
+
+                            <div className="col-12">
+                                <label htmlFor="edit-feedback" className="form-label fw-medium">Retroalimentación</label>
+                                <textarea
+                                    id="edit-feedback"
+                                    className="form-control"
+                                    rows={3}
+                                    placeholder="Comentario para el estudiante (opcional)..."
+                                    value={editFeedback}
+                                    onChange={(e) => setEditFeedback(e.target.value)}
+                                />
+                            </div>
+                        </div>
+                    );
+                })()}
+            </Modal>
+        </div>
+    );
+}

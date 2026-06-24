@@ -1,6 +1,35 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 
+export async function GET(
+    _request: NextRequest,
+    context: { params: Promise<{ id: string }> },
+) {
+    try {
+        const { id } = await context.params;
+        const assessment = await prisma.assessment.findUnique({
+            where: { id },
+            include: {
+                course: {
+                    include: {
+                        enrollments: {
+                            include: { student: { select: { id: true, name: true, email: true } } },
+                            orderBy: { student: { name: "asc" } },
+                        },
+                    },
+                },
+                rubricCriteria: { orderBy: { name: "asc" } },
+            },
+        });
+        if (!assessment) {
+            return NextResponse.json({ success: false, error: "Evaluación no encontrada" }, { status: 404 });
+        }
+        return NextResponse.json({ success: true, evaluation: assessment });
+    } catch {
+        return NextResponse.json({ success: false, error: "Error al obtener evaluación" }, { status: 500 });
+    }
+}
+
 export async function PUT(
     request: NextRequest,
     context: { params: Promise<{ id: string }> },
@@ -8,25 +37,33 @@ export async function PUT(
     try {
         const { id } = await context.params;
         const body = await request.json();
-        const name = (body?.name ?? "").toString().trim();
+        const title = (body?.title ?? body?.name ?? "").toString().trim();
 
-        if (!name) {
-            return NextResponse.json({ success: false, error: "Nombre de evaluacion requerido" }, { status: 400 });
+        if (!title) {
+            return NextResponse.json({ success: false, error: "Título de evaluación requerido" }, { status: 400 });
         }
 
-        const existingEvaluation = await prisma.evaluation.findUnique({ where: { id } });
-        if (!existingEvaluation) {
-            return NextResponse.json({ success: false, error: "Evaluacion no encontrada" }, { status: 404 });
+        const existing = await prisma.assessment.findUnique({ where: { id } });
+        if (!existing) {
+            return NextResponse.json({ success: false, error: "Evaluación no encontrada" }, { status: 404 });
         }
 
-        const updatedEvaluation = await prisma.evaluation.update({
-            where: { id },
-            data: { name },
-        });
+        const data: Record<string, unknown> = { title };
+        if (body?.description !== undefined) data.description = body.description || null;
+        if (body?.maxTotalScore != null) data.maxTotalScore = Number(body.maxTotalScore);
+        if (body?.rubricFileUrl !== undefined) data.rubricFileUrl = body.rubricFileUrl ?? null;
+        // AI config fields
+        if (body?.aiExamType !== undefined) data.aiExamType = body.aiExamType || null;
+        if (body?.aiTemperature !== undefined) data.aiTemperature = body.aiTemperature != null ? Number(body.aiTemperature) : null;
+        if (body?.aiPassingPct !== undefined) data.aiPassingPct = body.aiPassingPct != null ? Number(body.aiPassingPct) : null;
+        if (body?.aiSystemPrompt !== undefined) data.aiSystemPrompt = body.aiSystemPrompt || null;
+        if (body?.aiExtraContext !== undefined) data.aiExtraContext = body.aiExtraContext || null;
+        if (body?.aiModel !== undefined) data.aiModel = body.aiModel || null;
 
-        return NextResponse.json({ success: true, evaluation: updatedEvaluation });
+        const updated = await prisma.assessment.update({ where: { id }, data });
+        return NextResponse.json({ success: true, evaluation: updated });
     } catch {
-        return NextResponse.json({ success: false, error: "Error al actualizar evaluacion" }, { status: 500 });
+        return NextResponse.json({ success: false, error: "Error al actualizar evaluación" }, { status: 500 });
     }
 }
 
@@ -37,14 +74,14 @@ export async function DELETE(
     try {
         const { id } = await context.params;
 
-        const existingEvaluation = await prisma.evaluation.findUnique({ where: { id } });
-        if (!existingEvaluation) {
-            return NextResponse.json({ success: false, error: "Evaluacion no encontrada" }, { status: 404 });
+        const existing = await prisma.assessment.findUnique({ where: { id } });
+        if (!existing) {
+            return NextResponse.json({ success: false, error: "Evaluación no encontrada" }, { status: 404 });
         }
 
-        await prisma.evaluation.delete({ where: { id } });
+        await prisma.assessment.delete({ where: { id } });
         return NextResponse.json({ success: true });
     } catch {
-        return NextResponse.json({ success: false, error: "Error al eliminar evaluacion" }, { status: 500 });
+        return NextResponse.json({ success: false, error: "Error al eliminar evaluación" }, { status: 500 });
     }
 }

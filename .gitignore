@@ -42,3 +42,6 @@ prisma/dev.db
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# uploaded exam images (stored locally, not committed)
+/public/uploads/

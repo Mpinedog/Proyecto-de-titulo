@@ -1,0 +1,56 @@
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+
+type CriteriaInput = {
+    name: string;
+    maxScore: number;
+    description?: string | null;
+    referenceAnswer?: string | null;
+};
+
+export async function PUT(
+    request: NextRequest,
+    context: { params: Promise<{ id: string }> },
+) {
+    try {
+        const { id } = await context.params;
+
+        const assessment = await prisma.assessment.findUnique({ where: { id } });
+        if (!assessment) {
+            return NextResponse.json({ success: false, error: "Evaluación no encontrada" }, { status: 404 });
+        }
+
+        const body = await request.json();
+        const criterios: CriteriaInput[] = Array.isArray(body?.criterios) ? body.criterios : [];
+
+        if (criterios.length === 0) {
+            return NextResponse.json(
+                { success: false, error: "Se requiere al menos un criterio" },
+                { status: 400 },
+            );
+        }
+
+        // Reemplaza todos los criterios de la evaluación en una transacción
+        await prisma.$transaction([
+            prisma.rubricCriteria.deleteMany({ where: { assessmentId: id } }),
+            prisma.rubricCriteria.createMany({
+                data: criterios.map((c) => ({
+                    assessmentId: id,
+                    name: String(c.name).trim(),
+                    maxScore: Number(c.maxScore),
+                    description: c.description ?? null,
+                    referenceAnswer: c.referenceAnswer ?? null,
+                })),
+            }),
+        ]);
+
+        const updated = await prisma.assessment.findUnique({
+            where: { id },
+            include: { rubricCriteria: { orderBy: { name: "asc" } } },
+        });
+
+        return NextResponse.json({ success: true, evaluation: updated });
+    } catch {
+        return NextResponse.json({ success: false, error: "Error al guardar rúbrica" }, { status: 500 });
+    }
+}

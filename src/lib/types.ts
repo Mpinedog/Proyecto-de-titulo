@@ -1,61 +1,78 @@
-// Tipos compartidos para toda la aplicación
+export type UserRole = "STUDENT" | "PROFESSOR" | "ADMIN";
+export type GradingStatus = "PENDING" | "AI_GRADED" | "HUMAN_AUDITED" | "PUBLISHED";
 
-export type ExamStatus = "pending" | "processing" | "transcribed" | "evaluated" | "completed" | "error";
-
-export interface Exam {
+export interface AppUser {
     id: string;
-    courseId: string;
-    evaluationId: string;
-    studentName: string;
-    studentLastName: string;
-    fileName: string;
-    status: ExamStatus;
+    name: string;
+    email: string;
+    role: UserRole;
     createdAt: Date;
-    updatedAt: Date;
-    rawImage?: string;
 }
 
-export interface ProcessingResult {
-    examId: string;
-    ocrText: string;
-    correctedText: string;
-    processedAt: Date;
-    confidence: number;
-}
-
-export interface EvaluationResult {
-    examId: string;
-    totalScore: number;
-    maxScore: number;
-    percentage: number;
-    feedback: string;
-    answers: AnswerEvaluation[];
-    evaluatedAt: Date;
-}
-
-export interface AnswerEvaluation {
-    questionNumber: number;
-    studentAnswer: string;
-    isCorrect: boolean;
-    score: number;
-    maxScore: number;
-    feedback: string;
-}
-
-export interface Course {
+export interface AppCourse {
     id: string;
-    name: string;
     code: string;
-    description?: string;
+    name: string;
+    semester: string;
+    professorId: string;
 }
 
-export interface Evaluation {
+export interface AppAssessment {
     id: string;
     courseId: string;
-    name: string;
-    description?: string;
-    totalQuestions: number;
+    title: string;
+    description: string | null;
+    maxTotalScore: number;
+    dueDate: Date | null;
 }
+
+export interface AppRubricCriteria {
+    id: string;
+    assessmentId: string;
+    name: string;
+    description: string | null;
+    maxScore: number;
+    referenceAnswer: string | null;
+}
+
+export interface AppGradingDetail {
+    id: string;
+    gradingId: string;
+    rubricCriteriaId: string;
+    aiScore: number;
+    aiFeedback: string;
+    finalScore: number | null;
+    rubricCriteria?: AppRubricCriteria;
+}
+
+export interface AppGrading {
+    id: string;
+    submissionId: string;
+    aiTotalScore: number;
+    aiGrade: number | null;
+    aiGeneralFeedback: string;
+    finalTotalScore: number | null;
+    finalGrade: number | null;
+    finalGeneralFeedback: string | null;
+    confidenceScore: number;
+    status: GradingStatus;
+    gradingDetails?: AppGradingDetail[];
+}
+
+export interface AppSubmission {
+    id: string;
+    assessmentId: string;
+    studentId: string;
+    fileUrl: string | null;
+    ocrTranscript: string | null;
+    submittedAt: Date;
+    student?: Pick<AppUser, "id" | "name" | "email">;
+    assessment?: AppAssessment & { course?: Pick<AppCourse, "id" | "name"> };
+    grading?: AppGrading | null;
+}
+
+// Tipo legacy para las páginas del dashboard que usan parsers
+export type DashboardRecord = AppSubmission;
 
 export interface DashboardStats {
     totalExams: number;

@@ -13,7 +13,7 @@ type Course = {
 type Evaluation = {
     id: string;
     courseId: string;
-    name: string;
+    title: string;
 };
 
 type UploadStatus = "pending" | "processing" | "done" | "error";
@@ -83,8 +83,8 @@ async function parseJsonSafe<T>(response: Response): Promise<ApiResult<T>> {
     if (!rawText) {
         return {
             success: false,
-            error: `Respuesta vacia del servidor (${response.status})`,
-        };
+            error: `Respuesta vacía del servidor (${response.status})`,
+        } as ApiResult<T>;
     }
 
     try {
@@ -92,8 +92,8 @@ async function parseJsonSafe<T>(response: Response): Promise<ApiResult<T>> {
     } catch {
         return {
             success: false,
-            error: `Respuesta invalida del servidor (${response.status})`,
-        };
+            error: `Respuesta inválida del servidor (${response.status})`,
+        } as ApiResult<T>;
     }
 }
 
@@ -149,20 +149,16 @@ export default function NuevoEscaneoPage() {
             return;
         }
 
-        const exists = preferredEvaluationId && nextEvaluations.some((evaluation) => evaluation.id === preferredEvaluationId);
+        const exists = preferredEvaluationId && nextEvaluations.some((e) => e.id === preferredEvaluationId);
         setSelectedEvaluationId(exists ? preferredEvaluationId : nextEvaluations[0].id);
     };
 
     useEffect(() => {
-        void (async () => {
-            await loadCourses();
-        })();
+        void (async () => { await loadCourses(); })();
     }, []);
 
     useEffect(() => {
-        void (async () => {
-            await loadEvaluations(selectedCourseId);
-        })();
+        void (async () => { await loadEvaluations(selectedCourseId); })();
     }, [selectedCourseId]);
 
     useEffect(() => {
@@ -180,10 +176,7 @@ export default function NuevoEscaneoPage() {
 
     const createCourse = async () => {
         const name = newCourseName.trim();
-        if (!name) {
-            alert("Ingresa un nombre de curso.");
-            return;
-        }
+        if (!name) { alert("Ingresa un nombre de curso."); return; }
 
         const response = await fetch("/api/courses", {
             method: "POST",
@@ -192,10 +185,7 @@ export default function NuevoEscaneoPage() {
         });
         const result = await parseJsonSafe<{ course: Course }>(response);
 
-        if (!result.success) {
-            alert(result.error ?? "No se pudo crear el curso.");
-            return;
-        }
+        if (!result.success) { alert(result.error ?? "No se pudo crear el curso."); return; }
 
         setNewCourseName("");
         await loadCourses(result.course.id);
@@ -208,10 +198,7 @@ export default function NuevoEscaneoPage() {
 
     const saveCourse = async () => {
         const name = editingCourseName.trim();
-        if (!editingCourseId || !name) {
-            alert("Nombre de curso invalido.");
-            return;
-        }
+        if (!editingCourseId || !name) { alert("Nombre de curso inválido."); return; }
 
         const response = await fetch(`/api/courses/${editingCourseId}`, {
             method: "PUT",
@@ -220,10 +207,7 @@ export default function NuevoEscaneoPage() {
         });
         const result = await parseJsonSafe<{ course: Course }>(response);
 
-        if (!result.success) {
-            alert(result.error ?? "No se pudo actualizar el curso.");
-            return;
-        }
+        if (!result.success) { alert(result.error ?? "No se pudo actualizar el curso."); return; }
 
         setEditingCourseId("");
         setEditingCourseName("");
@@ -231,45 +215,30 @@ export default function NuevoEscaneoPage() {
     };
 
     const deleteCourse = async (course: Course) => {
-        const confirmed = window.confirm(`Eliminar el curso \"${course.name}\" y todas sus evaluaciones?`);
+        const confirmed = window.confirm(`Eliminar el curso "${course.name}" y todas sus evaluaciones?`);
         if (!confirmed) return;
 
         const response = await fetch(`/api/courses/${course.id}`, { method: "DELETE" });
         const result = await parseJsonSafe(response);
-        if (!result.success) {
-            alert(result.error ?? "No se pudo eliminar el curso.");
-            return;
-        }
+        if (!result.success) { alert(result.error ?? "No se pudo eliminar el curso."); return; }
 
-        if (editingCourseId === course.id) {
-            setEditingCourseId("");
-            setEditingCourseName("");
-        }
+        if (editingCourseId === course.id) { setEditingCourseId(""); setEditingCourseName(""); }
         await loadCourses();
     };
 
     const createEvaluation = async () => {
-        const name = newEvaluationName.trim();
-        if (!selectedCourseId) {
-            alert("Selecciona un curso primero.");
-            return;
-        }
-        if (!name) {
-            alert("Ingresa un nombre de evaluacion.");
-            return;
-        }
+        const title = newEvaluationName.trim();
+        if (!selectedCourseId) { alert("Selecciona un curso primero."); return; }
+        if (!title) { alert("Ingresa un nombre de evaluación."); return; }
 
         const response = await fetch("/api/evaluations", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ courseId: selectedCourseId, name }),
+            body: JSON.stringify({ courseId: selectedCourseId, title }),
         });
         const result = await parseJsonSafe<{ evaluation: Evaluation }>(response);
 
-        if (!result.success) {
-            alert(result.error ?? "No se pudo crear la evaluacion.");
-            return;
-        }
+        if (!result.success) { alert(result.error ?? "No se pudo crear la evaluación."); return; }
 
         setNewEvaluationName("");
         await loadEvaluations(selectedCourseId, result.evaluation.id);
@@ -277,27 +246,21 @@ export default function NuevoEscaneoPage() {
 
     const startEditEvaluation = (evaluation: Evaluation) => {
         setEditingEvaluationId(evaluation.id);
-        setEditingEvaluationName(evaluation.name);
+        setEditingEvaluationName(evaluation.title);
     };
 
     const saveEvaluation = async () => {
-        const name = editingEvaluationName.trim();
-        if (!editingEvaluationId || !name) {
-            alert("Nombre de evaluacion invalido.");
-            return;
-        }
+        const title = editingEvaluationName.trim();
+        if (!editingEvaluationId || !title) { alert("Nombre de evaluación inválido."); return; }
 
         const response = await fetch(`/api/evaluations/${editingEvaluationId}`, {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name }),
+            body: JSON.stringify({ title }),
         });
         const result = await parseJsonSafe<{ evaluation: Evaluation }>(response);
 
-        if (!result.success) {
-            alert(result.error ?? "No se pudo actualizar la evaluacion.");
-            return;
-        }
+        if (!result.success) { alert(result.error ?? "No se pudo actualizar la evaluación."); return; }
 
         setEditingEvaluationId("");
         setEditingEvaluationName("");
@@ -305,20 +268,14 @@ export default function NuevoEscaneoPage() {
     };
 
     const deleteEvaluation = async (evaluation: Evaluation) => {
-        const confirmed = window.confirm(`Eliminar la evaluacion \"${evaluation.name}\"?`);
+        const confirmed = window.confirm(`Eliminar la evaluación "${evaluation.title}"?`);
         if (!confirmed) return;
 
         const response = await fetch(`/api/evaluations/${evaluation.id}`, { method: "DELETE" });
         const result = await parseJsonSafe(response);
-        if (!result.success) {
-            alert(result.error ?? "No se pudo eliminar la evaluacion.");
-            return;
-        }
+        if (!result.success) { alert(result.error ?? "No se pudo eliminar la evaluación."); return; }
 
-        if (editingEvaluationId === evaluation.id) {
-            setEditingEvaluationId("");
-            setEditingEvaluationName("");
-        }
+        if (editingEvaluationId === evaluation.id) { setEditingEvaluationId(""); setEditingEvaluationName(""); }
         await loadEvaluations(selectedCourseId);
     };
 
@@ -327,10 +284,7 @@ export default function NuevoEscaneoPage() {
         if (files.length === 0) return;
 
         const imageFiles = files.filter((file) => file.type.startsWith("image/"));
-        if (imageFiles.length === 0) {
-            alert("Selecciona al menos una imagen valida (JPG, PNG, WEBP)");
-            return;
-        }
+        if (imageFiles.length === 0) { alert("Selecciona al menos una imagen válida (JPG, PNG, WEBP)"); return; }
 
         const nextItems: UploadItem[] = imageFiles.map((file) => ({
             id: `${file.name}-${file.lastModified}-${file.size}`,
@@ -354,10 +308,7 @@ export default function NuevoEscaneoPage() {
     };
 
     const processImagesWithOCR = async () => {
-        if (uploadItems.length === 0) {
-            alert("Primero sube fotos de pruebas.");
-            return;
-        }
+        if (uploadItems.length === 0) { alert("Primero sube fotos de pruebas."); return; }
 
         setIsScanning(true);
 
@@ -377,31 +328,18 @@ export default function NuevoEscaneoPage() {
                 });
                 const result = await parseJsonSafe<{ text?: string }>(response);
 
-                if (!result.success) {
-                    throw new Error(result.error ?? "No se pudo procesar");
-                }
+                if (!result.success) throw new Error(result.error ?? "No se pudo procesar");
 
                 setUploadItems((previous) =>
                     previous.map((item) =>
-                        item.id === currentItem.id
-                            ? {
-                                ...item,
-                                status: "done",
-                                extractedText: result.text ?? "",
-                            }
-                            : item,
+                        item.id === currentItem.id ? { ...item, status: "done", extractedText: result.text ?? "" } : item,
                     ),
                 );
             } catch (error) {
                 setUploadItems((previous) =>
                     previous.map((item) =>
                         item.id === currentItem.id
-                            ? {
-                                ...item,
-                                status: "error",
-                                extractedText: "",
-                                errorMessage: error instanceof Error ? error.message : "Error OCR",
-                            }
+                            ? { ...item, status: "error", extractedText: "", errorMessage: error instanceof Error ? error.message : "Error OCR" }
                             : item,
                     ),
                 );
@@ -412,10 +350,7 @@ export default function NuevoEscaneoPage() {
     };
 
     const saveResults = async () => {
-        if (!selectedCourseId || !selectedEvaluationId) {
-            alert("Selecciona curso y evaluacion antes de guardar.");
-            return;
-        }
+        if (!selectedEvaluationId) { alert("Selecciona una evaluación antes de guardar."); return; }
 
         const records = uploadItems
             .filter((item) => item.status === "done" && item.extractedText.trim().length > 0)
@@ -429,10 +364,7 @@ export default function NuevoEscaneoPage() {
                 };
             });
 
-        if (records.length === 0) {
-            alert("No hay resultados OCR para guardar.");
-            return;
-        }
+        if (records.length === 0) { alert("No hay resultados OCR para guardar."); return; }
 
         setIsSaving(true);
 
@@ -440,17 +372,11 @@ export default function NuevoEscaneoPage() {
             const response = await fetch("/api/records/batch", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    courseId: selectedCourseId,
-                    evaluationId: selectedEvaluationId,
-                    records,
-                }),
+                body: JSON.stringify({ assessmentId: selectedEvaluationId, records }),
             });
 
             const result = await parseJsonSafe<{ saved?: number }>(response);
-            if (!result.success) {
-                throw new Error(result.error ?? "No se pudieron guardar los resultados");
-            }
+            if (!result.success) throw new Error(result.error ?? "No se pudieron guardar los resultados");
 
             alert(`Se guardaron ${result.saved} resultados correctamente.`);
         } catch (error) {
@@ -464,13 +390,13 @@ export default function NuevoEscaneoPage() {
         <div className="container-fluid px-0">
             <div className="mb-4">
                 <h1 className="h2 fw-bold mb-1">Nuevo Escaneo</h1>
-                <p className="text-secondary mb-0">Sube fotos de pruebas, ejecuta OCR y guarda resultados por evaluacion.</p>
+                <p className="text-secondary mb-0">Sube fotos de pruebas, ejecuta OCR y guarda resultados por evaluación.</p>
             </div>
 
             <div className="row g-3">
                 <div className="col-12 col-xl-7">
                     <Card className="border-0 mb-3">
-                        <h2 className="h5 fw-semibold mb-3">Datos academicos</h2>
+                        <h2 className="h5 fw-semibold mb-3">Datos académicos</h2>
                         <div className="row g-3">
                             <div className="col-md-6">
                                 <label className="form-label">Curso</label>
@@ -483,27 +409,23 @@ export default function NuevoEscaneoPage() {
                                 >
                                     <option value="">Selecciona curso</option>
                                     {courses.map((course) => (
-                                        <option key={course.id} value={course.id}>
-                                            {course.name}
-                                        </option>
+                                        <option key={course.id} value={course.id}>{course.name}</option>
                                     ))}
                                 </select>
                             </div>
                             <div className="col-md-6">
-                                <label className="form-label">Evaluacion</label>
+                                <label className="form-label">Evaluación</label>
                                 <select
                                     className="form-select"
-                                    aria-label="Evaluacion"
-                                    title="Evaluacion"
+                                    aria-label="Evaluación"
+                                    title="Evaluación"
                                     value={selectedEvaluationId}
                                     onChange={(event) => setSelectedEvaluationId(event.target.value)}
                                     disabled={!selectedCourseId}
                                 >
-                                    <option value="">Selecciona evaluacion</option>
+                                    <option value="">Selecciona evaluación</option>
                                     {evaluations.map((evaluation) => (
-                                        <option key={evaluation.id} value={evaluation.id}>
-                                            {evaluation.name}
-                                        </option>
+                                        <option key={evaluation.id} value={evaluation.id}>{evaluation.title}</option>
                                     ))}
                                 </select>
                             </div>
@@ -514,14 +436,14 @@ export default function NuevoEscaneoPage() {
                                     <input
                                         type="text"
                                         className="form-control"
-                                        placeholder="Ej: Filosofia I"
+                                        placeholder="Ej: Filosofía I"
                                         value={newCourseName}
                                         onChange={(event) => setNewCourseName(event.target.value)}
                                     />
                                     <button
                                         type="button"
                                         className="btn btn-outline-primary"
-                                        onClick={createCourse}
+                                        onClick={() => void createCourse()}
                                         title="Crear curso"
                                         aria-label="Crear curso"
                                     >
@@ -531,7 +453,7 @@ export default function NuevoEscaneoPage() {
                             </div>
 
                             <div className="col-md-6">
-                                <label className="form-label">Crear evaluacion</label>
+                                <label className="form-label">Crear evaluación</label>
                                 <div className="input-group">
                                     <input
                                         type="text"
@@ -544,10 +466,10 @@ export default function NuevoEscaneoPage() {
                                     <button
                                         type="button"
                                         className="btn btn-outline-primary"
-                                        onClick={createEvaluation}
+                                        onClick={() => void createEvaluation()}
                                         disabled={!selectedCourseId}
-                                        title="Crear evaluacion"
-                                        aria-label="Crear evaluacion"
+                                        title="Crear evaluación"
+                                        aria-label="Crear evaluación"
                                     >
                                         <Plus size={16} />
                                     </button>
@@ -557,14 +479,12 @@ export default function NuevoEscaneoPage() {
 
                         <div className="row g-3 mt-1">
                             <div className="col-md-6">
-                                <h3 className="h6 mb-2">Gestion de cursos</h3>
+                                <h3 className="h6 mb-2">Gestión de cursos</h3>
                                 <div className="table-responsive">
                                     <table className="table table-sm align-middle">
                                         <tbody>
                                             {courses.length === 0 && (
-                                                <tr>
-                                                    <td className="text-secondary">Sin cursos.</td>
-                                                </tr>
+                                                <tr><td className="text-secondary">Sin cursos.</td></tr>
                                             )}
                                             {courses.map((course) => (
                                                 <tr key={course.id}>
@@ -586,48 +506,13 @@ export default function NuevoEscaneoPage() {
                                                     <td className="text-end">
                                                         {editingCourseId === course.id ? (
                                                             <div className="btn-group btn-group-sm">
-                                                                <button
-                                                                    type="button"
-                                                                    className="btn btn-outline-success"
-                                                                    onClick={saveCourse}
-                                                                    title="Guardar curso"
-                                                                    aria-label="Guardar curso"
-                                                                >
-                                                                    <Check size={14} />
-                                                                </button>
-                                                                <button
-                                                                    type="button"
-                                                                    className="btn btn-outline-secondary"
-                                                                    onClick={() => {
-                                                                        setEditingCourseId("");
-                                                                        setEditingCourseName("");
-                                                                    }}
-                                                                    title="Cancelar edicion de curso"
-                                                                    aria-label="Cancelar edicion de curso"
-                                                                >
-                                                                    <X size={14} />
-                                                                </button>
+                                                                <button type="button" className="btn btn-outline-success" onClick={() => void saveCourse()} title="Guardar" aria-label="Guardar curso"><Check size={14} /></button>
+                                                                <button type="button" className="btn btn-outline-secondary" onClick={() => { setEditingCourseId(""); setEditingCourseName(""); }} title="Cancelar" aria-label="Cancelar"><X size={14} /></button>
                                                             </div>
                                                         ) : (
                                                             <div className="btn-group btn-group-sm">
-                                                                <button
-                                                                    type="button"
-                                                                    className="btn btn-outline-primary"
-                                                                    onClick={() => startEditCourse(course)}
-                                                                    title="Editar curso"
-                                                                    aria-label="Editar curso"
-                                                                >
-                                                                    <Pencil size={14} />
-                                                                </button>
-                                                                <button
-                                                                    type="button"
-                                                                    className="btn btn-outline-danger"
-                                                                    onClick={() => deleteCourse(course)}
-                                                                    title="Eliminar curso"
-                                                                    aria-label="Eliminar curso"
-                                                                >
-                                                                    <Trash2 size={14} />
-                                                                </button>
+                                                                <button type="button" className="btn btn-outline-primary" onClick={() => startEditCourse(course)} title="Editar curso" aria-label="Editar curso"><Pencil size={14} /></button>
+                                                                <button type="button" className="btn btn-outline-danger" onClick={() => void deleteCourse(course)} title="Eliminar curso" aria-label="Eliminar curso"><Trash2 size={14} /></button>
                                                             </div>
                                                         )}
                                                     </td>
@@ -639,14 +524,12 @@ export default function NuevoEscaneoPage() {
                             </div>
 
                             <div className="col-md-6">
-                                <h3 className="h6 mb-2">Gestion de evaluaciones</h3>
+                                <h3 className="h6 mb-2">Gestión de evaluaciones</h3>
                                 <div className="table-responsive">
                                     <table className="table table-sm align-middle">
                                         <tbody>
                                             {evaluations.length === 0 && (
-                                                <tr>
-                                                    <td className="text-secondary">Sin evaluaciones.</td>
-                                                </tr>
+                                                <tr><td className="text-secondary">Sin evaluaciones.</td></tr>
                                             )}
                                             {evaluations.map((evaluation) => (
                                                 <tr key={evaluation.id}>
@@ -656,60 +539,25 @@ export default function NuevoEscaneoPage() {
                                                                 className="form-control form-control-sm"
                                                                 value={editingEvaluationName}
                                                                 onChange={(event) => setEditingEvaluationName(event.target.value)}
-                                                                placeholder="Nombre de la evaluacion"
-                                                                title="Nombre de la evaluacion"
+                                                                placeholder="Nombre de la evaluación"
+                                                                title="Nombre de la evaluación"
                                                             />
                                                         ) : (
                                                             <span className={selectedEvaluationId === evaluation.id ? "fw-semibold" : ""}>
-                                                                {evaluation.name}
+                                                                {evaluation.title}
                                                             </span>
                                                         )}
                                                     </td>
                                                     <td className="text-end">
                                                         {editingEvaluationId === evaluation.id ? (
                                                             <div className="btn-group btn-group-sm">
-                                                                <button
-                                                                    type="button"
-                                                                    className="btn btn-outline-success"
-                                                                    onClick={saveEvaluation}
-                                                                    title="Guardar evaluacion"
-                                                                    aria-label="Guardar evaluacion"
-                                                                >
-                                                                    <Check size={14} />
-                                                                </button>
-                                                                <button
-                                                                    type="button"
-                                                                    className="btn btn-outline-secondary"
-                                                                    onClick={() => {
-                                                                        setEditingEvaluationId("");
-                                                                        setEditingEvaluationName("");
-                                                                    }}
-                                                                    title="Cancelar edicion de evaluacion"
-                                                                    aria-label="Cancelar edicion de evaluacion"
-                                                                >
-                                                                    <X size={14} />
-                                                                </button>
+                                                                <button type="button" className="btn btn-outline-success" onClick={() => void saveEvaluation()} title="Guardar" aria-label="Guardar evaluación"><Check size={14} /></button>
+                                                                <button type="button" className="btn btn-outline-secondary" onClick={() => { setEditingEvaluationId(""); setEditingEvaluationName(""); }} title="Cancelar" aria-label="Cancelar"><X size={14} /></button>
                                                             </div>
                                                         ) : (
                                                             <div className="btn-group btn-group-sm">
-                                                                <button
-                                                                    type="button"
-                                                                    className="btn btn-outline-primary"
-                                                                    onClick={() => startEditEvaluation(evaluation)}
-                                                                    title="Editar evaluacion"
-                                                                    aria-label="Editar evaluacion"
-                                                                >
-                                                                    <Pencil size={14} />
-                                                                </button>
-                                                                <button
-                                                                    type="button"
-                                                                    className="btn btn-outline-danger"
-                                                                    onClick={() => deleteEvaluation(evaluation)}
-                                                                    title="Eliminar evaluacion"
-                                                                    aria-label="Eliminar evaluacion"
-                                                                >
-                                                                    <Trash2 size={14} />
-                                                                </button>
+                                                                <button type="button" className="btn btn-outline-primary" onClick={() => startEditEvaluation(evaluation)} title="Editar evaluación" aria-label="Editar evaluación"><Pencil size={14} /></button>
+                                                                <button type="button" className="btn btn-outline-danger" onClick={() => void deleteEvaluation(evaluation)} title="Eliminar evaluación" aria-label="Eliminar evaluación"><Trash2 size={14} /></button>
                                                             </div>
                                                         )}
                                                     </td>
@@ -723,24 +571,16 @@ export default function NuevoEscaneoPage() {
                     </Card>
 
                     <Card className="border-0">
-                        <h2 className="h5 fw-semibold mb-3">Metodo de captura</h2>
+                        <h2 className="h5 fw-semibold mb-3">Método de captura</h2>
                         <div className="row g-3 mb-3">
                             <div className="col-md-6">
-                                <button
-                                    type="button"
-                                    onClick={() => setMethod("camera")}
-                                    className={`btn w-100 text-start p-3 ${method === "camera" ? "btn-primary" : "btn-outline-primary"}`}
-                                >
-                                    <span className="d-flex align-items-center gap-2 fw-semibold"><Camera size={18} /> Camara</span>
+                                <button type="button" onClick={() => setMethod("camera")} className={`btn w-100 text-start p-3 ${method === "camera" ? "btn-primary" : "btn-outline-primary"}`}>
+                                    <span className="d-flex align-items-center gap-2 fw-semibold"><Camera size={18} /> Cámara</span>
                                     <span className="d-block small mt-1">Captura en vivo desde dispositivo</span>
                                 </button>
                             </div>
                             <div className="col-md-6">
-                                <button
-                                    type="button"
-                                    onClick={() => setMethod("file")}
-                                    className={`btn w-100 text-start p-3 ${method === "file" ? "btn-primary" : "btn-outline-primary"}`}
-                                >
+                                <button type="button" onClick={() => setMethod("file")} className={`btn w-100 text-start p-3 ${method === "file" ? "btn-primary" : "btn-outline-primary"}`}>
                                     <span className="d-flex align-items-center gap-2 fw-semibold"><FileUp size={18} /> Archivo</span>
                                     <span className="d-block small mt-1">Sube una o varias fotos del examen</span>
                                 </button>
@@ -749,36 +589,22 @@ export default function NuevoEscaneoPage() {
 
                         <div className="border rounded-4 p-4 bg-light">
                             <p className="text-secondary mb-2">Carga de fotos</p>
-
                             <label className="btn btn-outline-primary d-inline-flex align-items-center gap-2 mb-2" htmlFor="exam-files-input">
                                 <Upload size={18} /> Seleccionar fotos
                             </label>
-                            <input
-                                id="exam-files-input"
-                                type="file"
-                                accept="image/*"
-                                multiple
-                                onChange={onSelectFiles}
-                                className="d-none"
-                            />
-
+                            <input id="exam-files-input" type="file" accept="image/*" multiple onChange={onSelectFiles} className="d-none" />
                             <p className="small text-secondary mb-0">
-                                {method === "camera" && "Captura por camara pendiente de integracion."}
+                                {method === "camera" && "Captura por cámara pendiente de integración."}
                                 {method === "file" && "Formatos recomendados: JPG, PNG, WEBP."}
-                                {!method && "Selecciona un metodo y carga fotos para continuar."}
+                                {!method && "Selecciona un método y carga fotos para continuar."}
                             </p>
                         </div>
 
                         <div className="mt-3 d-flex gap-2">
-                            <Button onClick={processImagesWithOCR} isLoading={isScanning} icon={<ScanLine size={18} />}>
+                            <Button onClick={() => void processImagesWithOCR()} isLoading={isScanning} icon={<ScanLine size={18} />}>
                                 {isScanning ? "Procesando OCR..." : "Escanear fotos"}
                             </Button>
-                            <Button
-                                variant="secondary"
-                                onClick={saveResults}
-                                isLoading={isSaving}
-                                icon={<Save size={18} />}
-                            >
+                            <Button variant="secondary" onClick={() => void saveResults()} isLoading={isSaving} icon={<Save size={18} />}>
                                 Guardar resultados
                             </Button>
                         </div>
@@ -799,51 +625,31 @@ export default function NuevoEscaneoPage() {
                                         <th>Archivo</th>
                                         <th>Vista</th>
                                         <th>Estado</th>
-                                        <th className="text-end">Accion</th>
+                                        <th className="text-end">Acción</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {uploadItems.length === 0 && (
-                                        <tr>
-                                            <td colSpan={4} className="text-secondary">No hay fotos cargadas.</td>
-                                        </tr>
+                                        <tr><td colSpan={4} className="text-secondary">No hay fotos cargadas.</td></tr>
                                     )}
-
                                     {uploadItems.map((item) => (
                                         <tr key={item.id}>
                                             <td>
                                                 <div className="fw-semibold small">{item.file.name}</div>
-                                                <div className="text-secondary small">
-                                                    {(item.file.size / 1024 / 1024).toFixed(2)} MB
-                                                </div>
+                                                <div className="text-secondary small">{(item.file.size / 1024 / 1024).toFixed(2)} MB</div>
                                             </td>
                                             <td>
-                                                <img
-                                                    src={item.previewUrl}
-                                                    alt={item.file.name}
-                                                    width={48}
-                                                    height={48}
-                                                    className="rounded object-fit-cover"
-                                                />
+                                                <img src={item.previewUrl} alt={item.file.name} width={48} height={48} className="rounded object-fit-cover" />
                                             </td>
                                             <td>
-                                                {item.status === "pending" && <span className="badge text-bg-secondary">Pendiente</span>}
+                                                {item.status === "pending"    && <span className="badge text-bg-secondary">Pendiente</span>}
                                                 {item.status === "processing" && <span className="badge text-bg-primary">OCR</span>}
-                                                {item.status === "done" && <span className="badge text-bg-success">Completado</span>}
-                                                {item.status === "error" && <span className="badge text-bg-danger">Error</span>}
-                                                {item.errorMessage && (
-                                                    <div className="text-danger mt-1 small">
-                                                        {item.errorMessage}
-                                                    </div>
-                                                )}
+                                                {item.status === "done"       && <span className="badge text-bg-success">Completado</span>}
+                                                {item.status === "error"      && <span className="badge text-bg-danger">Error</span>}
+                                                {item.errorMessage && <div className="text-danger mt-1 small">{item.errorMessage}</div>}
                                             </td>
                                             <td className="text-end">
-                                                <button
-                                                    type="button"
-                                                    className="btn btn-sm btn-outline-danger"
-                                                    onClick={() => removeItem(item.id)}
-                                                    aria-label={`Eliminar ${item.file.name}`}
-                                                >
+                                                <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => removeItem(item.id)} aria-label={`Eliminar ${item.file.name}`}>
                                                     <Trash2 size={14} />
                                                 </button>
                                             </td>

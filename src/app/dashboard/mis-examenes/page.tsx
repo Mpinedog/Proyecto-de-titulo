@@ -1,40 +1,57 @@
+export const dynamic = "force-dynamic";
+
 import Link from "next/link";
-import { Eye, Trash2 } from "lucide-react";
+import { Eye } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { Card, Button } from "@/components/common";
-import { formatDate, formatStudentName, getExamStatus, parseScore, type DashboardRecord } from "@/lib/dashboard-data";
+import { formatDate, formatStudentName, getExamStatus, parseNote, type DashboardRecord } from "@/lib/dashboard-data";
 
 function statusClass(status: string) {
     return status === "Completado" ? "bg-success-subtle text-success" : "bg-primary-subtle text-primary";
 }
 
 export default async function MisExamenesPage() {
-    const records = (await prisma.ocrRecord.findMany({
+    const submissions = await prisma.submission.findMany({
         include: {
-            course: true,
-            evaluation: true,
+            student: { select: { id: true, name: true, email: true } },
+            assessment: {
+                include: {
+                    course: { select: { id: true, name: true } },
+                },
+            },
+            grading: {
+                include: {
+                    gradingDetails: {
+                        include: {
+                            rubricCriteria: { select: { id: true, name: true, maxScore: true } },
+                        },
+                    },
+                },
+            },
         },
-        orderBy: { createdAt: "desc" },
-    })) as DashboardRecord[];
+        orderBy: { submittedAt: "desc" },
+    });
+
+    const records = submissions as unknown as DashboardRecord[];
 
     const data = records.map((record) => {
-        const score = parseScore(record.textoExtraido);
+        const note = parseNote(record);
         return {
             id: record.id,
             student: formatStudentName(record),
-            course: record.course.name,
-            evaluation: record.evaluation.name,
-            date: formatDate(record.createdAt),
-            score: score === null ? "-" : score.toFixed(1),
-            status: getExamStatus(record.textoExtraido),
+            course: record.assessment?.course?.name ?? "—",
+            evaluation: record.assessment?.title ?? "—",
+            date: formatDate(new Date(record.submittedAt)),
+            note: note === null ? "-" : note.toFixed(1),
+            status: getExamStatus(record),
         };
     });
 
     return (
         <div className="container-fluid px-0">
             <div className="mb-4">
-                <h1 className="h2 fw-bold mb-1">Mis Examenes</h1>
-                <p className="text-secondary mb-0">Listado general con filtros y acceso rapido a resultados.</p>
+                <h1 className="h2 fw-bold mb-1">Mis Exámenes</h1>
+                <p className="text-secondary mb-0">Listado general con acceso rápido a resultados.</p>
             </div>
 
             <Card className="border-0 mb-3">
@@ -47,7 +64,6 @@ export default async function MisExamenesPage() {
                             <option>Todos los estados</option>
                             <option>Completado</option>
                             <option>Procesando</option>
-                            <option>Error</option>
                         </select>
                     </div>
                     <div className="col-md-3 text-md-end d-flex align-items-center justify-content-md-end text-secondary small">
@@ -63,7 +79,7 @@ export default async function MisExamenesPage() {
                             <tr>
                                 <th>Estudiante</th>
                                 <th>Curso</th>
-                                <th>Evaluacion</th>
+                                <th>Evaluación</th>
                                 <th>Fecha</th>
                                 <th>Estado</th>
                                 <th>Nota</th>
@@ -71,6 +87,9 @@ export default async function MisExamenesPage() {
                             </tr>
                         </thead>
                         <tbody>
+                            {data.length === 0 && (
+                                <tr><td colSpan={7} className="text-secondary">Sin exámenes registrados.</td></tr>
+                            )}
                             {data.map((row) => (
                                 <tr key={row.id}>
                                     <td className="fw-medium">{row.student}</td>
@@ -82,14 +101,11 @@ export default async function MisExamenesPage() {
                                             {row.status}
                                         </span>
                                     </td>
-                                    <td>{row.score}</td>
+                                    <td>{row.note}</td>
                                     <td className="text-end">
-                                        <div className="d-inline-flex gap-2">
-                                            <Link href={`/dashboard/resultados/${row.id}`} className="text-decoration-none">
-                                                <Button variant="outlined" size="sm"><Eye size={14} /> Ver</Button>
-                                            </Link>
-                                            <Button variant="secondary" size="sm"><Trash2 size={14} /> Eliminar</Button>
-                                        </div>
+                                        <Link href={`/dashboard/resultados/${row.id}`} className="text-decoration-none">
+                                            <Button variant="outlined" size="sm"><Eye size={14} /> Ver</Button>
+                                        </Link>
                                     </td>
                                 </tr>
                             ))}

@@ -95,3 +95,32 @@ body {
   border-color: var(--app-border);
   vertical-align: middle;
 }
+
+.import-preview-scroll {
+  max-height: 340px;
+  overflow-y: auto;
+}
+
+.import-drop-zone {
+  cursor: pointer;
+  border-style: dashed !important;
+}
+
+.ingresar-th-thumb { width: 48px; }
+.ingresar-thumb-img { width: 40px; height: 40px; object-fit: cover; }
+.ingresar-thumb-placeholder { width: 40px; height: 40px; }
+.ingresar-filename { max-width: 180px; }
+.ingresar-filesize { font-size: 0.7rem; }
+.ingresar-student-col { min-width: 200px; }
+.submission-file-img { max-height: 500px; object-fit: contain; background: #f8f9fa; }
+.submission-file-pdf { height: 480px; }
+.grades-name-col { min-width: 180px; }
+.grades-eval-col { min-width: 100px; }
+.grades-badge { font-size: 0.6rem; vertical-align: middle; }
+.ai-config-range-labels { font-size: 0.7rem; }
+.ai-config-prompt { font-size: 0.8rem; }
+.ai-config-extra { font-size: 0.85rem; }
+.edit-score-col { width: 110px; }
+.edit-criterion-hint { font-size: 0.72rem; }
+.inline-score-input { width: 64px; min-width: 64px; font-size: 0.82rem; padding: 0.2rem 0.3rem; }
+.inline-score-max { font-size: 0.68rem; line-height: 1; margin-top: 1px; }

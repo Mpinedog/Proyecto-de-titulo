@@ -1,65 +1,55 @@
-export type DashboardRecord = {
-    id: string;
-    courseId: string;
-    evaluationId: string;
-    apellido: string;
-    nombre: string;
-    fileName: string;
-    textoExtraido: string;
-    createdAt: Date;
-    course: {
-        name: string;
-    };
-    evaluation: {
-        name: string;
-    };
-};
+import type { DashboardRecord, AppGradingDetail } from "./types";
+
+export type { DashboardRecord };
+
+export function parseScore(record: DashboardRecord): number | null {
+    if (!record.grading) return null;
+    return Number(record.grading.aiTotalScore);
+}
+
+export function parsePercentage(record: DashboardRecord): number | null {
+    if (!record.grading) return null;
+    const score = Number(record.grading.aiTotalScore);
+    const max = record.assessment ? Number(record.assessment.maxTotalScore) : 100;
+    if (!max) return null;
+    return Math.round((score / max) * 100);
+}
+
+export function parseNote(record: DashboardRecord): number | null {
+    if (!record.grading?.aiGrade) return null;
+    return Number(record.grading.aiGrade);
+}
+
+export function parseGeneralFeedback(record: DashboardRecord): string {
+    return record.grading?.aiGeneralFeedback ?? "";
+}
 
 export type ParsedAnswer = {
     n: number;
+    criteriaId: string;
     text: string;
     score: string;
+    maxScore: string;
     status: string;
     feedback: string;
 };
 
-function extractValue(text: string, key: string): string {
-    const pattern = new RegExp(`${key}\\s*[:=]\\s*([^|]+)`, "i");
-    const match = text.match(pattern);
-    return match?.[1]?.trim() ?? "";
-}
-
-export function parseScore(text: string): number | null {
-    const rawScore = extractValue(text, "PUNTAJE").replace(",", ".");
-    const parsed = Number(rawScore);
-    return Number.isFinite(parsed) ? parsed : null;
-}
-
-export function parsePercentage(text: string): number | null {
-    const rawPercentage = extractValue(text, "PORCENTAJE").replace(",", ".");
-    const parsed = Number(rawPercentage);
-    return Number.isFinite(parsed) ? parsed : null;
-}
-
-export function parseGeneralFeedback(text: string): string {
-    return extractValue(text, "RETROALIMENTACION");
-}
-
-export function parseAnswers(text: string): ParsedAnswer[] {
-    return [1, 2, 3]
-        .map((n) => {
-            const answer = extractValue(text, `RESP${n}`);
-            if (!answer) return null;
-
-            return {
-                n,
-                text: answer,
-                score: extractValue(text, `SCORE${n}`) || "-",
-                status: extractValue(text, `STATUS${n}`) || "Pendiente",
-                feedback: extractValue(text, `FEEDBACK${n}`) || "Sin feedback",
-            };
-        })
-        .filter((answer): answer is ParsedAnswer => answer !== null);
+export function parseAnswers(record: DashboardRecord): ParsedAnswer[] {
+    const details: AppGradingDetail[] = record.grading?.gradingDetails ?? [];
+    return details.map((detail, index) => {
+        const maxScore = detail.rubricCriteria ? Number(detail.rubricCriteria.maxScore) : 0;
+        const aiScore = Number(detail.aiScore);
+        const pct = maxScore > 0 ? aiScore / maxScore : 0;
+        return {
+            n: index + 1,
+            criteriaId: detail.rubricCriteriaId,
+            text: detail.rubricCriteria?.name ?? `Criterio ${index + 1}`,
+            score: String(aiScore),
+            maxScore: String(maxScore),
+            status: pct >= 0.5 ? "Correcta" : "Incorrecta",
+            feedback: detail.aiFeedback,
+        };
+    });
 }
 
 export function formatDate(value: Date): string {
@@ -77,10 +67,10 @@ export function formatTime(value: Date): string {
     }).format(value);
 }
 
-export function formatStudentName(record: Pick<DashboardRecord, "nombre" | "apellido">): string {
-    return `${record.nombre} ${record.apellido}`;
+export function formatStudentName(record: DashboardRecord): string {
+    return record.student?.name ?? "Estudiante desconocido";
 }
 
-export function getExamStatus(text: string): "Completado" | "Procesando" {
-    return parseScore(text) === null ? "Procesando" : "Completado";
+export function getExamStatus(record: DashboardRecord): "Completado" | "Procesando" {
+    return record.grading ? "Completado" : "Procesando";
 }

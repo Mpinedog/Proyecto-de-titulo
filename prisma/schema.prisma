@@ -7,39 +7,176 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum Role {
+  STUDENT
+  PROFESSOR
+  ADMIN
+}
+
+enum GradingStatus {
+  PENDING
+  AI_GRADED
+  HUMAN_AUDITED
+  PUBLISHED
+}
+
+// ─── Módulo 1: Gestión Académica ──────────────────────────────────────────────
+
+model User {
+  id              String       @id @default(uuid())
+  name            String
+  email           String       @unique
+  role            Role
+  password        String       @default("demo1234")
+  createdAt       DateTime     @default(now()) @map("created_at")
+  courses         Course[]     @relation("ProfessorCourses")
+  enrollments     Enrollment[]
+  submissions     Submission[]
+  auditedGradings Grading[]    @relation("AuditedGradings")
+
+  @@map("users")
+}
+
 model Course {
-  id          String       @id @default(cuid())
+  id          String           @id @default(uuid())
+  code        String
   name        String
-  createdAt   DateTime     @default(now())
-  evaluations Evaluation[]
-  records     OcrRecord[]
+  semester    String
+  professorId String           @map("professor_id")
+  professor   User             @relation("ProfessorCourses", fields: [professorId], references: [id])
+  enrollments Enrollment[]
+  assessments Assessment[]
+  materials   CourseMaterial[]
+
+  @@map("courses")
 }
 
-model Evaluation {
-  id        String      @id @default(cuid())
-  courseId  String
-  name      String
-  createdAt DateTime    @default(now())
-  course    Course      @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  records   OcrRecord[]
+model Enrollment {
+  id        String @id @default(uuid())
+  studentId String @map("student_id")
+  courseId  String @map("course_id")
+  student   User   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  course    Course @relation(fields: [courseId], references: [id], onDelete: Cascade)
 
-  @@index([courseId])
+  @@unique([studentId, courseId])
+  @@map("enrollments")
 }
 
-model OcrRecord {
-  id           String     @id @default(cuid())
-  courseId     String
-  evaluationId String
-  apellido     String
-  nombre       String
-  fileName     String
-  textoExtraido String
-  createdAt    DateTime   @default(now())
+// ─── Módulo 2: Configuración de Evaluación y RAG ─────────────────────────────
 
-  course       Course     @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  evaluation   Evaluation @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+model Assessment {
+  id               String           @id @default(uuid())
+  courseId         String           @map("course_id")
+  title            String
+  description      String?
+  maxTotalScore    Decimal          @default(100) @map("max_total_score")
+  dueDate          DateTime?        @map("due_date")
+  rubricFileUrl    String?          @map("rubric_file_url")
+  // AI grading configuration
+  aiExamType       String?          @map("ai_exam_type")
+  aiTemperature    Float?           @map("ai_temperature")
+  aiPassingPct     Float?           @map("ai_passing_pct")
+  aiSystemPrompt   String?          @map("ai_system_prompt")
+  aiExtraContext   String?          @map("ai_extra_context")
+  aiModel          String?          @map("ai_model")
+  course           Course           @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  rubricCriteria   RubricCriteria[]
+  submissions      Submission[]
 
   @@index([courseId])
-  @@index([evaluationId])
-  @@unique([evaluationId, fileName])
+  @@map("assessments")
+}
+
+model CourseMaterial {
+  id            String  @id @default(uuid())
+  courseId      String  @map("course_id")
+  title         String
+  fileUrl       String  @map("file_url")
+  vectorIndexId String? @map("vector_index_id")
+  course        Course  @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@map("course_materials")
+}
+
+model RubricCriteria {
+  id              String          @id @default(uuid())
+  assessmentId    String          @map("assessment_id")
+  name            String
+  description     String?
+  maxScore        Decimal         @map("max_score")
+  referenceAnswer String?         @map("reference_answer")
+  assessment      Assessment      @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  gradingDetails  GradingDetail[]
+
+  @@index([assessmentId])
+  @@map("rubric_criteria")
+}
+
+// ─── Módulo 3: Ingesta y Corrección ──────────────────────────────────────────
+
+model Submission {
+  id             String     @id @default(uuid())
+  assessmentId   String     @map("assessment_id")
+  studentId      String     @map("student_id")
+  fileUrl        String?    @map("file_url")
+  submissionText String?    @map("submission_text")
+  ocrTranscript  String?    @map("ocr_transcript")
+  submittedAt    DateTime   @default(now()) @map("submitted_at")
+  assessment     Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  student        User       @relation(fields: [studentId], references: [id])
+  grading        Grading?
+
+  @@unique([assessmentId, studentId])
+  @@index([assessmentId])
+  @@map("submissions")
+}
+
+model Grading {
+  id                   String        @id @default(uuid())
+  submissionId         String        @unique @map("submission_id")
+  aiTotalScore         Decimal       @map("ai_total_score")
+  aiGrade              Decimal?      @map("ai_grade")
+  aiGeneralFeedback    String        @map("ai_general_feedback")
+  finalTotalScore      Decimal?      @map("final_total_score")
+  finalGrade           Decimal?      @map("final_grade")
+  finalGeneralFeedback String?       @map("final_general_feedback")
+  confidenceScore      Float         @default(0) @map("confidence_score")
+  status               GradingStatus @default(AI_GRADED)
+  auditedById          String?       @map("audited_by")
+  submission           Submission    @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  auditedBy            User?         @relation("AuditedGradings", fields: [auditedById], references: [id])
+  gradingDetails       GradingDetail[]
+
+  @@map("gradings")
+}
+
+model GradingDetail {
+  id               String         @id @default(uuid())
+  gradingId        String         @map("grading_id")
+  rubricCriteriaId String         @map("rubric_criteria_id")
+  aiScore          Decimal        @map("ai_score")
+  aiFeedback       String         @map("ai_feedback")
+  finalScore       Decimal?       @map("final_score")
+  grading          Grading        @relation(fields: [gradingId], references: [id], onDelete: Cascade)
+  rubricCriteria   RubricCriteria @relation(fields: [rubricCriteriaId], references: [id])
+  traces           EvaluationTrace[]
+
+  @@map("grading_details")
+}
+
+// ─── Módulo 4: Trazabilidad IA ────────────────────────────────────────────────
+
+model EvaluationTrace {
+  id                String        @id @default(uuid())
+  gradingDetailId   String        @map("grading_detail_id")
+  agentRole         String        @map("agent_role")
+  modelUsed         String        @map("model_used")
+  chainOfThought    String?       @map("chain_of_thought")
+  ragReferencesUsed String?       @map("rag_references_used")
+  promptTokens      Int           @default(0) @map("prompt_tokens")
+  completionTokens  Int           @default(0) @map("completion_tokens")
+  executionTimeMs   Int           @default(0) @map("execution_time_ms")
+  gradingDetail     GradingDetail @relation(fields: [gradingDetailId], references: [id], onDelete: Cascade)
+
+  @@map("evaluation_traces")
 }
