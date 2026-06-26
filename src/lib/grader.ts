@@ -18,6 +18,7 @@ export interface AIConfig {
     systemPrompt?: string | null;
     extraContext?: string | null;
     model?: string | null;
+    maxTokens?: number | null;
 }
 
 export interface GradingContext {
@@ -234,7 +235,7 @@ export async function gradeSubmission(ctx: GradingContext): Promise<GradingResul
 
     const response = await client.messages.create({
         model,
-        max_tokens: 4096,
+        max_tokens: cfg?.maxTokens ?? 4096,
         temperature,
         system: systemPrompt,
         messages: [{ role: "user", content: finalUserPrompt }],

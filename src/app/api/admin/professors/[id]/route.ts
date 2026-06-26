@@ -12,17 +12,29 @@ export async function PATCH(
     }
 
     const { id } = await context.params;
-    const body = await request.json();
-    const limit = body.correctionLimit === null ? null : Number(body.correctionLimit);
+    const body = await request.json() as {
+        correctionLimit?: number | null;
+        maxTokensPerCorrection?: number | null;
+    };
 
-    if (limit !== null && (isNaN(limit) || limit < 0)) {
-        return NextResponse.json({ error: "Límite inválido" }, { status: 400 });
+    const data: { correctionLimit?: number | null; maxTokensPerCorrection?: number | null } = {};
+
+    if ("correctionLimit" in body) {
+        const v = body.correctionLimit === null ? null : Number(body.correctionLimit);
+        if (v !== null && (isNaN(v) || v < 0)) return NextResponse.json({ error: "Límite inválido" }, { status: 400 });
+        data.correctionLimit = v;
+    }
+
+    if ("maxTokensPerCorrection" in body) {
+        const v = body.maxTokensPerCorrection === null ? null : Number(body.maxTokensPerCorrection);
+        if (v !== null && (isNaN(v) || v < 256)) return NextResponse.json({ error: "El mínimo de tokens es 256" }, { status: 400 });
+        data.maxTokensPerCorrection = v;
     }
 
     const user = await prisma.user.update({
         where: { id },
-        data: { correctionLimit: limit },
-        select: { id: true, correctionLimit: true },
+        data,
+        select: { id: true, correctionLimit: true, maxTokensPerCorrection: true },
     });
 
     return NextResponse.json({ success: true, user });

@@ -66,6 +66,7 @@ export default async function AdminPage() {
             name: true,
             email: true,
             correctionLimit: true,
+            maxTokensPerCorrection: true,
             courses: {
                 select: {
                     assessments: {
@@ -117,6 +118,7 @@ export default async function AdminPage() {
             name: prof.name,
             email: prof.email,
             correctionLimit: prof.correctionLimit,
+            maxTokensPerCorrection: prof.maxTokensPerCorrection,
             totalCorrections,
             totalPromptTokens,
             totalCompletionTokens,
@@ -354,7 +356,8 @@ export default async function AdminPage() {
                             <tr>
                                 <th>Profesor</th>
                                 <th>Correcciones IA</th>
-                                <th>Límite</th>
+                                <th>Límite correc.</th>
+                                <th>Límite tokens</th>
                                 <th>Tokens entrada</th>
                                 <th>Tokens salida</th>
                                 <th>Costo est.</th>
@@ -395,7 +398,17 @@ export default async function AdminPage() {
                                         <td>
                                             <ProfessorLimitEditor
                                                 professorId={prof.id}
-                                                initialLimit={prof.correctionLimit}
+                                                field="correctionLimit"
+                                                initialValue={prof.correctionLimit}
+                                            />
+                                        </td>
+                                        <td>
+                                            <ProfessorLimitEditor
+                                                professorId={prof.id}
+                                                field="maxTokensPerCorrection"
+                                                initialValue={prof.maxTokensPerCorrection}
+                                                nullLabel="Default (4096)"
+                                                min={256}
                                             />
                                         </td>
                                         <td className="text-secondary small">

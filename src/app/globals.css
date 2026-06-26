@@ -122,5 +122,21 @@ body {
 .ai-config-extra { font-size: 0.85rem; }
 .edit-score-col { width: 110px; }
 .edit-criterion-hint { font-size: 0.72rem; }
+.limit-editor-input { width: 90px; }
+.user-search-box { max-width: 280px; }
+.user-no-limit { font-size: 0.8rem; }
+.analytics-stat-sub { font-size: 0.72rem; }
+.analytics-legend-swatch { width: 12px; height: 12px; }
+.analytics-swatch-success { background: #198754; }
+.analytics-swatch-danger { background: #dc3545; }
+.analytics-swatch-primary { background: #0d6efd; }
+.analytics-swatch-warning { background: #fd7e14; }
+.analytics-chart-tooltip { font-size: 0.8rem; }
 .inline-score-input { width: 64px; min-width: 64px; font-size: 0.82rem; padding: 0.2rem 0.3rem; }
 .inline-score-max { font-size: 0.68rem; line-height: 1; margin-top: 1px; }
+.version-cot { font-size: 0.78rem; white-space: pre-wrap; max-height: 300px; overflow-y: auto; }
+.version-cot-summary { cursor: pointer; }
+.submission-view-img { max-height: 400px; object-fit: contain; }
+.submission-view-transcript { max-height: 420px; overflow-y: auto; }
+.submission-view-criteria { max-height: 420px; overflow-y: auto; }
+.submission-view-progress { height: 4px; }

@@ -4,25 +4,41 @@ import { Check, X, Pencil, Infinity } from "lucide-react";
 
 interface Props {
     professorId: string;
-    initialLimit: number | null;
+    field: "correctionLimit" | "maxTokensPerCorrection";
+    initialValue: number | null;
+    nullLabel?: string;
+    min?: number;
 }
 
-export function ProfessorLimitEditor({ professorId, initialLimit }: Props) {
+function formatValue(field: Props["field"], n: number): string {
+    if (field === "maxTokensPerCorrection") {
+        return `${(n / 1000).toFixed(n % 1000 === 0 ? 0 : 1)}K`;
+    }
+    return String(n);
+}
+
+export function ProfessorLimitEditor({
+    professorId,
+    field,
+    initialValue,
+    nullLabel = "Sin límite",
+    min = 0,
+}: Props) {
     const [editing, setEditing] = useState(false);
-    const [value, setValue] = useState(initialLimit?.toString() ?? "");
-    const [saved, setSaved] = useState(initialLimit);
+    const [value, setValue] = useState(initialValue?.toString() ?? "");
+    const [saved, setSaved] = useState(initialValue);
     const [saving, setSaving] = useState(false);
 
     async function save() {
         setSaving(true);
-        const correctionLimit = value === "" ? null : parseInt(value, 10);
+        const parsed = value === "" ? null : parseInt(value, 10);
         const res = await fetch(`/api/admin/professors/${professorId}`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ correctionLimit }),
+            body: JSON.stringify({ [field]: parsed }),
         });
         if (res.ok) {
-            setSaved(correctionLimit);
+            setSaved(parsed);
             setEditing(false);
         }
         setSaving(false);
@@ -39,17 +55,19 @@ export function ProfessorLimitEditor({ professorId, initialLimit }: Props) {
                 <span className="fw-medium">
                     {saved === null ? (
                         <span className="text-secondary d-flex align-items-center gap-1">
-                            <Infinity size={14} /> Sin límite
+                            <Infinity size={14} /> {nullLabel}
                         </span>
                     ) : (
-                        <span className={saved <= 10 ? "text-warning fw-bold" : ""}>{saved}</span>
+                        <span className={saved <= 10 && field === "correctionLimit" ? "text-warning fw-bold" : ""}>
+                            {formatValue(field, saved)}
+                        </span>
                     )}
                 </span>
                 <button
                     type="button"
                     className="btn btn-link btn-sm p-0 text-secondary"
                     onClick={() => setEditing(true)}
-                    title="Editar límite"
+                    title="Editar"
                 >
                     <Pencil size={13} />
                 </button>
@@ -62,9 +80,8 @@ export function ProfessorLimitEditor({ professorId, initialLimit }: Props) {
             <input
                 autoFocus
                 type="number"
-                min={0}
-                className="form-control form-control-sm"
-                style={{ width: 80 }}
+                min={min}
+                className="form-control form-control-sm limit-editor-input"
                 value={value}
                 placeholder="∞"
                 onChange={(e) => setValue(e.target.value)}

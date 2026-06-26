@@ -1,9 +1,11 @@
 "use client";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Brain, Check, Pencil, Plus, RefreshCw, Save, Trash2, Upload, Download, FileText, X } from "lucide-react";
+import { ArrowLeft, BookTemplate, Brain, Check, Eye, History, Pencil, Plus, RefreshCw, Save, Trash2, Upload, Download, FileText, X, BarChart2 } from "lucide-react";
 import { Card, Button, Modal } from "@/components/common";
 import { percentageToGrade } from "@/lib/grading";
+import { exportEvaluationExcel } from "@/lib/excelExport";
+import { AnalyticsTab } from "./AnalyticsTab";
 
 type RubricCriteria = {
     id: string;
@@ -33,6 +35,49 @@ type Grading = {
     status: string;
     confidenceScore: number;
     gradingDetails: GradingDetail[];
+};
+
+type RubricTemplateCriteria = {
+    id: string;
+    name: string;
+    description: string | null;
+    maxScore: string | number;
+    referenceAnswer: string | null;
+    order: number;
+};
+
+type RubricTemplate = {
+    id: string;
+    name: string;
+    description: string | null;
+    createdAt: string;
+    criteria: RubricTemplateCriteria[];
+};
+
+type GradingVersionDetail = {
+    id: string;
+    score: number;
+    feedback: string;
+    chainOfThought: string | null;
+    rubricCriteria: { id: string; name: string; maxScore: number };
+};
+
+type GradingVersion = {
+    id: string;
+    versionNumber: number;
+    modelUsed: string;
+    systemPrompt: string | null;
+    temperature: number | null;
+    examType: string | null;
+    totalScore: number;
+    grade: number | null;
+    generalFeedback: string;
+    confidenceScore: number;
+    promptTokens: number;
+    completionTokens: number;
+    executionTimeMs: number;
+    createdAt: string;
+    details: GradingVersionDetail[];
 };
 
 type Submission = {
@@ -104,7 +149,7 @@ function statusClass(status: string) {
 export default function EvaluacionDetallePage({ params }: { params: Promise<{ evaluationId: string }> }) {
     const { evaluationId } = use(params);
 
-    const [tab, setTab] = useState<"resultados" | "rubrica" | "config">("resultados");
+    const [tab, setTab] = useState<"resultados" | "rubrica" | "config" | "analitica">("resultados");
     const [assessment, setAssessment] = useState<Assessment | null>(null);
     const [submissions, setSubmissions] = useState<Submission[]>([]);
     const [loading, setLoading] = useState(true);
@@ -142,6 +187,22 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     const [editStatus, setEditStatus] = useState<"HUMAN_AUDITED" | "PUBLISHED">("HUMAN_AUDITED");
     const [editSaving, setEditSaving] = useState(false);
     const [editCriteriaScores, setEditCriteriaScores] = useState<Record<string, number>>({}); // gradingDetailId → score
+
+    // View submission + feedback modal (Feature 1)
+    const [viewSub, setViewSub] = useState<Submission | null>(null);
+
+    // Rubric template state (Feature 2)
+    const [templates, setTemplates] = useState<RubricTemplate[]>([]);
+    const [showLoadTemplate, setShowLoadTemplate] = useState(false);
+    const [showSaveTemplate, setShowSaveTemplate] = useState(false);
+    const [templateName, setTemplateName] = useState("");
+    const [templateSaving, setTemplateSaving] = useState(false);
+
+    // Version history state
+    const [historySub, setHistorySub] = useState<Submission | null>(null);
+    const [historyVersions, setHistoryVersions] = useState<GradingVersion[]>([]);
+    const [historyLoading, setHistoryLoading] = useState(false);
+    const [expandedVersionId, setExpandedVersionId] = useState<string | null>(null);
 
     const loadData = useCallback(async () => {
         setLoading(true);
@@ -302,6 +363,73 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
         setEditSub(sub);
     }
 
+    async function loadTemplates() {
+        const res = await fetch("/api/rubric-templates");
+        const data = await res.json() as { templates?: RubricTemplate[] };
+        setTemplates(data.templates ?? []);
+    }
+
+    async function saveAsTemplate() {
+        if (!templateName.trim()) return;
+        if (criteriaList.length === 0) { alert("Define al menos un criterio antes de guardar como plantilla."); return; }
+        setTemplateSaving(true);
+        await fetch("/api/rubric-templates", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                name: templateName.trim(),
+                criteria: criteriaList.map((c) => ({
+                    name: c.name,
+                    description: c.description || undefined,
+                    maxScore: Number(c.maxScore),
+                    referenceAnswer: c.referenceAnswer || undefined,
+                })),
+            }),
+        });
+        setTemplateSaving(false);
+        setShowSaveTemplate(false);
+        setTemplateName("");
+        await loadTemplates();
+    }
+
+    function applyTemplate(t: RubricTemplate) {
+        if (criteriaList.length > 0 && !confirm(`¿Reemplazar los ${criteriaList.length} criterio(s) actuales con la plantilla "${t.name}"?`)) return;
+        setCriteriaList(
+            t.criteria.map((c) => ({
+                tempId: `tpl-${c.id}`,
+                name: c.name,
+                maxScore: Number(c.maxScore),
+                description: c.description ?? "",
+                referenceAnswer: c.referenceAnswer ?? "",
+            })),
+        );
+        setShowLoadTemplate(false);
+    }
+
+    async function deleteTemplate(id: string) {
+        if (!confirm("¿Eliminar esta plantilla?")) return;
+        await fetch(`/api/rubric-templates/${id}`, { method: "DELETE" });
+        setTemplates((prev) => prev.filter((t) => t.id !== id));
+    }
+
+    async function openHistory(sub: Submission) {
+        setHistorySub(sub);
+        setHistoryVersions([]);
+        setExpandedVersionId(null);
+        setHistoryLoading(true);
+        try {
+            const res = await fetch(`/api/submissions/${sub.id}/versions`);
+            const data = await res.json() as { versions?: GradingVersion[] };
+            const versions = data.versions ?? [];
+            setHistoryVersions(versions);
+            if (versions.length > 0) {
+                setExpandedVersionId(versions[versions.length - 1].id);
+            }
+        } finally {
+            setHistoryLoading(false);
+        }
+    }
+
     async function saveEdit() {
         if (!editSub) return;
         setEditSaving(true);
@@ -350,6 +478,10 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     async function gradeOne(submission: Submission) {
         if (!assessment?.rubricCriteria?.length) { alert("Define una rúbrica antes de calificar con IA."); return; }
         if (!submission.ocrTranscript?.trim()) { alert("Esta entrega no tiene texto OCR. Vuelve a ingresar el examen."); return; }
+        if (submission.grading && submission.grading.status !== "AI_GRADED") {
+            const statusTxt = submission.grading.status === "PUBLISHED" ? "publicada" : "auditada";
+            if (!confirm(`Esta entrega ya fue ${statusTxt}. ¿Re-calificar con IA de todas formas? La versión anterior quedará guardada en el historial.`)) return;
+        }
         setGradingRows((prev) => ({ ...prev, [submission.id]: true }));
         try {
             const res = await fetch(`/api/evaluations/${evaluationId}/grade`, {
@@ -369,40 +501,15 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
         }
     }
 
-    function exportCSV() {
-        const headers = ["Estudiante", ...criteria.map((c) => c.name), "Total", "Nota IA", "Estado"];
-        const dataRows = submissions.map((s) => [
-            s.student.name,
-            ...criteria.map((c) => {
-                const score = getDetailScore(s.grading, c.id);
-                return score !== null ? String(score) : "";
-            }),
-            s.grading ? String(num(s.grading.aiTotalScore)) : "",
-            s.grading?.aiGrade != null ? numFmt(num(s.grading.aiGrade)) : "",
-            s.grading ? statusLabel(s.grading.status) : "Sin calificar",
-        ]);
-        if (gradedSubmissions.length > 1) {
-            dataRows.push([
-                "PROMEDIO",
-                ...criteria.map((c) => {
-                    const scores = gradedSubmissions.map((s) => getDetailScore(s.grading, c.id)).filter((x): x is number => x !== null);
-                    return scores.length > 0 ? numFmt(avg(scores)) : "";
-                }),
-                numFmt(avg(totales)),
-                numFmt(avg(notas)),
-                "",
-            ]);
-        }
-        const csv = [headers, ...dataRows]
-            .map((row) => row.map((cell) => `"${cell.replace(/"/g, '""')}"`).join(","))
-            .join("\n");
-        const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8;" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `${assessment?.title ?? "notas"} - Notas.csv`;
-        a.click();
-        URL.revokeObjectURL(url);
+    function exportExcel() {
+        if (!assessment) return;
+        exportEvaluationExcel({
+            assessmentTitle: assessment.title,
+            maxTotalScore: num(assessment.maxTotalScore),
+            passingPct: assessment.aiPassingPct ?? 60,
+            criteria: criteria.map((c) => ({ id: c.id, name: c.name, maxScore: num(c.maxScore) })),
+            submissions,
+        });
     }
 
     async function gradeAll() {
@@ -508,6 +615,11 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                     <button type="button" className={`nav-link ${tab === "resultados" ? "active" : ""}`} onClick={() => setTab("resultados")}>Resultados</button>
                 </li>
                 <li className="nav-item">
+                    <button type="button" className={`nav-link d-flex align-items-center gap-2 ${tab === "analitica" ? "active" : ""}`} onClick={() => setTab("analitica")}>
+                        <BarChart2 size={14} /> Analítica
+                    </button>
+                </li>
+                <li className="nav-item">
                     <button type="button" className={`nav-link d-flex align-items-center gap-2 ${tab === "rubrica" ? "active" : ""}`} onClick={() => setTab("rubrica")}>
                         Rúbrica
                         {hasRubric ? <span className="badge text-bg-success">Definida</span> : <span className="badge text-bg-warning">Sin definir</span>}
@@ -526,11 +638,11 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                         <span className="text-secondary small">{submissions.length} entregas · {gradedSubmissions.length} calificadas</span>
                         <button
                             type="button"
-                            className="btn btn-outline-secondary btn-sm d-flex align-items-center gap-2"
-                            onClick={exportCSV}
+                            className="btn btn-outline-success btn-sm d-flex align-items-center gap-2"
+                            onClick={exportExcel}
                             disabled={submissions.length === 0}
                         >
-                            <Download size={14} /> Exportar CSV
+                            <Download size={14} /> Exportar Excel
                         </button>
                     </div>
                     <div className="table-responsive">
@@ -686,30 +798,46 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                             </button>
                                                         ) : submission.grading && submission.ocrTranscript ? (
                                                             <>
-                                                                {submission.grading.status === "AI_GRADED" ? (
+                                                                {submission.grading.status === "AI_GRADED" && (
                                                                     <Link href={`/dashboard/evaluaciones/${evaluationId}/auditar/${submission.id}`} className="btn btn-warning btn-sm">Auditar</Link>
-                                                                ) : (
-                                                                    <Link href={`/dashboard/resultados/${submission.id}`} className="btn btn-outline-secondary btn-sm">Ver</Link>
                                                                 )}
+                                                                <button type="button" className="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" onClick={() => setViewSub(submission)} title="Ver prueba y feedback" aria-label="Ver prueba y feedback">
+                                                                    <Eye size={13} /> Ver
+                                                                </button>
                                                                 <button type="button" className="btn btn-outline-secondary btn-sm" onClick={() => void gradeOne(submission)} title="Re-calificar con IA" aria-label="Re-calificar con IA">
                                                                     <RefreshCw size={13} />
                                                                 </button>
                                                             </>
                                                         ) : submission.grading ? (
-                                                            <Link href={`/dashboard/resultados/${submission.id}`} className="btn btn-outline-secondary btn-sm">Ver</Link>
+                                                            <button type="button" className="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" onClick={() => setViewSub(submission)}>
+                                                                <Eye size={13} /> Ver
+                                                            </button>
                                                         ) : (
                                                             <span className="text-secondary small" title="Sin texto OCR para calificar">Sin OCR</span>
                                                         )}
                                                         {!gradingRows[submission.id] && (
-                                                            <button
-                                                                type="button"
-                                                                className="btn btn-outline-secondary btn-sm"
-                                                                onClick={() => startRowEdit(submission)}
-                                                                title="Editar puntajes por criterio"
-                                                                aria-label="Editar puntajes"
-                                                            >
-                                                                <Pencil size={13} />
-                                                            </button>
+                                                            <>
+                                                                <button
+                                                                    type="button"
+                                                                    className="btn btn-outline-secondary btn-sm"
+                                                                    onClick={() => startRowEdit(submission)}
+                                                                    title="Editar puntajes por criterio"
+                                                                    aria-label="Editar puntajes"
+                                                                >
+                                                                    <Pencil size={13} />
+                                                                </button>
+                                                                {submission.grading && (
+                                                                    <button
+                                                                        type="button"
+                                                                        className="btn btn-outline-secondary btn-sm"
+                                                                        onClick={() => void openHistory(submission)}
+                                                                        title="Ver historial de correcciones IA"
+                                                                        aria-label="Historial de versiones"
+                                                                    >
+                                                                        <History size={13} />
+                                                                    </button>
+                                                                )}
+                                                            </>
                                                         )}
                                                     </div>
                                                 )}
@@ -740,6 +868,16 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                             )}
                         </table>
                     </div>
+                </Card>
+            )}
+
+            {tab === "analitica" && (
+                <Card className="border-0">
+                    <AnalyticsTab
+                        submissions={submissions}
+                        criteria={criteria}
+                        passingPct={assessment.aiPassingPct ?? 60}
+                    />
                 </Card>
             )}
 
@@ -852,7 +990,25 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                     </table>
                                 </div>
                             )}
-                            <Button type="button" onClick={() => void saveRubric()} isLoading={isSaving} icon={<Save size={16} />}>Guardar rúbrica</Button>
+                            <div className="d-flex gap-2 flex-wrap">
+                                <Button type="button" onClick={() => void saveRubric()} isLoading={isSaving} icon={<Save size={16} />}>Guardar rúbrica</Button>
+                                <button
+                                    type="button"
+                                    className="btn btn-outline-secondary d-flex align-items-center gap-2"
+                                    onClick={() => { setTemplateName(""); setShowSaveTemplate(true); }}
+                                    disabled={criteriaList.length === 0}
+                                    title="Guardar criterios actuales como plantilla reutilizable"
+                                >
+                                    <BookTemplate size={15} /> Guardar como plantilla
+                                </button>
+                                <button
+                                    type="button"
+                                    className="btn btn-outline-secondary d-flex align-items-center gap-2"
+                                    onClick={() => { void loadTemplates(); setShowLoadTemplate(true); }}
+                                >
+                                    <BookTemplate size={15} /> Cargar plantilla
+                                </button>
+                            </div>
                         </Card>
                     </div>
                 </div>
@@ -973,6 +1129,320 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                     </div>
                 </div>
             )}
+
+            {/* ── View submission + feedback modal (Feature 1) ─────────────────── */}
+            <Modal
+                isOpen={viewSub !== null}
+                onClose={() => setViewSub(null)}
+                title={`${viewSub?.student.name ?? ""} — Prueba y feedback IA`}
+                footer={
+                    <div className="d-flex gap-2 justify-content-end w-100">
+                        {viewSub?.ocrTranscript && (
+                            <button
+                                type="button"
+                                className="btn btn-outline-primary d-flex align-items-center gap-2"
+                                onClick={() => { const s = viewSub; setViewSub(null); void gradeOne(s); }}
+                            >
+                                <RefreshCw size={14} /> Re-calificar con IA
+                            </button>
+                        )}
+                        <button type="button" className="btn btn-outline-secondary" onClick={() => setViewSub(null)}>Cerrar</button>
+                    </div>
+                }
+            >
+                {viewSub && (() => {
+                    const g = viewSub.grading;
+                    const fileIsImage = viewSub.fileUrl ? /\.(jpe?g|png|webp|gif)$/i.test(viewSub.fileUrl) : false;
+                    const fileIsPdf = viewSub.fileUrl ? /\.pdf$/i.test(viewSub.fileUrl) : false;
+                    return (
+                        <div className="row g-3">
+                            {/* Left: exam transcript / file */}
+                            <div className="col-12 col-lg-6">
+                                <div className="fw-semibold small mb-2 text-secondary">Respuesta del alumno</div>
+                                {viewSub.fileUrl && (
+                                    <div className="mb-2">
+                                        {fileIsImage && <img src={viewSub.fileUrl} alt="Prueba" className="img-fluid rounded-3 mb-2 submission-view-img" />}
+                                        {fileIsPdf && <iframe src={viewSub.fileUrl} title="Prueba PDF" className="w-100 rounded-3 mb-2 border-0 submission-file-pdf" />}
+                                        <a href={viewSub.fileUrl} target="_blank" rel="noreferrer" className="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1">
+                                            <Download size={12} /> Ver archivo original
+                                        </a>
+                                    </div>
+                                )}
+                                {viewSub.ocrTranscript ? (
+                                    <div className="bg-light rounded-3 p-3 submission-view-transcript">
+                                        <pre className="mb-0 small">{viewSub.ocrTranscript}</pre>
+                                    </div>
+                                ) : (
+                                    <p className="text-secondary small">Sin texto OCR disponible.</p>
+                                )}
+                            </div>
+
+                            {/* Right: AI feedback */}
+                            <div className="col-12 col-lg-6">
+                                <div className="fw-semibold small mb-2 text-secondary">Feedback IA</div>
+                                {!g ? (
+                                    <p className="text-secondary small">Sin calificación IA todavía.</p>
+                                ) : (
+                                    <>
+                                        {/* Summary badge */}
+                                        <div className={`rounded-3 p-3 mb-3 d-flex gap-3 align-items-center ${num(g.finalGrade ?? g.aiGrade) >= 4 ? "bg-success-subtle" : "bg-danger-subtle"}`}>
+                                            <span className={`h3 mb-0 fw-bold ${num(g.finalGrade ?? g.aiGrade) >= 4 ? "text-success" : "text-danger"}`}>
+                                                {numFmt(num(g.finalGrade ?? g.aiGrade))}
+                                            </span>
+                                            <div>
+                                                <div className="small fw-medium">
+                                                    {num(g.finalTotalScore ?? g.aiTotalScore).toFixed(1)} / {num(assessment?.maxTotalScore ?? 100)} pts
+                                                </div>
+                                                <div className="small text-secondary">{statusLabel(g.status)}</div>
+                                            </div>
+                                        </div>
+
+                                        {/* General feedback */}
+                                        <div className="bg-light rounded-3 p-3 mb-3 small">
+                                            <div className="fw-medium mb-1">Retroalimentación general</div>
+                                            {g.finalGeneralFeedback ?? g.aiGeneralFeedback}
+                                        </div>
+
+                                        {/* Per-criterion */}
+                                        {g.gradingDetails.length > 0 && (
+                                            <div className="submission-view-criteria">
+                                                {g.gradingDetails.map((d) => {
+                                                    const maxScore = num(d.rubricCriteria.maxScore);
+                                                    const score = num(d.finalScore ?? d.aiScore);
+                                                    const pct = maxScore > 0 ? Math.round((score / maxScore) * 100) : 0;
+                                                    return (
+                                                        <div key={d.id} className="mb-2 p-2 border rounded-3">
+                                                            <div className="d-flex justify-content-between align-items-start gap-2 mb-1">
+                                                                <span className="small fw-medium">{d.rubricCriteria.name}</span>
+                                                                <span className={`fw-bold small text-nowrap ${pct >= 50 ? "text-success" : "text-danger"}`}>
+                                                                    {score}/{maxScore}
+                                                                </span>
+                                                            </div>
+                                                            <div className="progress mb-1 submission-view-progress" aria-hidden="true">
+                                                                <div
+                                                                    className={`progress-bar ${pct >= 50 ? "bg-success" : "bg-danger"}`}
+                                                                    style={{ width: `${pct}%` }}
+                                                                />
+                                                            </div>
+                                                            <p className="small text-secondary mb-0">{d.aiFeedback}</p>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                    </>
+                                )}
+                            </div>
+                        </div>
+                    );
+                })()}
+            </Modal>
+
+            {/* ── Save rubric as template modal (Feature 2) ─────────────────────── */}
+            <Modal
+                isOpen={showSaveTemplate}
+                onClose={() => setShowSaveTemplate(false)}
+                title="Guardar rúbrica como plantilla"
+                footer={
+                    <div className="d-flex gap-2 justify-content-end w-100">
+                        <button type="button" className="btn btn-outline-secondary" onClick={() => setShowSaveTemplate(false)}>Cancelar</button>
+                        <button
+                            type="button"
+                            className="btn btn-primary d-flex align-items-center gap-2"
+                            disabled={!templateName.trim() || templateSaving}
+                            onClick={() => void saveAsTemplate()}
+                        >
+                            {templateSaving ? <span className="spinner-border spinner-border-sm" role="status" /> : <Save size={14} />}
+                            Guardar
+                        </button>
+                    </div>
+                }
+            >
+                <div>
+                    <label htmlFor="template-name" className="form-label fw-medium">Nombre de la plantilla</label>
+                    <input
+                        id="template-name"
+                        type="text"
+                        className="form-control"
+                        placeholder="Ej: Rúbrica ensayo argumentativo"
+                        value={templateName}
+                        onChange={(e) => setTemplateName(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === "Enter") void saveAsTemplate(); }}
+                        autoFocus
+                    />
+                    <div className="form-text">Se guardarán {criteriaList.length} criterio(s) con un total de {criteriaList.reduce((s, c) => s + Number(c.maxScore || 0), 0)} pts.</div>
+                </div>
+            </Modal>
+
+            {/* ── Load rubric template modal (Feature 2) ────────────────────────── */}
+            <Modal
+                isOpen={showLoadTemplate}
+                onClose={() => setShowLoadTemplate(false)}
+                title="Cargar plantilla de rúbrica"
+                footer={<button type="button" className="btn btn-outline-secondary" onClick={() => setShowLoadTemplate(false)}>Cerrar</button>}
+            >
+                {templates.length === 0 ? (
+                    <p className="text-secondary text-center py-3 mb-0">No tienes plantillas guardadas. Crea una desde el tab de rúbrica.</p>
+                ) : (
+                    <div>
+                        {templates.map((t) => (
+                            <div key={t.id} className="border rounded-3 p-3 mb-2 d-flex justify-content-between align-items-start gap-3">
+                                <div className="flex-grow-1">
+                                    <div className="fw-semibold">{t.name}</div>
+                                    <div className="text-secondary small">
+                                        {t.criteria.length} criterios · {t.criteria.reduce((s, c) => s + Number(c.maxScore), 0)} pts
+                                        · {new Date(t.createdAt).toLocaleDateString("es-CL")}
+                                    </div>
+                                    {t.description && <div className="text-secondary small mt-1">{t.description}</div>}
+                                </div>
+                                <div className="d-flex gap-1 flex-shrink-0">
+                                    <button
+                                        type="button"
+                                        className="btn btn-primary btn-sm"
+                                        onClick={() => applyTemplate(t)}
+                                    >
+                                        Usar
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="btn btn-outline-danger btn-sm"
+                                        onClick={() => void deleteTemplate(t.id)}
+                                        aria-label="Eliminar plantilla"
+                                    >
+                                        <Trash2 size={13} />
+                                    </button>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                )}
+            </Modal>
+
+            {/* Version history modal */}
+            <Modal
+                isOpen={historySub !== null}
+                onClose={() => setHistorySub(null)}
+                title={`Historial IA — ${historySub?.student.name ?? ""}`}
+                footer={
+                    <button type="button" className="btn btn-outline-secondary" onClick={() => setHistorySub(null)}>
+                        Cerrar
+                    </button>
+                }
+            >
+                {historyLoading && (
+                    <div className="text-center py-4">
+                        <span className="spinner-border text-primary" role="status" />
+                    </div>
+                )}
+                {!historyLoading && historyVersions.length === 0 && (
+                    <p className="text-secondary text-center py-3 mb-0">Sin versiones guardadas aún. Las próximas correcciones quedarán registradas aquí.</p>
+                )}
+                {!historyLoading && historyVersions.length > 0 && (
+                    <div>
+                        <p className="text-secondary small mb-3">
+                            {historyVersions.length} versión{historyVersions.length !== 1 ? "es" : ""} · La más reciente es la activa.
+                        </p>
+                        <div className="accordion" id="history-accordion">
+                            {[...historyVersions].reverse().map((v) => {
+                                const isOpen = expandedVersionId === v.id;
+                                const modelShort = v.modelUsed.includes("haiku") ? "Haiku" : v.modelUsed.includes("opus") ? "Opus" : "Sonnet";
+                                const modelBadge = v.modelUsed.includes("haiku")
+                                    ? "bg-success-subtle text-success"
+                                    : v.modelUsed.includes("opus")
+                                      ? "bg-danger-subtle text-danger"
+                                      : "bg-primary-subtle text-primary";
+                                const fecha = new Date(v.createdAt).toLocaleString("es-CL", {
+                                    day: "2-digit", month: "2-digit", year: "2-digit",
+                                    hour: "2-digit", minute: "2-digit",
+                                });
+                                const isLatest = v.versionNumber === historyVersions[historyVersions.length - 1].versionNumber;
+                                return (
+                                    <div key={v.id} className="accordion-item border rounded-3 mb-2 overflow-hidden">
+                                        <h2 className="accordion-header">
+                                            <button
+                                                type="button"
+                                                className={`accordion-button py-2 ${isOpen ? "" : "collapsed"}`}
+                                                onClick={() => setExpandedVersionId(isOpen ? null : v.id)}
+                                                aria-expanded={isOpen ? "true" : "false"}
+                                            >
+                                                <div className="d-flex align-items-center gap-2 flex-wrap w-100 me-3">
+                                                    <span className="fw-semibold">v{v.versionNumber}</span>
+                                                    {isLatest && <span className="badge text-bg-primary">Activa</span>}
+                                                    <span className={`app-soft-badge ${modelBadge}`}>{modelShort}</span>
+                                                    <span className="text-secondary small">{fecha}</span>
+                                                    <span className="ms-auto fw-bold">
+                                                        {v.grade != null
+                                                            ? <span className={Number(v.grade) >= 4 ? "text-success" : "text-danger"}>{Number(v.grade).toFixed(1)}</span>
+                                                            : "—"
+                                                        }
+                                                        <span className="text-secondary fw-normal small ms-1">· {Number(v.totalScore).toFixed(1)} pts</span>
+                                                    </span>
+                                                </div>
+                                            </button>
+                                        </h2>
+                                        {isOpen && (
+                                            <div className="accordion-body pt-2 pb-3">
+                                                {/* Config snapshot */}
+                                                <div className="d-flex gap-3 flex-wrap mb-3">
+                                                    <span className="text-secondary small">Modelo: <strong>{v.modelUsed}</strong></span>
+                                                    {v.temperature != null && <span className="text-secondary small">Temp: <strong>{v.temperature}</strong></span>}
+                                                    {v.examType && <span className="text-secondary small">Tipo: <strong>{v.examType}</strong></span>}
+                                                    <span className="text-secondary small">Tokens: <strong>{v.promptTokens + v.completionTokens}</strong></span>
+                                                    <span className="text-secondary small">Tiempo: <strong>{(v.executionTimeMs / 1000).toFixed(1)}s</strong></span>
+                                                </div>
+
+                                                {/* Feedback */}
+                                                <div className="bg-light rounded-3 p-3 mb-3 small">{v.generalFeedback}</div>
+
+                                                {/* Per-criterion table */}
+                                                {v.details.length > 0 && (
+                                                    <div className="table-responsive">
+                                                        <table className="table table-sm align-middle mb-0">
+                                                            <thead className="table-light">
+                                                                <tr>
+                                                                    <th>Criterio</th>
+                                                                    <th className="text-center">Ptje</th>
+                                                                    <th className="text-center">Máx</th>
+                                                                    <th>Feedback</th>
+                                                                </tr>
+                                                            </thead>
+                                                            <tbody>
+                                                                {v.details.map((d) => (
+                                                                    <tr key={d.id}>
+                                                                        <td className="fw-medium small text-nowrap">{d.rubricCriteria.name}</td>
+                                                                        <td className="text-center fw-bold">{Number(d.score).toFixed(1)}</td>
+                                                                        <td className="text-center text-secondary small">{Number(d.rubricCriteria.maxScore)}</td>
+                                                                        <td className="small text-secondary">{d.feedback}</td>
+                                                                    </tr>
+                                                                ))}
+                                                            </tbody>
+                                                        </table>
+                                                    </div>
+                                                )}
+
+                                                {/* Chain of thought — collapsible */}
+                                                {v.details.some((d) => d.chainOfThought) && (
+                                                    <details className="mt-2">
+                                                        <summary className="text-secondary small version-cot-summary">Razonamiento del modelo</summary>
+                                                        <div className="mt-2 font-monospace p-2 bg-light rounded-3 version-cot">
+                                                            {v.details.filter((d) => d.chainOfThought).map((d) => (
+                                                                <div key={d.id} className="mb-2">
+                                                                    <strong className="d-block">{d.rubricCriteria.name}</strong>
+                                                                    <span className="text-secondary">{d.chainOfThought}</span>
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    </details>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+                )}
+            </Modal>
 
             {/* Quick-edit grade modal */}
             <Modal

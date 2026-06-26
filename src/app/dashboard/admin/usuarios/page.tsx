@@ -12,6 +12,7 @@ type User = {
     role: Role;
     createdAt: string;
     correctionLimit: number | null;
+    maxTokensPerCorrection: number | null;
     _count: { courses: number; submissions: number };
 };
 
@@ -21,6 +22,7 @@ type FormState = {
     password: string;
     role: Role;
     correctionLimit: string;
+    maxTokensPerCorrection: string;
 };
 
 const ROLE_LABELS: Record<Role, string> = {
@@ -35,7 +37,7 @@ const ROLE_BADGE: Record<Role, string> = {
     ADMIN: "bg-danger-subtle text-danger",
 };
 
-const EMPTY_FORM: FormState = { name: "", email: "", password: "", role: "PROFESSOR", correctionLimit: "" };
+const EMPTY_FORM: FormState = { name: "", email: "", password: "", role: "PROFESSOR", correctionLimit: "", maxTokensPerCorrection: "" };
 
 export default function UsuariosPage() {
     const [users, setUsers] = useState<User[]>([]);
@@ -76,6 +78,7 @@ export default function UsuariosPage() {
             password: "",
             role: u.role,
             correctionLimit: u.correctionLimit?.toString() ?? "",
+            maxTokensPerCorrection: u.maxTokensPerCorrection?.toString() ?? "",
         });
         setError("");
         setModal({ open: true, mode: "edit", user: u });
@@ -99,6 +102,7 @@ export default function UsuariosPage() {
             email: form.email.trim(),
             role: form.role,
             correctionLimit: form.correctionLimit === "" ? null : parseInt(form.correctionLimit, 10),
+            maxTokensPerCorrection: form.maxTokensPerCorrection === "" ? null : parseInt(form.maxTokensPerCorrection, 10),
         };
         if (form.password.trim()) body.password = form.password.trim();
 
@@ -165,7 +169,7 @@ export default function UsuariosPage() {
 
             {/* Filters */}
             <div className="d-flex flex-wrap gap-2 mb-3">
-                <div className="input-group" style={{ maxWidth: 280 }}>
+                <div className="input-group user-search-box">
                     <span className="input-group-text bg-white"><Search size={14} /></span>
                     <input
                         type="text"
@@ -233,7 +237,7 @@ export default function UsuariosPage() {
                                             </td>
                                             <td>
                                                 {u.correctionLimit === null ? (
-                                                    <span className="text-secondary d-flex align-items-center gap-1" style={{ fontSize: "0.8rem" }}>
+                                                    <span className="text-secondary d-flex align-items-center gap-1 user-no-limit">
                                                         <Infinity size={13} /> Sin límite
                                                     </span>
                                                 ) : (
@@ -286,36 +290,41 @@ export default function UsuariosPage() {
                                     <h2 className="modal-title fs-5 fw-bold">
                                         {modal.mode === "create" ? "Nuevo usuario" : "Editar usuario"}
                                     </h2>
-                                    <button type="button" className="btn-close" onClick={closeModal} />
+                                    <button type="button" className="btn-close" onClick={closeModal} aria-label="Cerrar" title="Cerrar" />
                                 </div>
                                 <div className="modal-body">
                                     {error && (
                                         <div className="alert alert-danger py-2 mb-3">{error}</div>
                                     )}
                                     <div className="mb-3">
-                                        <label className="form-label fw-medium">Nombre completo *</label>
+                                        <label htmlFor="user-name" className="form-label fw-medium">Nombre completo *</label>
                                         <input
+                                            id="user-name"
                                             autoFocus
                                             type="text"
                                             className="form-control"
+                                            placeholder="Nombre completo"
                                             value={form.name}
                                             onChange={(e) => setForm({ ...form, name: e.target.value })}
                                         />
                                     </div>
                                     <div className="mb-3">
-                                        <label className="form-label fw-medium">Email *</label>
+                                        <label htmlFor="user-email" className="form-label fw-medium">Email *</label>
                                         <input
+                                            id="user-email"
                                             type="email"
                                             className="form-control"
+                                            placeholder="usuario@ejemplo.cl"
                                             value={form.email}
                                             onChange={(e) => setForm({ ...form, email: e.target.value })}
                                         />
                                     </div>
                                     <div className="mb-3">
-                                        <label className="form-label fw-medium">
+                                        <label htmlFor="user-password" className="form-label fw-medium">
                                             Contraseña {modal.mode === "edit" && <span className="text-secondary fw-normal">(vacío = sin cambio)</span>}
                                         </label>
                                         <input
+                                            id="user-password"
                                             type="password"
                                             className="form-control"
                                             placeholder={modal.mode === "edit" ? "••••••••" : "demo1234"}
@@ -324,10 +333,12 @@ export default function UsuariosPage() {
                                         />
                                     </div>
                                     <div className="row g-3">
-                                        <div className="col-6">
-                                            <label className="form-label fw-medium">Rol *</label>
+                                        <div className={form.role === "PROFESSOR" ? "col-12" : "col-6"}>
+                                            <label htmlFor="user-role" className="form-label fw-medium">Rol *</label>
                                             <select
+                                                id="user-role"
                                                 className="form-select"
+                                                title="Seleccionar rol"
                                                 value={form.role}
                                                 onChange={(e) => setForm({ ...form, role: e.target.value as Role })}
                                             >
@@ -337,20 +348,38 @@ export default function UsuariosPage() {
                                             </select>
                                         </div>
                                         {form.role === "PROFESSOR" && (
-                                            <div className="col-6">
-                                                <label className="form-label fw-medium">
-                                                    Límite correc. IA
-                                                    <span className="text-secondary fw-normal ms-1">(vacío = ∞)</span>
-                                                </label>
-                                                <input
-                                                    type="number"
-                                                    min={0}
-                                                    className="form-control"
-                                                    placeholder="Sin límite"
-                                                    value={form.correctionLimit}
-                                                    onChange={(e) => setForm({ ...form, correctionLimit: e.target.value })}
-                                                />
-                                            </div>
+                                            <>
+                                                <div className="col-6">
+                                                    <label htmlFor="user-correction-limit" className="form-label fw-medium">
+                                                        Límite correc.
+                                                        <span className="text-secondary fw-normal ms-1">(vacío = ∞)</span>
+                                                    </label>
+                                                    <input
+                                                        id="user-correction-limit"
+                                                        type="number"
+                                                        min={0}
+                                                        className="form-control"
+                                                        placeholder="Sin límite"
+                                                        value={form.correctionLimit}
+                                                        onChange={(e) => setForm({ ...form, correctionLimit: e.target.value })}
+                                                    />
+                                                </div>
+                                                <div className="col-6">
+                                                    <label htmlFor="user-token-limit" className="form-label fw-medium">
+                                                        Límite tokens/correc.
+                                                        <span className="text-secondary fw-normal ms-1">(vacío = 4096)</span>
+                                                    </label>
+                                                    <input
+                                                        id="user-token-limit"
+                                                        type="number"
+                                                        min={256}
+                                                        className="form-control"
+                                                        placeholder="4096"
+                                                        value={form.maxTokensPerCorrection}
+                                                        onChange={(e) => setForm({ ...form, maxTokensPerCorrection: e.target.value })}
+                                                    />
+                                                </div>
+                                            </>
                                         )}
                                     </div>
                                 </div>

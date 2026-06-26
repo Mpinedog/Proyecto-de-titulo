@@ -28,6 +28,7 @@ export async function POST(
             systemPrompt: assessment.aiSystemPrompt,
             extraContext: assessment.aiExtraContext,
             model: assessment.aiModel,
+            maxTokens: null as number | null, // filled after limit check below
         } : null;
 
         if (!assessment) {
@@ -78,6 +79,8 @@ export async function POST(
                 { status: 429 },
             );
         }
+
+        if (aiConfig) aiConfig.maxTokens = limitCheck.maxTokensPerCorrection;
 
         // Trim batch to remaining slots when a limit exists
         const submissionsToGrade =
@@ -161,6 +164,38 @@ export async function POST(
                                 promptTokens: Math.round(result.promptTokens / result.criteria.length),
                                 completionTokens: Math.round(result.completionTokens / result.criteria.length),
                                 executionTimeMs,
+                            },
+                        });
+                    }
+
+                    // Create an immutable version snapshot
+                    const versionCount = await tx.gradingVersion.count({ where: { gradingId: grading.id } });
+                    const gv = await tx.gradingVersion.create({
+                        data: {
+                            gradingId: grading.id,
+                            versionNumber: versionCount + 1,
+                            modelUsed: result.modelUsed,
+                            systemPrompt: assessment.aiSystemPrompt,
+                            temperature: assessment.aiTemperature,
+                            examType: assessment.aiExamType,
+                            extraContext: assessment.aiExtraContext,
+                            totalScore: result.totalScore,
+                            grade: result.nota,
+                            generalFeedback: result.generalFeedback,
+                            confidenceScore: result.confidenceScore,
+                            promptTokens: result.promptTokens,
+                            completionTokens: result.completionTokens,
+                            executionTimeMs,
+                        },
+                    });
+                    for (const criterion of result.criteria) {
+                        await tx.gradingVersionDetail.create({
+                            data: {
+                                versionId: gv.id,
+                                rubricCriteriaId: criterion.rubricCriteriaId,
+                                score: criterion.score,
+                                feedback: criterion.feedback,
+                                chainOfThought: criterion.chainOfThought,
                             },
                         });
                     }

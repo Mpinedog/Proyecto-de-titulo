@@ -3,6 +3,7 @@ import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, BookOpen, Plus, Users, FileText, Package, Upload, X, CheckCircle, BarChart2, Trash2, Download } from "lucide-react";
 import { Card, Button, Modal } from "@/components/common";
+import { exportGradebookExcel } from "@/lib/excelExport";
 
 type Student = { id: string; name: string; email: string };
 type Enrollment = { id: string; student: Student };
@@ -592,31 +593,14 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                     return <span className="text-warning-emphasis">{entry.grade.toFixed(1)} <span className="badge bg-warning-subtle text-warning fw-normal grades-badge">IA</span></span>;
                 }
 
-                function exportGradesCSV() {
-                    const headers = ["Alumno", "Email", ...cols.map((c) => c.title), "Promedio"];
-                    const dataRows = rows.map((s) => [
-                        s.name, s.email,
-                        ...cols.map((c) => {
-                            const g = s.grades[c.id];
-                            return g?.grade != null ? g.grade.toFixed(1) : "";
-                        }),
-                        s.average != null ? s.average.toFixed(1) : "",
-                    ]);
-                    dataRows.push([
-                        "PROMEDIO", "",
-                        ...cols.map((c) => assessmentAverages[c.id] != null ? assessmentAverages[c.id]!.toFixed(1) : ""),
-                        overallAverage != null ? overallAverage.toFixed(1) : "",
-                    ]);
-                    const csv = [headers, ...dataRows]
-                        .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(","))
-                        .join("\n");
-                    const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8;" });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement("a");
-                    a.href = url;
-                    a.download = `${course?.name ?? "notas"} - Notas Consolidadas.csv`;
-                    a.click();
-                    URL.revokeObjectURL(url);
+                function exportGradesExcel() {
+                    exportGradebookExcel({
+                        courseName: course?.name ?? "Notas",
+                        assessments: cols,
+                        students: rows,
+                        assessmentAverages,
+                        overallAverage,
+                    });
                 }
 
                 return (
@@ -659,9 +643,9 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                                 <button
                                     type="button"
                                     className="btn btn-outline-secondary btn-sm d-flex align-items-center gap-2"
-                                    onClick={exportGradesCSV}
+                                    onClick={exportGradesExcel}
                                 >
-                                    <Download size={14} /> Exportar CSV
+                                    <Download size={14} /> Exportar Excel
                                 </button>
                             </div>
                             <div className="table-responsive">

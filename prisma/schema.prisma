@@ -29,11 +29,13 @@ model User {
   role            Role
   password        String       @default("demo1234")
   createdAt       DateTime     @default(now()) @map("created_at")
-  correctionLimit Int?         @map("correction_limit")
+  correctionLimit        Int?  @map("correction_limit")
+  maxTokensPerCorrection Int?  @map("max_tokens_per_correction")
   courses         Course[]     @relation("ProfessorCourses")
   enrollments     Enrollment[]
   submissions     Submission[]
   auditedGradings Grading[]    @relation("AuditedGradings")
+  rubricTemplates RubricTemplate[]
 
   @@map("users")
 }
@@ -106,8 +108,9 @@ model RubricCriteria {
   description     String?
   maxScore        Decimal         @map("max_score")
   referenceAnswer String?         @map("reference_answer")
-  assessment      Assessment      @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  assessment      Assessment           @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
   gradingDetails  GradingDetail[]
+  versionDetails  GradingVersionDetail[]
 
   @@index([assessmentId])
   @@map("rubric_criteria")
@@ -147,6 +150,7 @@ model Grading {
   submission           Submission    @relation(fields: [submissionId], references: [id], onDelete: Cascade)
   auditedBy            User?         @relation("AuditedGradings", fields: [auditedById], references: [id])
   gradingDetails       GradingDetail[]
+  versions             GradingVersion[]
 
   @@map("gradings")
 }
@@ -165,7 +169,75 @@ model GradingDetail {
   @@map("grading_details")
 }
 
-// ─── Módulo 4: Trazabilidad IA ────────────────────────────────────────────────
+model GradingVersion {
+  id               String                 @id @default(uuid())
+  gradingId        String                 @map("grading_id")
+  versionNumber    Int                    @map("version_number")
+  modelUsed        String                 @map("model_used")
+  systemPrompt     String?                @map("system_prompt")
+  temperature      Float?
+  examType         String?                @map("exam_type")
+  extraContext     String?                @map("extra_context")
+  totalScore       Decimal                @map("total_score")
+  grade            Decimal?
+  generalFeedback  String                 @map("general_feedback")
+  confidenceScore  Float                  @default(0) @map("confidence_score")
+  promptTokens     Int                    @default(0) @map("prompt_tokens")
+  completionTokens Int                    @default(0) @map("completion_tokens")
+  executionTimeMs  Int                    @default(0) @map("execution_time_ms")
+  createdAt        DateTime               @default(now()) @map("created_at")
+  grading          Grading                @relation(fields: [gradingId], references: [id], onDelete: Cascade)
+  details          GradingVersionDetail[]
+
+  @@unique([gradingId, versionNumber])
+  @@index([gradingId])
+  @@map("grading_versions")
+}
+
+model GradingVersionDetail {
+  id               String         @id @default(uuid())
+  versionId        String         @map("version_id")
+  rubricCriteriaId String         @map("rubric_criteria_id")
+  score            Decimal
+  feedback         String
+  chainOfThought   String?        @map("chain_of_thought")
+  version          GradingVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  rubricCriteria   RubricCriteria @relation(fields: [rubricCriteriaId], references: [id])
+
+  @@index([versionId])
+  @@map("grading_version_details")
+}
+
+// ─── Módulo 4: Biblioteca de Rúbricas ────────────────────────────────────────
+
+model RubricTemplate {
+  id          String                   @id @default(uuid())
+  professorId String                   @map("professor_id")
+  name        String
+  description String?
+  createdAt   DateTime                 @default(now()) @map("created_at")
+  professor   User                     @relation(fields: [professorId], references: [id], onDelete: Cascade)
+  criteria    RubricTemplateCriteria[]
+
+  @@index([professorId])
+  @@map("rubric_templates")
+}
+
+model RubricTemplateCriteria {
+  id              String         @id @default(uuid())
+  templateId      String         @map("template_id")
+  name            String
+  description     String?
+  maxScore        Decimal        @map("max_score")
+  referenceAnswer String?        @map("reference_answer")
+  order           Int            @default(0)
+  template        RubricTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@index([templateId])
+  @@map("rubric_template_criteria")
+}
+
+// ─── Módulo 5: Trazabilidad IA ────────────────────────────────────────────────
 
 model EvaluationTrace {
   id                String        @id @default(uuid())
