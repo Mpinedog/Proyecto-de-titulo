@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { LayoutDashboard, FileText, Settings, BarChart3, Plus, Menu, X, BookOpen, LogOut, User } from "lucide-react";
+import { LayoutDashboard, FileText, Settings, BarChart3, Plus, Menu, X, BookOpen, LogOut, User, ShieldCheck } from "lucide-react";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 
@@ -47,6 +47,9 @@ export function Sidebar() {
         { href: "/dashboard/mis-examenes", label: "Mis Exámenes", icon: FileText },
         { href: "/dashboard/resultados", label: "Resultados", icon: BarChart3 },
         { href: "/dashboard/configuracion", label: "Configuración", icon: Settings },
+        ...(me?.role === "ADMIN"
+            ? [{ href: "/dashboard/admin", label: "Administración", icon: ShieldCheck }]
+            : []),
     ];
 
     return (

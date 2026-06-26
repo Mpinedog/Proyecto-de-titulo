@@ -29,6 +29,7 @@ model User {
   role            Role
   password        String       @default("demo1234")
   createdAt       DateTime     @default(now()) @map("created_at")
+  correctionLimit Int?         @map("correction_limit")
   courses         Course[]     @relation("ProfessorCourses")
   enrollments     Enrollment[]
   submissions     Submission[]
@@ -176,6 +177,7 @@ model EvaluationTrace {
   promptTokens      Int           @default(0) @map("prompt_tokens")
   completionTokens  Int           @default(0) @map("completion_tokens")
   executionTimeMs   Int           @default(0) @map("execution_time_ms")
+  createdAt         DateTime      @default(now()) @map("created_at")
   gradingDetail     GradingDetail @relation(fields: [gradingDetailId], references: [id], onDelete: Cascade)
 
   @@map("evaluation_traces")

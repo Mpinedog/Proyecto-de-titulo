@@ -251,6 +251,7 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
                                                         style={{ width: 70 }}
                                                         value={currentScore}
                                                         onChange={(e) => setCriteriaScores((prev) => ({ ...prev, [detail.id]: Math.min(maxScore, Math.max(0, Number(e.target.value))) }))}
+                                                        title={`Calificación para ${detail.rubricCriteria.name} (máximo ${maxScore})`}
                                                     />
                                                     <span className="text-secondary small">/{maxScore}</span>
                                                     <span className={`badge ${currentScore >= maxScore * 0.5 ? "text-bg-success" : "text-bg-warning"}`} style={{ fontSize: "0.65rem" }}>

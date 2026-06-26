@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { gradeSubmission } from "@/lib/grader";
+import { checkCorrectionLimit } from "@/lib/correctionLimit";
 
 export async function POST(
     request: NextRequest,
@@ -16,7 +17,7 @@ export async function POST(
             where: { id },
             include: {
                 rubricCriteria: { orderBy: { name: "asc" } },
-                course: { select: { name: true } },
+                course: { select: { name: true, professorId: true } },
             },
         });
 
@@ -67,6 +68,24 @@ export async function POST(
             });
         }
 
+        const limitCheck = await checkCorrectionLimit(assessment.course.professorId);
+        if (!limitCheck.allowed) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    error: `Límite de correcciones IA alcanzado (${limitCheck.used}/${limitCheck.limit}). Contacta al administrador para ampliar el límite.`,
+                },
+                { status: 429 },
+            );
+        }
+
+        // Trim batch to remaining slots when a limit exists
+        const submissionsToGrade =
+            limitCheck.remaining !== null
+                ? submissions.slice(0, limitCheck.remaining)
+                : submissions;
+        const skippedByLimit = submissions.length - submissionsToGrade.length;
+
         const rubric = assessment.rubricCriteria.map((c) => ({
             id: c.id,
             name: c.name,
@@ -75,10 +94,10 @@ export async function POST(
             maxScore: Number(c.maxScore),
         }));
 
-        const results = { graded: 0, skipped: 0, errors: 0, details: [] as Array<{ submissionId: string; status: string; nota?: number; error?: string }> };
+        const results = { graded: 0, skipped: skippedByLimit, errors: 0, details: [] as Array<{ submissionId: string; status: string; nota?: number; error?: string }> };
 
         // Grade sequentially to avoid rate limit issues
-        for (const submission of submissions) {
+        for (const submission of submissionsToGrade) {
             const studentAnswer = submission.ocrTranscript?.trim() ?? "";
             if (!studentAnswer) {
                 results.skipped++;

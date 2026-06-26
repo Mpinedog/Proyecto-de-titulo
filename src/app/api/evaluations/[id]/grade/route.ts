@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { gradeSubmission } from "@/lib/grader";
+import { checkCorrectionLimit } from "@/lib/correctionLimit";
 
 export async function POST(
     request: NextRequest,
@@ -14,12 +15,23 @@ export async function POST(
             where: { id },
             include: {
                 rubricCriteria: { orderBy: { name: "asc" } },
-                course: { select: { name: true } },
+                course: { select: { name: true, professorId: true } },
             },
         });
 
         if (!assessment) {
             return NextResponse.json({ success: false, error: "Evaluación no encontrada" }, { status: 404 });
+        }
+
+        const limitCheck = await checkCorrectionLimit(assessment.course.professorId);
+        if (!limitCheck.allowed) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    error: `Límite de correcciones IA alcanzado (${limitCheck.used}/${limitCheck.limit}). Contacta al administrador para ampliar el límite.`,
+                },
+                { status: 429 },
+            );
         }
 
         if (assessment.rubricCriteria.length === 0) {
