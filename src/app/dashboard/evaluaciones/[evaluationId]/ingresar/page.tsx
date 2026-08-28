@@ -10,6 +10,7 @@ type Evaluation = {
     id: string;
     title: string;
     course: { id: string; name: string; enrollments: Enrollment[] };
+    rubricCriteria: { id: string }[];
 };
 
 type MatchLevel = "rut" | "high" | "low" | "none";
@@ -103,6 +104,12 @@ function isImage(file: File): boolean {
     return /^image\//i.test(file.type) || /\.(jpg|jpeg|png|webp|gif)$/i.test(file.name);
 }
 
+// 30-ago-2026: PDF también se puede calificar directo (Claude lo procesa
+// nativo, ver src/lib/grader.ts) — pero no tiene vista previa tipo imagen.
+function isGradable(file: File): boolean {
+    return isImage(file) || /\.pdf$/i.test(file.name);
+}
+
 function makeEntry(file: File, students: Student[]): FileEntry {
     const { student, level } = matchStudent(file.name, students);
     return {
@@ -154,6 +161,7 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
     }, [evaluationId]);
 
     const students: Student[] = (evaluation?.course.enrollments ?? []).map((e) => e.student);
+    const hasRubric = (evaluation?.rubricCriteria?.length ?? 0) > 0;
 
     const addFiles = useCallback((incoming: FileList | File[]) => {
         const accepted = Array.from(incoming).filter((f) => {
@@ -202,7 +210,8 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
             return { ...entry, status: "error", message: uploadData.error ?? "Error al subir archivo" };
         }
 
-        // 2. Register the submission with the saved file URL
+        // 2. Registrar la entrega con el archivo subido. 28-ago-2026: ya no
+        // se corre OCR acá — la IA va a leer la foto directamente más abajo.
         const res = await fetch("/api/records/batch", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -211,15 +220,45 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                 records: [{
                     studentId: entry.studentId,
                     fileName: uploadData.url,
-                    textoExtraido: `Archivo subido: ${entry.file.name} (${(entry.file.size / 1024).toFixed(1)} KB)`,
+                    textoExtraido: "",
                 }],
             }),
         });
-        const data = await res.json() as { success: boolean; error?: string };
-        return data.success
-            ? { ...entry, status: "success", message: "Ingresado" }
-            : { ...entry, status: "error", message: data.error ?? "Error" };
-    }, [evaluationId]);
+        const data = await res.json() as { success: boolean; error?: string; results?: Array<{ studentId: string; submissionId: string }> };
+        if (!data.success) return { ...entry, status: "error", message: data.error ?? "Error" };
+
+        if (!isGradable(entry.file)) {
+            return { ...entry, status: "success", message: "Subido — formato no soportado para calificación directa (solo imágenes y PDF)" };
+        }
+
+        // 3. Corrección automática: si hay pauta configurada, se manda a
+        // calificar de inmediato (Router + Grader) mirando la foto directo,
+        // igual que el botón "Calificar con IA" de la consola de auditoría.
+        // El resultado queda en estado AI_GRADED — el profesor lo sigue
+        // revisando/editando antes de publicarlo, no se salta el HITL, solo
+        // se ahorra el paso manual.
+        if (!hasRubric) {
+            return { ...entry, status: "success", message: "Ingresado — sin pauta configurada, no se calificó" };
+        }
+        const submissionId = data.results?.[0]?.submissionId;
+        if (!submissionId) {
+            return { ...entry, status: "success", message: "Ingresado — no se pudo calificar (sin submissionId)" };
+        }
+        try {
+            const gradeRes = await fetch(`/api/evaluations/${evaluationId}/grade`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ submissionId }),
+            });
+            const gradeData = await gradeRes.json() as { success: boolean; nota?: number; error?: string };
+            if (gradeData.success) {
+                return { ...entry, status: "success", message: `Corregido — nota ${gradeData.nota}` };
+            }
+            return { ...entry, status: "success", message: `Ingresado — no se pudo calificar: ${gradeData.error ?? "error desconocido"}` };
+        } catch {
+            return { ...entry, status: "success", message: "Ingresado — no se pudo calificar (error de red)" };
+        }
+    }, [evaluationId, hasRubric]);
 
     async function handleUploadAll() {
         const pending = files.filter((f) => f.status === "pending");
@@ -268,6 +307,16 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                     </button>
                 )}
             </div>
+
+            {!loading && evaluation && !hasRubric && (
+                <div className="alert alert-warning d-flex align-items-center gap-2 mb-4" role="alert">
+                    <AlertCircle size={16} />
+                    <span>
+                        Esta evaluación no tiene pauta/rúbrica configurada — los exámenes se van a subir,
+                        pero no se van a calificar automáticamente. Configúrala en la pestaña &quot;Rúbrica&quot; de la evaluación.
+                    </span>
+                </div>
+            )}
 
             {/* Drop zone */}
             <Card className="border-0 mb-4">
@@ -338,7 +387,22 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                         <div className="text-center py-4">
                             <CheckCircle size={48} className="text-success mb-3" />
                             <h3 className="h5 fw-semibold mb-1">¡Listo!</h3>
-                            <p className="text-secondary mb-3">{succeeded.length} examen{succeeded.length !== 1 ? "es" : ""} ingresado{succeeded.length !== 1 ? "s" : ""} correctamente.</p>
+                            <p className="text-secondary mb-1">{succeeded.length} examen{succeeded.length !== 1 ? "es" : ""} ingresado{succeeded.length !== 1 ? "s" : ""} correctamente.</p>
+                            {succeeded.some((f) => f.message.startsWith("Corregido")) && (
+                                <p className="text-success small mb-1">
+                                    {succeeded.filter((f) => f.message.startsWith("Corregido")).length} calificados automáticamente con IA — revísalos en la consola de auditoría antes de publicar.
+                                </p>
+                            )}
+                            {succeeded.some((f) => f.message.startsWith("Subido")) && (
+                                <p className="text-warning small mb-3">
+                                    {succeeded.filter((f) => f.message.startsWith("Subido")).length} en formato no soportado (Word, etc.) — se subieron pero no se pueden calificar automáticamente por ahora.
+                                </p>
+                            )}
+                            {succeeded.some((f) => f.message.startsWith("Ingresado — no se pudo calificar") || f.message.startsWith("Ingresado — sin pauta")) && (
+                                <p className="text-warning small mb-3">
+                                    {succeeded.filter((f) => f.message.startsWith("Ingresado — no se pudo calificar") || f.message.startsWith("Ingresado — sin pauta")).length} se subieron pero no se pudieron calificar automáticamente.
+                                </p>
+                            )}
                             <Link href={`/dashboard/evaluaciones/${evaluationId}`} className="btn btn-success d-inline-flex align-items-center gap-2">
                                 <CheckCircle size={16} /> Ver evaluación
                             </Link>
@@ -421,7 +485,12 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                                                         : <span className="badge text-bg-danger">Sin alumno</span>
                                                 )}
                                                 {entry.status === "uploading" && <span className="spinner-border spinner-border-sm text-primary" role="status" />}
-                                                {entry.status === "success" && <CheckCircle size={16} className="text-success" />}
+                                                {entry.status === "success" && (
+                                                    <span className="d-flex align-items-center gap-1 small justify-content-center text-success">
+                                                        <CheckCircle size={14} />
+                                                        {entry.message || "Ingresado"}
+                                                    </span>
+                                                )}
                                                 {entry.status === "error" && (
                                                     <span className="d-flex align-items-center gap-1 text-danger small justify-content-center">
                                                         <AlertCircle size={14} /> {entry.message}

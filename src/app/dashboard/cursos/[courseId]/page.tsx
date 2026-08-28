@@ -524,7 +524,7 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                                 <div className="text-center py-5">
                                     <Package size={40} className="text-secondary mb-2" />
                                     <p className="text-secondary mb-1">Sin materiales de referencia.</p>
-                                    <p className="text-secondary small">Los materiales RAG permiten a la IA acceder a apuntes y bibliografía del curso al calificar.</p>
+                                    <p className="text-secondary small">Material de referencia del curso (RAG: pendiente de implementar — todavía no se usa en la corrección con IA).</p>
                                 </div>
                             ) : (
                                 <div className="table-responsive">

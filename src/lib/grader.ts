@@ -1,42 +1,48 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { percentageToGrade } from "@/lib/grading";
+import type { ExamType, AIConfig, RoutingResult } from "@/lib/router";
 
-export type ExamType = "math" | "humanities" | "general";
+// examType/modelo/temperature ya no se deciden acá — los decide el Agente
+// Router (src/lib/router.ts) antes de llamar a gradeSubmission(). Se
+// re-exportan estos símbolos para no romper a nadie que ya los importaba
+// desde "@/lib/grader".
+export type { ExamType, AIConfig } from "@/lib/router";
+export { detectExamType } from "@/lib/router";
 
-export interface RubricItem {
-    id: string;
-    name: string;
-    description: string | null;
-    referenceAnswer: string | null;
-    maxScore: number;
-}
+// Tipos de imagen que acepta el bloque "image" de la API de mensajes de
+// Anthropic. Si algún día se sube otro formato, agregarlo acá y en
+// EXT_TO_IMAGE_MEDIA_TYPE (src/lib/studentImage.ts) — deben mantenerse en sync.
+export type StudentImageMediaType = "image/jpeg" | "image/png" | "image/webp" | "image/gif";
 
-export interface AIConfig {
-    examType?: ExamType | "auto" | null;
-    temperature?: number | null;
-    passingPct?: number | null;
-    systemPrompt?: string | null;
-    extraContext?: string | null;
-    model?: string | null;
-    maxTokens?: number | null;
-}
+// 28-ago-2026: la respuesta del estudiante llega como imagen. 30-ago-2026: se
+// agrega PDF — Claude lo acepta nativo como bloque "document" (procesa cada
+// página como imagen internamente, funciona igual con PDFs escaneados sin
+// texto embebido). Ambos casos evitan el OCR intermedio. Mismo tipo se usa
+// para la pauta de corrección (ver PautaInput más abajo) — misma forma,
+// puede ser imagen o PDF igual que el examen.
+export type StudentInput =
+    | { kind: "image"; mediaType: StudentImageMediaType; data: string }
+    | { kind: "document"; data: string }; // PDF; media_type siempre "application/pdf"
+
+// La pauta de corrección tiene exactamente la misma forma que la respuesta
+// del estudiante (imagen o PDF) — se adjunta al mensaje igual que el examen.
+export type PautaInput = StudentInput;
 
 export interface GradingContext {
     assessmentTitle: string;
     assessmentDescription: string | null;
     courseName: string;
-    rubric: RubricItem[];
-    rubricFileUrl?: string | null;
-    studentAnswer: string;
+    // 30-ago-2026: corrección holística — se sacó la lista de criterios
+    // (RubricItem[]) del contrato. La IA ya no recibe una lista de
+    // preguntas/criterios tipeada a mano: lee la pauta de corrección
+    // adjunta directamente (mismo mecanismo que el examen del estudiante,
+    // sin OCR) y devuelve un solo puntaje total + feedback general. Ver
+    // docs/grading-conventions-skill/SKILL.md §3/§4/§10.
+    maxTotalScore: number;
+    studentInput: StudentInput;
+    pautaInput: PautaInput;
     passingPercentage?: number;
     aiConfig?: AIConfig | null;
-}
-
-export interface CriterionResult {
-    rubricCriteriaId: string;
-    score: number;
-    feedback: string;
-    chainOfThought: string;
 }
 
 export interface GradingResult {
@@ -45,56 +51,25 @@ export interface GradingResult {
     porcentaje: number;
     nota: number;
     generalFeedback: string;
+    // Antes había un chainOfThought por criterio (CriterionResult[]) — ahora
+    // es uno solo para toda la corrección, ya que el puntaje también es uno solo.
+    chainOfThought: string;
     confidenceScore: number;
     examType: ExamType;
-    criteria: CriterionResult[];
     modelUsed: string;
     promptTokens: number;
     completionTokens: number;
     executionTimeMs: number;
-}
-
-const MATH_KEYWORDS = [
-    "cálculo", "calculo", "diferencial", "integral", "álgebra", "algebra",
-    "ecuaciones", "matemática", "matematica", "trigonometría", "trigonometria",
-    "derivada", "límite", "limite", "serie", "sucesión", "sucesion",
-    "vectores", "matrices", "probabilidad", "estadística", "estadistica",
-    "geometría", "geometria", "física", "fisica", "termodinámica", "termodinamica",
-    "mecánica", "mecanica", "electromagnetismo", "química", "quimica",
-];
-
-const HUMANITIES_KEYWORDS = [
-    "filosofía", "filosofia", "antropología", "antropologia", "historia",
-    "ética", "etica", "sociología", "sociologia", "psicología", "psicologia",
-    "literatura", "arte", "cultura", "política", "politica", "economía", "economia",
-    "derecho", "religión", "religion", "teología", "teologia", "pedagogía", "pedagogia",
-    "comunicación", "comunicacion", "lingüística", "linguistica", "geografía", "geografia",
-];
-
-export function detectExamType(
-    title: string,
-    description: string | null,
-    courseName: string,
-): ExamType {
-    const text = `${title} ${description ?? ""} ${courseName}`.toLowerCase();
-
-    let mathScore = 0;
-    let humanitiesScore = 0;
-
-    for (const kw of MATH_KEYWORDS) {
-        if (text.includes(kw)) mathScore++;
-    }
-    for (const kw of HUMANITIES_KEYWORDS) {
-        if (text.includes(kw)) humanitiesScore++;
-    }
-
-    if (mathScore > humanitiesScore) return "math";
-    if (humanitiesScore > mathScore) return "humanities";
-    return "general";
+    // Texto exacto enviado a Claude en esta corrección — se persiste en
+    // GradingVersion (ver schema.prisma) para que la consola de auditoría
+    // pueda mostrar "el prompt que se usó para corregir" tal como fue, aunque
+    // la config de la evaluación cambie después.
+    systemPromptUsed: string;
+    userPromptUsed: string;
 }
 
 function buildSystemPrompt(examType: ExamType): string {
-    const shared = `Eres un corrector de pruebas universitarias experto. Tu tarea es evaluar la respuesta de un estudiante según la rúbrica proporcionada. Debes ser justo, preciso y dar retroalimentación constructiva en español.`;
+    const shared = `Eres un corrector de pruebas universitarias experto. Usas el sistema de evaluación chileno: notas de 1.0 a 7.0, donde 4.0 es la nota mínima de aprobación (el % exacto de aprobación para llegar a 4.0 te lo indican las instrucciones de abajo). Tu tarea es evaluar la respuesta de un estudiante comparándola contra la pauta de corrección adjunta a este mensaje. Debes ser justo, preciso y dar retroalimentación constructiva en español.`;
 
     if (examType === "math") {
         return `${shared}
@@ -132,18 +107,6 @@ MODO: Evaluación general
 }
 
 function buildUserPrompt(ctx: GradingContext, examType: ExamType): string {
-    const criteriaList = ctx.rubric
-        .map(
-            (c, i) =>
-                `CRITERIO ${i + 1}:
-ID: ${c.id}
-Nombre: ${c.name}
-Descripción: ${c.description ?? "Sin descripción"}
-Respuesta de referencia: ${c.referenceAnswer ?? "Sin respuesta de referencia"}
-Puntaje máximo: ${c.maxScore}`,
-        )
-        .join("\n\n");
-
     const examTypeLabel =
         examType === "math"
             ? "matemática/científica"
@@ -155,52 +118,36 @@ Puntaje máximo: ${c.maxScore}`,
 CURSO: ${ctx.courseName}
 TIPO DE PRUEBA: ${examTypeLabel}
 DESCRIPCIÓN: ${ctx.assessmentDescription ?? "Sin descripción"}
+PUNTAJE MÁXIMO TOTAL: ${ctx.maxTotalScore}
 
-=== RÚBRICA DE EVALUACIÓN ===
-${criteriaList}
+=== PAUTA DE CORRECCIÓN ===
+La pauta de corrección (con las preguntas, las respuestas esperadas y el puntaje de cada una) viene adjunta a este mensaje como archivo, junto con la respuesta del estudiante. Revísala directamente ahí — no hay una lista de criterios aparte.
 
 === RESPUESTA DEL ESTUDIANTE ===
-${ctx.studentAnswer}
+La respuesta del estudiante también viene adjunta a este mensaje (imagen o PDF del examen, manuscrito u otro). Léela directamente desde el archivo adjunto — no hay transcripción de texto por separado.
 
 === INSTRUCCIONES ===
-Evalúa la respuesta del estudiante para CADA criterio de la rúbrica. Para cada criterio debes:
-1. Analizar si la respuesta cumple con lo que se pide (razonamiento detallado)
-2. Asignar un puntaje entre 0 y el máximo del criterio (pueden ser decimales)
-3. Dar retroalimentación específica y constructiva
+Evalúa la respuesta completa del estudiante comparándola contra la pauta adjunta:
+1. Revisa cada pregunta de la pauta y compárala con lo que respondió el estudiante, pregunta por pregunta.
+2. Da un solo puntaje total entre 0 y ${ctx.maxTotalScore} (pueden ser decimales) — internamente puedes sumar el puntaje de cada pregunta según la pauta, pero el resultado que entregas es un único total.
+3. Documenta tu razonamiento pregunta por pregunta en "razonamiento" (chain-of-thought), aunque el puntaje final que reportes sea uno solo.
+4. Da retroalimentación general específica y constructiva para el estudiante.
 
 Responde ÚNICAMENTE con un objeto JSON válido con esta estructura exacta:
 {
-  "criterios": [
-    {
-      "id": "<ID exacto del criterio>",
-      "razonamiento": "<análisis paso a paso de la respuesta para este criterio>",
-      "puntaje": <número entre 0 y el máximo>,
-      "feedback": "<retroalimentación para el estudiante>"
-    }
-  ],
+  "puntaje_total": <número entre 0 y ${ctx.maxTotalScore}>,
+  "razonamiento": "<análisis pregunta por pregunta, paso a paso, contra la pauta>",
   "retroalimentacion_general": "<comentario global sobre el desempeño del estudiante>",
   "confianza": <número entre 0 y 1 indicando tu confianza en la evaluación>
 }`;
 }
 
 interface ClaudeGradingResponse {
-    criterios: Array<{
-        id: string;
-        razonamiento: string;
-        puntaje: number;
-        feedback: string;
-    }>;
+    puntaje_total: number;
+    razonamiento: string;
     retroalimentacion_general: string;
     confianza: number;
 }
-
-const DEFAULT_MODEL = "claude-sonnet-4-6";
-
-const DEFAULT_TEMPERATURE: Record<ExamType, number> = {
-    math: 0.1,
-    humanities: 0.3,
-    general: 0.2,
-};
 
 export const AVAILABLE_MODELS = [
     { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6 (Recomendado)" },
@@ -208,18 +155,23 @@ export const AVAILABLE_MODELS = [
     { id: "claude-haiku-4-5-20251001", label: "Claude Haiku 4.5 (Rápido, económico)" },
 ] as const;
 
-export async function gradeSubmission(ctx: GradingContext): Promise<GradingResult> {
+/**
+ * Califica una entrega de forma holística. examType/modelo/temperature ya
+ * vienen decididos por el Agente Router (routing) — este agente ya no los
+ * recalcula, solo los usa. 30-ago-2026: se sacó el desglose por criterio —
+ * la IA recibe la pauta completa adjunta (imagen o PDF, sin OCR, igual que
+ * el examen del estudiante) y devuelve un solo puntaje total + feedback +
+ * chain-of-thought. Contrato documentado en
+ * docs/grading-conventions-skill/SKILL.md §3/§4/§10.
+ */
+export async function gradeSubmission(
+    ctx: GradingContext,
+    routing: RoutingResult,
+): Promise<GradingResult> {
     const startTime = Date.now();
     const cfg = ctx.aiConfig;
 
-    // Exam type: use config override or auto-detect
-    const examType: ExamType =
-        cfg?.examType && cfg.examType !== "auto"
-            ? cfg.examType
-            : detectExamType(ctx.assessmentTitle, ctx.assessmentDescription, ctx.courseName);
-
-    const model = cfg?.model?.trim() || DEFAULT_MODEL;
-    const temperature = cfg?.temperature != null ? cfg.temperature : DEFAULT_TEMPERATURE[examType];
+    const { examType, selectedModel: model, temperature } = routing;
     const passingPercentage = cfg?.passingPct ?? ctx.passingPercentage ?? 60;
 
     const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
@@ -233,12 +185,64 @@ export async function gradeSubmission(ctx: GradingContext): Promise<GradingResul
         ? `${userPrompt}\n\n=== INSTRUCCIONES ADICIONALES ===\n${cfg.extraContext.trim()}`
         : userPrompt;
 
+    // Entrada multimodal: pauta y examen (imagen o PDF, sin OCR) van
+    // primero (recomendado por Anthropic para mejor comprensión) y el texto
+    // de instrucciones al final, en el mismo mensaje de usuario.
+    // OJO: la anotación de tipo explícita acá es necesaria, no cosmética —
+    // sin ella TS infiere estos bloques con los string literals ("image",
+    // "base64", etc.) ensanchados a `string` (falta de contexto en un
+    // ternario asignado a una const sin tipo), lo que rompe la validación
+    // contra ContentBlockParam en messages.create() más abajo (verificado
+    // con tsc --strict real, no solo el chequeo de sintaxis). Ver también
+    // el bug de narrowing de isImageFile en page.tsx — misma familia de
+    // problema (TS no infiere lo que "debería" sin ayuda explícita).
+    const pautaBlock: Anthropic.ContentBlockParam =
+        ctx.pautaInput.kind === "image"
+            ? {
+                  type: "image",
+                  source: {
+                      type: "base64",
+                      media_type: ctx.pautaInput.mediaType,
+                      data: ctx.pautaInput.data,
+                  },
+              }
+            : {
+                  type: "document",
+                  source: {
+                      type: "base64",
+                      media_type: "application/pdf",
+                      data: ctx.pautaInput.data,
+                  },
+              };
+
+    const examBlock: Anthropic.ContentBlockParam =
+        ctx.studentInput.kind === "image"
+            ? {
+                  type: "image",
+                  source: {
+                      type: "base64",
+                      media_type: ctx.studentInput.mediaType,
+                      data: ctx.studentInput.data,
+                  },
+              }
+            : {
+                  type: "document",
+                  source: {
+                      type: "base64",
+                      media_type: "application/pdf",
+                      data: ctx.studentInput.data,
+                  },
+              };
+
     const response = await client.messages.create({
         model,
         max_tokens: cfg?.maxTokens ?? 4096,
         temperature,
         system: systemPrompt,
-        messages: [{ role: "user", content: finalUserPrompt }],
+        messages: [{
+            role: "user",
+            content: [pautaBlock, examBlock, { type: "text", text: finalUserPrompt }],
+        }],
     });
 
     const rawText =
@@ -256,26 +260,8 @@ export async function gradeSubmission(ctx: GradingContext): Promise<GradingResul
         throw new Error(`Claude returned invalid JSON: ${rawText.slice(0, 200)}`);
     }
 
-    // Map results back to rubric items
-    const maxScore = ctx.rubric.reduce((sum, c) => sum + c.maxScore, 0);
-    let totalScore = 0;
-    const criteria: CriterionResult[] = [];
-
-    for (const rubricItem of ctx.rubric) {
-        const match = parsed.criterios.find((c) => c.id === rubricItem.id);
-        if (!match) continue;
-
-        const clampedScore = Math.max(0, Math.min(rubricItem.maxScore, match.puntaje));
-        totalScore += clampedScore;
-
-        criteria.push({
-            rubricCriteriaId: rubricItem.id,
-            score: clampedScore,
-            feedback: match.feedback ?? "",
-            chainOfThought: match.razonamiento ?? "",
-        });
-    }
-
+    const maxScore = ctx.maxTotalScore;
+    const totalScore = Math.max(0, Math.min(maxScore, Number(parsed.puntaje_total) || 0));
     const porcentaje = maxScore > 0 ? (totalScore / maxScore) * 100 : 0;
     const nota = percentageToGrade(porcentaje, passingPercentage);
     const executionTimeMs = Date.now() - startTime;
@@ -286,12 +272,14 @@ export async function gradeSubmission(ctx: GradingContext): Promise<GradingResul
         porcentaje,
         nota,
         generalFeedback: parsed.retroalimentacion_general ?? "",
+        chainOfThought: parsed.razonamiento ?? "",
         confidenceScore: Math.max(0, Math.min(1, parsed.confianza ?? 0.8)),
         examType,
-        criteria,
         modelUsed: model,
         promptTokens: response.usage.input_tokens,
         completionTokens: response.usage.output_tokens,
         executionTimeMs,
+        systemPromptUsed: systemPrompt,
+        userPromptUsed: finalUserPrompt,
     };
 }

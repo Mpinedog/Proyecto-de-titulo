@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ImageAnnotatorClient } from '@google-cloud/vision';
+import { getSession } from '@/lib/auth';
 
 const METADATA_LINE_PATTERNS: RegExp[] = [
   /^estudiante\s*:/i,
@@ -70,6 +71,11 @@ function normalizeText(text: string): string {
 }
 
 export async function POST(request: NextRequest) {
+  const session = await getSession();
+  if (!session || session.role === 'STUDENT') {
+    return NextResponse.json({ success: false, error: 'No autorizado' }, { status: 401 });
+  }
+
   try {
     const { image } = await request.json();
 

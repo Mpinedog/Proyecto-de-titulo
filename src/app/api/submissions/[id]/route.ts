@@ -15,6 +15,8 @@ export async function GET(
                 assessment: {
                     include: {
                         course: { select: { id: true, name: true, code: true } },
+                        // Legado: solo queda para mostrar el detalle de entregas
+                        // calificadas antes de pasar a corrección holística.
                         rubricCriteria: true,
                     },
                 },
@@ -26,6 +28,13 @@ export async function GET(
                                 traces: { orderBy: { id: "asc" }, take: 1 },
                             },
                         },
+                        // 30-ago-2026: corrección holística — el prompt/pauta
+                        // usados y el chain-of-thought del Grader ya no cuelgan
+                        // de un GradingDetail, se leen de la última versión y
+                        // del trace que cuelga directo de Grading. Ver
+                        // "prompt usado para corregir" en la consola de auditoría.
+                        versions: { orderBy: { versionNumber: "desc" }, take: 1 },
+                        traces: { orderBy: { createdAt: "desc" }, take: 10 },
                         auditedBy: { select: { id: true, name: true } },
                     },
                 },
@@ -102,6 +111,8 @@ export async function PATCH(
                 });
             }
 
+            // Legado: solo aplica a entregas calificadas por criterio antes de
+            // la corrección holística (ver [[sa-grading-logic]]).
             if (body.criteriaScores?.length) {
                 for (const cs of body.criteriaScores) {
                     await tx.gradingDetail.update({

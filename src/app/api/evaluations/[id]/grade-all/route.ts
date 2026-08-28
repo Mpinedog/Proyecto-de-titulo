@@ -1,12 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { gradeSubmission } from "@/lib/grader";
+import { gradeSubmission, type PautaInput } from "@/lib/grader";
+import { routeSubmission } from "@/lib/router";
 import { checkCorrectionLimit } from "@/lib/correctionLimit";
+import { getSession } from "@/lib/auth";
+import { loadStudentInput } from "@/lib/studentImage";
 
 export async function POST(
     request: NextRequest,
     context: { params: Promise<{ id: string }> },
 ) {
+    const session = await getSession();
+    if (!session || session.role === "STUDENT") {
+        return NextResponse.json({ success: false, error: "No autorizado" }, { status: 401 });
+    }
+
     try {
         const { id } = await context.params;
         const body = await request.json().catch(() => ({})) as { onlyPending?: boolean; passingPercentage?: number };
@@ -16,7 +24,6 @@ export async function POST(
         const assessment = await prisma.assessment.findUnique({
             where: { id },
             include: {
-                rubricCriteria: { orderBy: { name: "asc" } },
                 course: { select: { name: true, professorId: true } },
             },
         });
@@ -35,18 +42,25 @@ export async function POST(
             return NextResponse.json({ success: false, error: "Evaluación no encontrada" }, { status: 404 });
         }
 
-        if (assessment.rubricCriteria.length === 0) {
+        if (session.role !== "ADMIN" && session.id !== assessment.course.professorId) {
+            return NextResponse.json({ success: false, error: "No autorizado" }, { status: 403 });
+        }
+
+        // 30-ago-2026: corrección holística — ya no se exige una lista de
+        // RubricCriteria, se exige la pauta de corrección subida.
+        if (!assessment.rubricFileUrl) {
             return NextResponse.json(
-                { success: false, error: "La evaluación no tiene rúbrica configurada" },
+                { success: false, error: "La evaluación no tiene una pauta de corrección subida. Sube la pauta antes de calificar." },
                 { status: 400 },
             );
         }
 
-        // Get submissions with OCR text
+        // Entregas con un archivo asociado (28-ago-2026: ya no se filtra por
+        // ocrTranscript — se corrige mirando la imagen directamente).
         const submissions = await prisma.submission.findMany({
             where: {
                 assessmentId: id,
-                ocrTranscript: { not: null },
+                fileUrl: { not: null },
                 ...(onlyPending
                     ? {
                           OR: [
@@ -62,15 +76,18 @@ export async function POST(
         if (submissions.length === 0) {
             return NextResponse.json({
                 success: true,
-                message: "No hay entregas pendientes con texto OCR para calificar",
+                message: "No hay entregas pendientes con un archivo para calificar",
                 graded: 0,
                 skipped: 0,
                 errors: 0,
             });
         }
 
+        // Los ADMIN no están sujetos al límite de correcciones del profesor —
+        // ni al rechazo por límite alcanzado ni al recorte del batch por "remaining".
+        const isAdmin = session.role === "ADMIN";
         const limitCheck = await checkCorrectionLimit(assessment.course.professorId);
-        if (!limitCheck.allowed) {
+        if (!isAdmin && !limitCheck.allowed) {
             return NextResponse.json(
                 {
                     success: false,
@@ -84,42 +101,66 @@ export async function POST(
 
         // Trim batch to remaining slots when a limit exists
         const submissionsToGrade =
-            limitCheck.remaining !== null
+            !isAdmin && limitCheck.remaining !== null
                 ? submissions.slice(0, limitCheck.remaining)
                 : submissions;
         const skippedByLimit = submissions.length - submissionsToGrade.length;
 
-        const rubric = assessment.rubricCriteria.map((c) => ({
-            id: c.id,
-            name: c.name,
-            description: c.description,
-            referenceAnswer: c.referenceAnswer,
-            maxScore: Number(c.maxScore),
-        }));
+        // La pauta es la misma para todo el batch — se carga una sola vez.
+        let pautaInput: PautaInput;
+        try {
+            pautaInput = await loadStudentInput(assessment.rubricFileUrl);
+        } catch (e) {
+            return NextResponse.json(
+                { success: false, error: e instanceof Error ? `Pauta: ${e.message}` : "No se pudo leer la pauta de corrección" },
+                { status: 400 },
+            );
+        }
+
+        // Agente Router: la evaluación (título/descripción/curso/aiConfig) es
+        // la misma para todas las entregas de este batch, así que la decisión
+        // de routing se toma una sola vez y se reutiliza para cada submission.
+        const routingStart = Date.now();
+        const routing = routeSubmission({
+            assessmentTitle: assessment.title,
+            assessmentDescription: assessment.description,
+            courseName: assessment.course?.name ?? "",
+            aiConfig,
+        });
+        const routingExecutionTimeMs = Date.now() - routingStart;
 
         const results = { graded: 0, skipped: skippedByLimit, errors: 0, details: [] as Array<{ submissionId: string; status: string; nota?: number; error?: string }> };
 
         // Grade sequentially to avoid rate limit issues
         for (const submission of submissionsToGrade) {
-            const studentAnswer = submission.ocrTranscript?.trim() ?? "";
-            if (!studentAnswer) {
+            let studentInput;
+            try {
+                studentInput = await loadStudentInput(submission.fileUrl ?? "");
+            } catch (e) {
                 results.skipped++;
-                results.details.push({ submissionId: submission.id, status: "skipped", error: "Sin texto OCR" });
+                results.details.push({
+                    submissionId: submission.id,
+                    status: "skipped",
+                    error: e instanceof Error ? e.message : "Formato no soportado",
+                });
                 continue;
             }
 
             try {
                 const startTime = Date.now();
-                const result = await gradeSubmission({
-                    assessmentTitle: assessment.title,
-                    assessmentDescription: assessment.description,
-                    courseName: assessment.course?.name ?? "",
-                    rubricFileUrl: assessment.rubricFileUrl,
-                    rubric,
-                    studentAnswer,
-                    passingPercentage,
-                    aiConfig,
-                });
+                const result = await gradeSubmission(
+                    {
+                        assessmentTitle: assessment.title,
+                        assessmentDescription: assessment.description,
+                        courseName: assessment.course?.name ?? "",
+                        maxTotalScore: Number(assessment.maxTotalScore),
+                        studentInput,
+                        pautaInput,
+                        passingPercentage,
+                        aiConfig,
+                    },
+                    routing,
+                );
 
                 const executionTimeMs = Date.now() - startTime;
 
@@ -145,37 +186,38 @@ export async function POST(
 
                     await tx.gradingDetail.deleteMany({ where: { gradingId: grading.id } });
 
-                    for (const criterion of result.criteria) {
-                        const detail = await tx.gradingDetail.create({
-                            data: {
-                                gradingId: grading.id,
-                                rubricCriteriaId: criterion.rubricCriteriaId,
-                                aiScore: criterion.score,
-                                aiFeedback: criterion.feedback,
-                            },
-                        });
+                    await tx.evaluationTrace.create({
+                        data: {
+                            gradingId: grading.id,
+                            agentRole: "Router",
+                            modelUsed: routing.selectedModel,
+                            chainOfThought: routing.reasoning,
+                            executionTimeMs: routingExecutionTimeMs,
+                        },
+                    });
 
-                        await tx.evaluationTrace.create({
-                            data: {
-                                gradingDetailId: detail.id,
-                                agentRole: "Grader",
-                                modelUsed: result.modelUsed,
-                                chainOfThought: criterion.chainOfThought,
-                                promptTokens: Math.round(result.promptTokens / result.criteria.length),
-                                completionTokens: Math.round(result.completionTokens / result.criteria.length),
-                                executionTimeMs,
-                            },
-                        });
-                    }
+                    await tx.evaluationTrace.create({
+                        data: {
+                            gradingId: grading.id,
+                            agentRole: "Grader",
+                            modelUsed: result.modelUsed,
+                            chainOfThought: result.chainOfThought,
+                            promptTokens: result.promptTokens,
+                            completionTokens: result.completionTokens,
+                            executionTimeMs,
+                        },
+                    });
 
                     // Create an immutable version snapshot
                     const versionCount = await tx.gradingVersion.count({ where: { gradingId: grading.id } });
-                    const gv = await tx.gradingVersion.create({
+                    await tx.gradingVersion.create({
                         data: {
                             gradingId: grading.id,
                             versionNumber: versionCount + 1,
                             modelUsed: result.modelUsed,
-                            systemPrompt: assessment.aiSystemPrompt,
+                            systemPrompt: result.systemPromptUsed,
+                            renderedUserPrompt: result.userPromptUsed,
+                            pautaFileUrlUsed: assessment.rubricFileUrl,
                             temperature: assessment.aiTemperature,
                             examType: assessment.aiExamType,
                             extraContext: assessment.aiExtraContext,
@@ -188,17 +230,6 @@ export async function POST(
                             executionTimeMs,
                         },
                     });
-                    for (const criterion of result.criteria) {
-                        await tx.gradingVersionDetail.create({
-                            data: {
-                                versionId: gv.id,
-                                rubricCriteriaId: criterion.rubricCriteriaId,
-                                score: criterion.score,
-                                feedback: criterion.feedback,
-                                chainOfThought: criterion.chainOfThought,
-                            },
-                        });
-                    }
                 });
 
                 results.graded++;

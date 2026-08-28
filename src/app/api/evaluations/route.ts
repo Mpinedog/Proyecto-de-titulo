@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getSession } from "@/lib/auth";
 
 export async function GET(request: NextRequest) {
+    const session = await getSession();
+    if (!session || session.role === "STUDENT") {
+        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    }
+
     try {
         const courseId = request.nextUrl.searchParams.get("courseId");
 
@@ -22,6 +28,11 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+    const session = await getSession();
+    if (!session || session.role === "STUDENT") {
+        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    }
+
     try {
         const body = await request.json();
         const courseId = (body?.courseId ?? "").toString();

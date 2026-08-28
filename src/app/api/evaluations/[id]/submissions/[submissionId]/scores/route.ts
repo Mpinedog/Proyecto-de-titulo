@@ -1,11 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { percentageToGrade } from "@/lib/grading";
+import { getSession } from "@/lib/auth";
 
 export async function PATCH(
     request: NextRequest,
     context: { params: Promise<{ id: string; submissionId: string }> },
 ) {
+    const session = await getSession();
+    if (!session || session.role === "STUDENT") {
+        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    }
+
     try {
         const { id: assessmentId, submissionId } = await context.params;
         const body = await request.json() as {

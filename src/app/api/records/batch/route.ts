@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getSession } from "@/lib/auth";
 
 type BatchRecordInput = {
     studentId?: string;
@@ -26,6 +27,11 @@ async function findOrCreateStudent(nombre: string, apellido: string): Promise<st
 }
 
 export async function POST(request: NextRequest) {
+    const session = await getSession();
+    if (!session || session.role === "STUDENT") {
+        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    }
+
     try {
         const body = await request.json();
 
@@ -45,6 +51,10 @@ export async function POST(request: NextRequest) {
         }
 
         let saved = 0;
+        // Cada resultado lleva el submissionId creado/actualizado — lo necesita
+        // el caller (p. ej. "Ingresar Exámenes") para poder disparar la
+        // calificación con IA inmediatamente después de guardar la entrega.
+        const results: Array<{ studentId: string; submissionId: string }> = [];
         for (const record of inputRecords) {
             let studentId: string;
 
@@ -58,7 +68,7 @@ export async function POST(request: NextRequest) {
                 studentId = await findOrCreateStudent(record.nombre ?? "", record.apellido ?? "");
             }
 
-            await prisma.submission.upsert({
+            const submission = await prisma.submission.upsert({
                 where: { assessmentId_studentId: { assessmentId, studentId } },
                 update: {
                     fileUrl: record.fileName,
@@ -73,9 +83,10 @@ export async function POST(request: NextRequest) {
                 },
             });
             saved++;
+            results.push({ studentId, submissionId: submission.id });
         }
 
-        return NextResponse.json({ success: true, saved });
+        return NextResponse.json({ success: true, saved, results });
     } catch {
         return NextResponse.json({ success: false, error: "Error al guardar submissions" }, { status: 500 });
     }

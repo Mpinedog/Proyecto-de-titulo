@@ -23,7 +23,7 @@ type UploadItem = {
     file: File;
     previewUrl: string;
     status: UploadStatus;
-    extractedText: string;
+    uploadedUrl: string | null;
     errorMessage?: string;
 };
 
@@ -59,22 +59,6 @@ function parseStudentFromFileName(fileName: string): { apellido: string; nombre:
         apellido: toTitleCase(tokens[0] ?? "SinApellido"),
         nombre: "SinNombre",
     };
-}
-
-function fileToBase64(file: File): Promise<string> {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-            if (typeof reader.result !== "string") {
-                reject(new Error("No se pudo leer la imagen"));
-                return;
-            }
-            const parts = reader.result.split(",");
-            resolve(parts[1] ?? "");
-        };
-        reader.onerror = () => reject(new Error("Error leyendo archivo"));
-        reader.readAsDataURL(file);
-    });
 }
 
 async function parseJsonSafe<T>(response: Response): Promise<ApiResult<T>> {
@@ -161,6 +145,19 @@ export default function NuevoEscaneoPage() {
         void (async () => { await loadEvaluations(selectedCourseId); })();
     }, [selectedCourseId]);
 
+    // 28-ago-2026: sin OCR, para saber si conviene calificar automático al
+    // guardar necesitamos saber si la evaluación ya tiene pauta configurada.
+    const [hasRubric, setHasRubric] = useState(false);
+    useEffect(() => {
+        if (!selectedEvaluationId) { setHasRubric(false); return; }
+        fetch(`/api/evaluations/${selectedEvaluationId}`)
+            .then((r) => r.json())
+            .then((d: { success: boolean; evaluation?: { rubricCriteria?: unknown[] } }) => {
+                setHasRubric(!!d.success && (d.evaluation?.rubricCriteria?.length ?? 0) > 0);
+            })
+            .catch(() => setHasRubric(false));
+    }, [selectedEvaluationId]);
+
     useEffect(() => {
         return () => {
             uploadItems.forEach((item) => URL.revokeObjectURL(item.previewUrl));
@@ -171,8 +168,6 @@ export default function NuevoEscaneoPage() {
         () => uploadItems.filter((item) => item.status === "done").length,
         [uploadItems],
     );
-
-    const hasResults = uploadItems.some((item) => item.status === "done");
 
     const createCourse = async () => {
         const name = newCourseName.trim();
@@ -291,7 +286,7 @@ export default function NuevoEscaneoPage() {
             file,
             previewUrl: URL.createObjectURL(file),
             status: "pending",
-            extractedText: "",
+            uploadedUrl: null,
         }));
 
         setUploadItems((previous) => [...previous, ...nextItems]);
@@ -307,8 +302,13 @@ export default function NuevoEscaneoPage() {
         });
     };
 
-    const processImagesWithOCR = async () => {
+    // 28-ago-2026: se saca el OCR de acá también — se sube el archivo real al
+    // servidor (antes esta pantalla ni siquiera guardaba el archivo, solo el
+    // nombre y el texto OCR) para poder calificarlo con IA directo sobre la
+    // imagen más adelante.
+    const uploadFiles = async () => {
         if (uploadItems.length === 0) { alert("Primero sube fotos de pruebas."); return; }
+        if (!selectedEvaluationId) { alert("Selecciona una evaluación antes de subir."); return; }
 
         setIsScanning(true);
 
@@ -320,26 +320,24 @@ export default function NuevoEscaneoPage() {
             );
 
             try {
-                const base64Image = await fileToBase64(currentItem.file);
-                const response = await fetch("/api/ocr", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ image: base64Image }),
-                });
-                const result = await parseJsonSafe<{ text?: string }>(response);
+                const form = new FormData();
+                form.append("file", currentItem.file);
+                form.append("evaluationId", selectedEvaluationId);
+                const response = await fetch("/api/upload", { method: "POST", body: form });
+                const result = await parseJsonSafe<{ url?: string }>(response);
 
-                if (!result.success) throw new Error(result.error ?? "No se pudo procesar");
+                if (!result.success || !result.url) throw new Error(result.error ?? "No se pudo subir el archivo");
 
                 setUploadItems((previous) =>
                     previous.map((item) =>
-                        item.id === currentItem.id ? { ...item, status: "done", extractedText: result.text ?? "" } : item,
+                        item.id === currentItem.id ? { ...item, status: "done", uploadedUrl: result.url ?? null } : item,
                     ),
                 );
             } catch (error) {
                 setUploadItems((previous) =>
                     previous.map((item) =>
                         item.id === currentItem.id
-                            ? { ...item, status: "error", extractedText: "", errorMessage: error instanceof Error ? error.message : "Error OCR" }
+                            ? { ...item, status: "error", uploadedUrl: null, errorMessage: error instanceof Error ? error.message : "Error al subir" }
                             : item,
                     ),
                 );
@@ -353,18 +351,18 @@ export default function NuevoEscaneoPage() {
         if (!selectedEvaluationId) { alert("Selecciona una evaluación antes de guardar."); return; }
 
         const records = uploadItems
-            .filter((item) => item.status === "done" && item.extractedText.trim().length > 0)
+            .filter((item) => item.status === "done" && item.uploadedUrl)
             .map((item) => {
                 const student = parseStudentFromFileName(item.file.name);
                 return {
                     apellido: student.apellido,
                     nombre: student.nombre,
-                    fileName: item.file.name,
-                    textoExtraido: item.extractedText,
+                    fileName: item.uploadedUrl as string,
+                    textoExtraido: "",
                 };
             });
 
-        if (records.length === 0) { alert("No hay resultados OCR para guardar."); return; }
+        if (records.length === 0) { alert("No hay archivos subidos para guardar."); return; }
 
         setIsSaving(true);
 
@@ -375,10 +373,32 @@ export default function NuevoEscaneoPage() {
                 body: JSON.stringify({ assessmentId: selectedEvaluationId, records }),
             });
 
-            const result = await parseJsonSafe<{ saved?: number }>(response);
+            const result = await parseJsonSafe<{ saved?: number; results?: Array<{ studentId: string; submissionId: string }> }>(response);
             if (!result.success) throw new Error(result.error ?? "No se pudieron guardar los resultados");
 
-            alert(`Se guardaron ${result.saved} resultados correctamente.`);
+            // Corrección automática, igual que en "Ingresar Exámenes": solo si
+            // la evaluación ya tiene pauta configurada.
+            let gradedCount = 0;
+            if (hasRubric && result.results) {
+                for (const r of result.results) {
+                    try {
+                        const gradeRes = await fetch(`/api/evaluations/${selectedEvaluationId}/grade`, {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ submissionId: r.submissionId }),
+                        });
+                        const gradeData = await gradeRes.json() as { success: boolean };
+                        if (gradeData.success) gradedCount++;
+                    } catch {
+                        // sigue con el resto aunque una falle
+                    }
+                }
+            }
+
+            const summary = hasRubric
+                ? `\n${gradedCount}/${result.saved} calificados automáticamente con IA.`
+                : "\n(Esta evaluación no tiene pauta configurada — no se calificaron automáticamente.)";
+            alert(`Se guardaron ${result.saved} resultados correctamente.${summary}`);
         } catch (error) {
             alert(error instanceof Error ? error.message : "Error al guardar resultados");
         } finally {
@@ -390,7 +410,7 @@ export default function NuevoEscaneoPage() {
         <div className="container-fluid px-0">
             <div className="mb-4">
                 <h1 className="h2 fw-bold mb-1">Nuevo Escaneo</h1>
-                <p className="text-secondary mb-0">Sube fotos de pruebas, ejecuta OCR y guarda resultados por evaluación.</p>
+                <p className="text-secondary mb-0">Sube fotos de pruebas y guárdalas por evaluación — si la evaluación tiene pauta configurada, se corrigen automáticamente con IA.</p>
             </div>
 
             <div className="row g-3">
@@ -600,9 +620,15 @@ export default function NuevoEscaneoPage() {
                             </p>
                         </div>
 
+                        {!hasRubric && selectedEvaluationId && (
+                            <div className="alert alert-warning py-2 small mt-3 mb-0">
+                                Esta evaluación no tiene pauta/rúbrica configurada — las fotos se van a subir pero no se van a calificar automáticamente.
+                            </div>
+                        )}
+
                         <div className="mt-3 d-flex gap-2">
-                            <Button onClick={() => void processImagesWithOCR()} isLoading={isScanning} icon={<ScanLine size={18} />}>
-                                {isScanning ? "Procesando OCR..." : "Escanear fotos"}
+                            <Button onClick={() => void uploadFiles()} isLoading={isScanning} icon={<ScanLine size={18} />}>
+                                {isScanning ? "Subiendo..." : "Subir fotos"}
                             </Button>
                             <Button variant="secondary" onClick={() => void saveResults()} isLoading={isSaving} icon={<Save size={18} />}>
                                 Guardar resultados
@@ -610,14 +636,14 @@ export default function NuevoEscaneoPage() {
                         </div>
 
                         <div className="small text-secondary mt-2">
-                            Procesadas: {processedCount} / {uploadItems.length}
+                            Subidas: {processedCount} / {uploadItems.length}
                         </div>
                     </Card>
                 </div>
 
                 <div className="col-12 col-xl-5">
                     <Card className="border-0 h-100">
-                        <h2 className="h5 fw-semibold mb-3">Fotos cargadas y estado OCR</h2>
+                        <h2 className="h5 fw-semibold mb-3">Fotos cargadas</h2>
                         <div className="table-responsive">
                             <table className="table table-sm align-middle mb-0">
                                 <thead>
@@ -643,8 +669,8 @@ export default function NuevoEscaneoPage() {
                                             </td>
                                             <td>
                                                 {item.status === "pending"    && <span className="badge text-bg-secondary">Pendiente</span>}
-                                                {item.status === "processing" && <span className="badge text-bg-primary">OCR</span>}
-                                                {item.status === "done"       && <span className="badge text-bg-success">Completado</span>}
+                                                {item.status === "processing" && <span className="badge text-bg-primary">Subiendo</span>}
+                                                {item.status === "done"       && <span className="badge text-bg-success">Subido</span>}
                                                 {item.status === "error"      && <span className="badge text-bg-danger">Error</span>}
                                                 {item.errorMessage && <div className="text-danger mt-1 small">{item.errorMessage}</div>}
                                             </td>
@@ -658,21 +684,6 @@ export default function NuevoEscaneoPage() {
                                 </tbody>
                             </table>
                         </div>
-
-                        {hasResults && (
-                            <div className="mt-3">
-                                <label className="form-label fw-semibold" htmlFor="ocr-preview-text">
-                                    Vista previa OCR (primer resultado)
-                                </label>
-                                <textarea
-                                    id="ocr-preview-text"
-                                    className="form-control"
-                                    rows={5}
-                                    readOnly
-                                    value={uploadItems.find((item) => item.status === "done")?.extractedText ?? ""}
-                                />
-                            </div>
-                        )}
                     </Card>
                 </div>
             </div>

@@ -210,7 +210,11 @@ export default async function AdminPage() {
     const chartAnnual = toChartPoints(annualRaw, "month");
 
     // ── Recent trace log ───────────────────────────────────────────────────────
+    // Solo traces del Grader: los del Router (agentRole "Router") no cuelgan de
+    // un GradingDetail —no hay costo/tokens por criterio que mostrar acá— y ya
+    // se resumen en el gráfico de arriba vía el join a grading_details.
     const recentTraces = await prisma.evaluationTrace.findMany({
+        where: { agentRole: "Grader" },
         orderBy: { createdAt: "desc" },
         take: 150,
         select: {
@@ -466,7 +470,7 @@ export default async function AdminPage() {
                                 </tr>
                             )}
                             {recentTraces.map((trace) => {
-                                const submission = trace.gradingDetail.grading?.submission;
+                                const submission = trace.gradingDetail?.grading?.submission;
                                 const cost = estimateCost(trace.modelUsed, trace.promptTokens, trace.completionTokens);
                                 const fecha = trace.createdAt
                                     ? new Date(trace.createdAt).toLocaleString("es-CL", {
@@ -507,7 +511,7 @@ export default async function AdminPage() {
                                                 : "—"}
                                         </td>
                                         <td>
-                                            {trace.gradingDetail.grading && (
+                                            {trace.gradingDetail?.grading && (
                                                 <span
                                                     className="app-soft-badge bg-secondary-subtle text-secondary"
                                                     style={{ fontSize: "0.75rem" }}

@@ -1,7 +1,7 @@
 "use client";
-import { use, useCallback, useEffect, useState } from "react";
+import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, CheckCircle, Eye, EyeOff, Download, FileText } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, CheckCircle, Download, FileText, Upload, Brain, Save } from "lucide-react";
 import { Card } from "@/components/common";
 import { percentageToGrade } from "@/lib/grading";
 
@@ -15,6 +15,24 @@ type GradingDetail = {
     rubricCriteria: RubricCriteria;
     traces?: { chainOfThought: string | null; modelUsed: string; agentRole: string }[];
 };
+type EvaluationTraceItem = {
+    id: string;
+    agentRole: string;
+    chainOfThought: string | null;
+    modelUsed: string;
+    createdAt: string;
+};
+type GradingVersionItem = {
+    id: string;
+    versionNumber: number;
+    modelUsed: string;
+    systemPrompt: string | null;
+    renderedUserPrompt: string | null;
+    pautaFileUrlUsed: string | null;
+    examType: string | null;
+    temperature: number | null;
+    createdAt: string;
+};
 type Grading = {
     id: string;
     aiTotalScore: string | number;
@@ -25,6 +43,8 @@ type Grading = {
     status: string;
     confidenceScore: number;
     gradingDetails: GradingDetail[];
+    traces: EvaluationTraceItem[];
+    versions: GradingVersionItem[];
 };
 type Submission = {
     id: string;
@@ -35,6 +55,9 @@ type Submission = {
         id: string;
         title: string;
         maxTotalScore: string | number;
+        rubricFileUrl: string | null;
+        aiSystemPrompt: string | null;
+        aiExtraContext: string | null;
         course: { id: string; name: string; code: string };
         rubricCriteria: RubricCriteria[];
     };
@@ -43,7 +66,7 @@ type Submission = {
 
 function num(v: string | number | null | undefined) { return v == null ? 0 : Number(v); }
 
-function isImage(url: string) { return /\.(jpe?g|png|webp)$/i.test(url); }
+function isImage(url: string) { return /\.(jpe?g|png|webp|gif)$/i.test(url); }
 function isPdf(url: string) { return /\.pdf$/i.test(url); }
 
 function SubmissionFile({ fileUrl }: { fileUrl: string }) {
@@ -69,6 +92,24 @@ function SubmissionFile({ fileUrl }: { fileUrl: string }) {
     );
 }
 
+// Igual que en el resto de la app: la pauta se adjunta a la IA como imagen o
+// PDF (sin OCR), así que puede mostrarse con el mismo tipo de preview.
+function FilePreview({ fileUrl }: { fileUrl: string }) {
+    const filename = fileUrl.split("/").pop() ?? fileUrl;
+    if (isImage(fileUrl)) {
+        return <img src={fileUrl} alt="Pauta de corrección" className="img-fluid rounded-3 mb-2 submission-file-img" />;
+    }
+    if (isPdf(fileUrl)) {
+        return <iframe src={fileUrl} title="Pauta PDF" className="w-100 rounded-3 mb-2 border-0 submission-file-pdf" />;
+    }
+    return (
+        <div className="d-flex align-items-center gap-2 p-2 bg-light rounded-3 mb-2">
+            <FileText size={20} className="text-secondary flex-shrink-0" />
+            <span className="text-secondary small">{filename}</span>
+        </div>
+    );
+}
+
 export default function AuditarPage({ params }: { params: Promise<{ evaluationId: string; submissionId: string }> }) {
     const { evaluationId, submissionId } = use(params);
     const [submission, setSubmission] = useState<Submission | null>(null);
@@ -77,14 +118,29 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
     const [saved, setSaved] = useState(false);
     const [error, setError] = useState("");
 
-    // Editable state
+    // Editable state — corrección por criterio (legado, entregas de antes de
+    // pasar a corrección holística)
     const [criteriaScores, setCriteriaScores] = useState<Record<string, number>>({});
+    // Editable state — corrección holística (30-ago-2026): un solo puntaje total
+    const [totalScoreInput, setTotalScoreInput] = useState<number>(0);
     const [generalFeedback, setGeneralFeedback] = useState("");
 
     // UI state
-    const [showOcr, setShowOcr] = useState(true);
     const [showCot, setShowCot] = useState(false);
     const [expandedCriterion, setExpandedCriterion] = useState<string | null>(null);
+    const [showPromptUsed, setShowPromptUsed] = useState(false);
+
+    // Prompt editable antes de (re)corregir — se guarda a nivel de evaluación
+    const [editSystemPrompt, setEditSystemPrompt] = useState("");
+    const [editExtraContext, setEditExtraContext] = useState("");
+    const [savingPrompt, setSavingPrompt] = useState(false);
+
+    // Subir/cambiar la pauta usada para corregir (aplica a toda la evaluación)
+    const [uploadingPauta, setUploadingPauta] = useState(false);
+    const pautaInputRef = useRef<HTMLInputElement>(null);
+
+    // (Re)correr la IA desde esta vista, con el prompt/pauta ya guardados
+    const [running, setRunning] = useState(false);
 
     const loadSubmission = useCallback(async () => {
         setLoading(true);
@@ -98,13 +154,19 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
             });
             setCriteriaScores(scores);
             setGeneralFeedback(data.submission.grading?.aiGeneralFeedback ?? "");
+            setTotalScoreInput(num(data.submission.grading?.finalTotalScore ?? data.submission.grading?.aiTotalScore ?? 0));
+            setEditSystemPrompt(data.submission.assessment.aiSystemPrompt ?? "");
+            setEditExtraContext(data.submission.assessment.aiExtraContext ?? "");
         }
         setLoading(false);
     }, [submissionId]);
 
     useEffect(() => { void loadSubmission(); }, [loadSubmission]);
 
-    const computedTotal = Object.values(criteriaScores).reduce((a, b) => a + b, 0);
+    const hasCriteria = (submission?.grading?.gradingDetails.length ?? 0) > 0;
+    const computedTotal = hasCriteria
+        ? Object.values(criteriaScores).reduce((a, b) => a + b, 0)
+        : totalScoreInput;
     const maxTotal = submission ? num(submission.assessment.maxTotalScore) : 100;
     const computedGrade = maxTotal > 0 ? percentageToGrade((computedTotal / maxTotal) * 100) : 0;
 
@@ -121,10 +183,14 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
                 finalTotalScore: computedTotal,
                 finalGrade: computedGrade,
                 finalGeneralFeedback: generalFeedback,
-                criteriaScores: Object.entries(criteriaScores).map(([gradingDetailId, finalScore]) => ({
-                    gradingDetailId,
-                    finalScore,
-                })),
+                ...(hasCriteria
+                    ? {
+                          criteriaScores: Object.entries(criteriaScores).map(([gradingDetailId, finalScore]) => ({
+                              gradingDetailId,
+                              finalScore,
+                          })),
+                      }
+                    : {}),
             }),
         });
 
@@ -137,12 +203,74 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
         setSaving(false);
     }
 
+    async function savePrompt() {
+        if (!submission) return;
+        setSavingPrompt(true);
+        const res = await fetch(`/api/evaluations/${evaluationId}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                title: submission.assessment.title,
+                aiSystemPrompt: editSystemPrompt.trim() || null,
+                aiExtraContext: editExtraContext.trim() || null,
+            }),
+        });
+        const data = await res.json() as { success: boolean; error?: string };
+        if (!data.success) {
+            alert(data.error ?? "Error al guardar el prompt.");
+        } else {
+            setSubmission((prev) => prev ? {
+                ...prev,
+                assessment: {
+                    ...prev.assessment,
+                    aiSystemPrompt: editSystemPrompt.trim() || null,
+                    aiExtraContext: editExtraContext.trim() || null,
+                },
+            } : prev);
+        }
+        setSavingPrompt(false);
+    }
+
+    async function uploadPauta(file: File) {
+        setUploadingPauta(true);
+        const fd = new FormData();
+        fd.append("file", file);
+        const res = await fetch(`/api/evaluations/${evaluationId}/rubric/extract`, { method: "POST", body: fd });
+        const data = await res.json() as { success: boolean; rubricFileUrl?: string; error?: string };
+        if (!data.success) {
+            alert(data.error ?? "Error al subir la pauta.");
+        } else if (data.rubricFileUrl) {
+            setSubmission((prev) => prev ? {
+                ...prev,
+                assessment: { ...prev.assessment, rubricFileUrl: data.rubricFileUrl! },
+            } : prev);
+        }
+        setUploadingPauta(false);
+    }
+
+    async function runGrade() {
+        setRunning(true);
+        setError("");
+        const res = await fetch(`/api/evaluations/${evaluationId}/grade`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ submissionId }),
+        });
+        const data = await res.json() as { success: boolean; error?: string };
+        if (!data.success) setError(data.error ?? "Error al calificar.");
+        else { setSaved(false); await loadSubmission(); }
+        setRunning(false);
+    }
+
     if (loading) return <div className="d-flex justify-content-center py-5"><div className="spinner-border text-primary" role="status" /></div>;
     if (!submission) return <p className="text-secondary">Entrega no encontrada.</p>;
 
     const grading = submission.grading;
     const details = grading?.gradingDetails ?? [];
     const confColor = (grading?.confidenceScore ?? 0) >= 0.8 ? "text-success" : "text-warning";
+    const graderTrace = grading?.traces.find((t) => t.agentRole === "Grader");
+    const latestVersion = grading?.versions[0];
+    const pautaChanged = !!latestVersion?.pautaFileUrlUsed && latestVersion.pautaFileUrlUsed !== submission.assessment.rubricFileUrl;
 
     return (
         <div className="container-fluid px-0">
@@ -155,6 +283,8 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
                     <h1 className="h2 fw-bold mb-1">Auditar: {submission.student.name}</h1>
                     <p className="text-secondary mb-0">
                         {submission.assessment.course.name} — {submission.assessment.title}
+                        {" · "}
+                        <span className="fw-medium">Escala chilena: notas de 1.0 a 7.0</span>
                         {grading && (
                             <span className={`ms-2 small fw-medium ${confColor}`}>
                                 Confianza IA: {Math.round((grading.confidenceScore ?? 0) * 100)}%
@@ -184,34 +314,142 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
             {error && <div className="alert alert-danger py-2 small mb-3">{error}</div>}
 
             <div className="row g-3">
-                {/* Left panel: OCR / Image */}
+                {/* Left panel: exam image/file (28-ago-2026: la IA corrige mirando esta imagen directamente, ya no hay transcripción OCR) */}
                 <div className="col-12 col-lg-5">
-                    <Card className="border-0">
-                        <div className="d-flex justify-content-between align-items-center mb-3">
+                    <Card className="border-0 mb-3">
+                        <div className="mb-3">
                             <h2 className="h6 fw-semibold mb-0">Respuesta del estudiante</h2>
-                            <button type="button" className="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" onClick={() => setShowOcr((v) => !v)}>
-                                {showOcr ? <EyeOff size={13} /> : <Eye size={13} />}
-                                {showOcr ? "Ocultar" : "Mostrar"}
-                            </button>
                         </div>
 
                         {submission.fileUrl && <SubmissionFile fileUrl={submission.fileUrl} />}
+                    </Card>
 
-                        {showOcr && (
-                            <div className="bg-light rounded-3 p-3" style={{ maxHeight: 400, overflowY: "auto" }}>
-                                <pre className="mb-0 small text-secondary" style={{ whiteSpace: "pre-wrap", fontFamily: "inherit" }}>
-                                    {submission.ocrTranscript ?? "Sin transcripción OCR disponible."}
-                                </pre>
-                            </div>
-                        )}
+                    {/* ── Pauta de corrección: subir/cambiar (aplica a toda la evaluación) ── */}
+                    <Card className="border-0 mb-3">
+                        <div className="d-flex justify-content-between align-items-center mb-2">
+                            <h2 className="h6 fw-semibold mb-0">Pauta de corrección</h2>
+                            <input
+                                ref={pautaInputRef}
+                                type="file"
+                                accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.doc,.docx"
+                                className="d-none"
+                                aria-label="Subir pauta de corrección"
+                                onChange={(e) => { const f = e.target.files?.[0]; if (f) { void uploadPauta(f); e.target.value = ""; } }}
+                            />
+                            <button
+                                type="button"
+                                className="btn btn-outline-primary btn-sm d-flex align-items-center gap-2 flex-shrink-0"
+                                disabled={uploadingPauta}
+                                onClick={() => pautaInputRef.current?.click()}
+                            >
+                                {uploadingPauta ? <span className="spinner-border spinner-border-sm" role="status" /> : <Upload size={13} />}
+                                {submission.assessment.rubricFileUrl ? "Reemplazar" : "Subir pauta"}
+                            </button>
+                        </div>
+                        <p className="text-secondary small mb-2">
+                            Se usa para corregir todas las entregas de esta evaluación, no solo esta.
+                        </p>
+                        {submission.assessment.rubricFileUrl
+                            ? <FilePreview fileUrl={submission.assessment.rubricFileUrl} />
+                            : <p className="text-secondary small mb-0">Sin pauta subida todavía — no se puede corregir con IA hasta subir una.</p>
+                        }
                     </Card>
                 </div>
 
                 {/* Right panel: AI Proposal + Editable scores */}
                 <div className="col-12 col-lg-7">
+                    {/* ── Prompt de corrección: editable antes de (re)corregir ─────────── */}
+                    <Card className="border-0 mb-3">
+                        <div className="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                            <h2 className="h6 fw-semibold mb-0">Prompt de corrección</h2>
+                            <button
+                                type="button"
+                                className="btn btn-primary btn-sm d-flex align-items-center gap-2"
+                                disabled={running || !submission.assessment.rubricFileUrl}
+                                title={!submission.assessment.rubricFileUrl ? "Sube la pauta primero" : undefined}
+                                onClick={() => void runGrade()}
+                            >
+                                {running ? <span className="spinner-border spinner-border-sm" role="status" /> : <Brain size={14} />}
+                                {grading ? "Re-calificar con IA" : "Corregir con IA"}
+                            </button>
+                        </div>
+                        <p className="text-secondary small mb-2">
+                            Este prompt (y la pauta de arriba) se guardan a nivel de toda la evaluación — se van a usar en esta y en futuras correcciones, hasta que los cambies de nuevo.
+                        </p>
+                        <div className="mb-2">
+                            <label className="form-label small mb-1">Prompt del sistema (vacío = usa el prompt integrado por defecto)</label>
+                            <textarea
+                                className="form-control font-monospace"
+                                rows={4}
+                                style={{ fontSize: "0.8rem" }}
+                                placeholder="Ej: Eres un corrector del ramo Cálculo II. Penaliza fuerte los errores conceptuales..."
+                                value={editSystemPrompt}
+                                onChange={(e) => setEditSystemPrompt(e.target.value)}
+                            />
+                        </div>
+                        <div className="mb-2">
+                            <label className="form-label small mb-1">Contexto/instrucciones adicionales</label>
+                            <textarea
+                                className="form-control"
+                                rows={3}
+                                placeholder="Ej: La pregunta 2 admite dos enfoques válidos, dar puntaje completo a ambos."
+                                value={editExtraContext}
+                                onChange={(e) => setEditExtraContext(e.target.value)}
+                            />
+                        </div>
+                        <button
+                            type="button"
+                            className="btn btn-outline-secondary btn-sm d-flex align-items-center gap-2"
+                            disabled={savingPrompt}
+                            onClick={() => void savePrompt()}
+                        >
+                            {savingPrompt ? <span className="spinner-border spinner-border-sm" role="status" /> : <Save size={13} />}
+                            Guardar prompt
+                        </button>
+
+                        {/* Prompt REALMENTE usado en la última corrección (snapshot inmutable) */}
+                        <div className="mt-3 pt-3 border-top">
+                            <button
+                                type="button"
+                                className="btn btn-link btn-sm text-decoration-none p-0 d-flex align-items-center gap-1 text-secondary"
+                                onClick={() => setShowPromptUsed((v) => !v)}
+                            >
+                                {showPromptUsed ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                                {showPromptUsed ? "Ocultar" : "Ver"} el prompt usado en la última corrección
+                            </button>
+                            {showPromptUsed && (
+                                latestVersion ? (
+                                    <div className="mt-2">
+                                        <div className="d-flex gap-3 flex-wrap mb-2 small text-secondary">
+                                            <span>Modelo: <strong>{latestVersion.modelUsed}</strong></span>
+                                            {latestVersion.examType && <span>Tipo: <strong>{latestVersion.examType}</strong></span>}
+                                            {latestVersion.temperature != null && <span>Temp: <strong>{latestVersion.temperature}</strong></span>}
+                                        </div>
+                                        {latestVersion.pautaFileUrlUsed && (
+                                            <div className="small text-secondary mb-2">
+                                                Pauta usada: <a href={latestVersion.pautaFileUrlUsed} target="_blank" rel="noreferrer">{latestVersion.pautaFileUrlUsed.split("/").pop()}</a>
+                                                {pautaChanged && <span className="text-warning ms-1">(la pauta actual es distinta — fue reemplazada después de esta corrección)</span>}
+                                            </div>
+                                        )}
+                                        <div className="mb-2">
+                                            <div className="fw-medium small mb-1">Prompt del sistema</div>
+                                            <pre className="bg-light rounded-2 p-2 mb-0 text-secondary" style={{ fontSize: "0.7rem", whiteSpace: "pre-wrap", fontFamily: "inherit" }}>{latestVersion.systemPrompt || "(vacío)"}</pre>
+                                        </div>
+                                        <div>
+                                            <div className="fw-medium small mb-1">Prompt de usuario</div>
+                                            <pre className="bg-light rounded-2 p-2 mb-0 text-secondary" style={{ fontSize: "0.7rem", whiteSpace: "pre-wrap", fontFamily: "inherit" }}>{latestVersion.renderedUserPrompt || "(no disponible — corrección anterior a este registro)"}</pre>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <p className="text-secondary small mt-2 mb-0">Esta entrega todavía no se ha corregido con IA — no hay un prompt registrado.</p>
+                                )
+                            )}
+                        </div>
+                    </Card>
+
                     <Card className="border-0 mb-3">
                         <div className="d-flex justify-content-between align-items-center mb-3">
-                            <h2 className="h6 fw-semibold mb-0">Propuesta IA por criterio</h2>
+                            <h2 className="h6 fw-semibold mb-0">Propuesta IA</h2>
                             <div className="d-flex gap-2 align-items-center">
                                 <span className="small text-secondary fw-medium">
                                     Total: <strong className="text-dark">{computedTotal}</strong>/{maxTotal}
@@ -223,8 +461,9 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
                         </div>
 
                         {!grading ? (
-                            <p className="text-secondary small">Esta entrega no tiene calificación IA aún.</p>
-                        ) : (
+                            <p className="text-secondary small">Esta entrega no tiene calificación IA aún — usa "Corregir con IA" arriba.</p>
+                        ) : hasCriteria ? (
+                            // ── Legado: entregas calificadas por criterio antes de la corrección holística ──
                             <div className="d-flex flex-column gap-2">
                                 {details.map((detail) => {
                                     const maxScore = num(detail.rubricCriteria.maxScore);
@@ -283,31 +522,46 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
                                     );
                                 })}
                             </div>
+                        ) : (
+                            // ── Corrección holística (30-ago-2026): un solo puntaje total ──
+                            <div>
+                                <div className="d-flex align-items-center gap-2 mb-2">
+                                    <label htmlFor="total-score" className="form-label small fw-medium mb-0">Puntaje total</label>
+                                    <input
+                                        id="total-score"
+                                        type="number"
+                                        min={0}
+                                        max={maxTotal}
+                                        step={0.5}
+                                        className="form-control form-control-sm text-center"
+                                        style={{ width: 90 }}
+                                        value={totalScoreInput}
+                                        onChange={(e) => setTotalScoreInput(Math.min(maxTotal, Math.max(0, Number(e.target.value))))}
+                                    />
+                                    <span className="text-secondary small">/{maxTotal}</span>
+                                    <span className="text-secondary small ms-2">IA propuso: {num(grading.aiTotalScore).toFixed(1)}/{maxTotal}</span>
+                                </div>
+
+                                {graderTrace?.chainOfThought && (
+                                    <>
+                                        <button
+                                            type="button"
+                                            className="btn btn-link btn-sm text-decoration-none p-0 d-flex align-items-center gap-1 text-secondary small"
+                                            onClick={() => setShowCot((v) => !v)}
+                                        >
+                                            {showCot ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                                            {showCot ? "Ocultar razonamiento IA" : "Ver razonamiento IA"}
+                                        </button>
+                                        {showCot && (
+                                            <div className="bg-light rounded-2 p-2 mt-1">
+                                                <pre className="mb-0 text-secondary" style={{ fontSize: "0.7rem", whiteSpace: "pre-wrap", fontFamily: "inherit" }}>{graderTrace.chainOfThought}</pre>
+                                            </div>
+                                        )}
+                                    </>
+                                )}
+                            </div>
                         )}
                     </Card>
-
-                    {/* Chain of thought toggle (global) */}
-                    {details.some((d) => d.traces?.[0]?.chainOfThought) && (
-                        <Card className="border-0 mb-3">
-                            <div className="d-flex justify-content-between align-items-center">
-                                <span className="small fw-medium">Ver todo el razonamiento IA</span>
-                                <button type="button" className="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" onClick={() => setShowCot((v) => !v)}>
-                                    {showCot ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                                    {showCot ? "Colapsar" : "Expandir"}
-                                </button>
-                            </div>
-                            {showCot && (
-                                <div className="bg-light rounded-2 p-2 mt-2" style={{ maxHeight: 300, overflowY: "auto" }}>
-                                    {details.map((d) => d.traces?.[0]?.chainOfThought ? (
-                                        <div key={d.id} className="mb-2">
-                                            <div className="fw-medium small mb-1">{d.rubricCriteria.name}</div>
-                                            <pre className="mb-0 text-secondary" style={{ fontSize: "0.7rem", whiteSpace: "pre-wrap", fontFamily: "inherit" }}>{d.traces[0].chainOfThought}</pre>
-                                        </div>
-                                    ) : null)}
-                                </div>
-                            )}
-                        </Card>
-                    )}
 
                     {/* General Feedback */}
                     <Card className="border-0">

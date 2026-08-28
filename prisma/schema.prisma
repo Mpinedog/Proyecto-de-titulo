@@ -151,6 +151,7 @@ model Grading {
   auditedBy            User?         @relation("AuditedGradings", fields: [auditedById], references: [id])
   gradingDetails       GradingDetail[]
   versions             GradingVersion[]
+  traces               EvaluationTrace[]
 
   @@map("gradings")
 }
@@ -169,12 +170,23 @@ model GradingDetail {
   @@map("grading_details")
 }
 
+// 30-ago-2026: corrección holística — systemPrompt pasó a guardar el texto
+// RESUELTO realmente enviado a Claude (el override de la evaluación, o el
+// prompt integrado por defecto si no había override — ya no solo el override
+// crudo). renderedUserPrompt es el prompt de usuario completo tal como se
+// mandó (incluye instrucciones adicionales si había). pautaFileUrlUsed es el
+// rubricFileUrl de la evaluación al momento de esta corrección — la pauta
+// puede reemplazarse después, esto deja registro de cuál se usó en esta
+// versión puntual. Todo esto alimenta "el prompt que se usó para corregir"
+// en la consola de auditoría (ver auditar/[submissionId]/page.tsx).
 model GradingVersion {
-  id               String                 @id @default(uuid())
-  gradingId        String                 @map("grading_id")
-  versionNumber    Int                    @map("version_number")
-  modelUsed        String                 @map("model_used")
-  systemPrompt     String?                @map("system_prompt")
+  id                 String                 @id @default(uuid())
+  gradingId          String                 @map("grading_id")
+  versionNumber      Int                    @map("version_number")
+  modelUsed          String                 @map("model_used")
+  systemPrompt       String?                @map("system_prompt")
+  renderedUserPrompt String?                @map("rendered_user_prompt")
+  pautaFileUrlUsed   String?                @map("pauta_file_url_used")
   temperature      Float?
   examType         String?                @map("exam_type")
   extraContext     String?                @map("extra_context")
@@ -239,18 +251,28 @@ model RubricTemplateCriteria {
 
 // ─── Módulo 5: Trazabilidad IA ────────────────────────────────────────────────
 
+// Un trace puede colgar de un GradingDetail (agentes que evalúan un criterio
+// puntual, p.ej. "Grader") o directamente de un Grading (agentes que deciden
+// algo a nivel de la entrega completa antes de que existan GradingDetail,
+// p.ej. "Router" eligiendo examType/modelo/temperature). Exactamente uno de
+// gradingId / gradingDetailId debe estar seteado — no lo impone un CHECK a
+// nivel de DB todavía, respetarlo al escribir.
 model EvaluationTrace {
-  id                String        @id @default(uuid())
-  gradingDetailId   String        @map("grading_detail_id")
-  agentRole         String        @map("agent_role")
-  modelUsed         String        @map("model_used")
-  chainOfThought    String?       @map("chain_of_thought")
-  ragReferencesUsed String?       @map("rag_references_used")
-  promptTokens      Int           @default(0) @map("prompt_tokens")
-  completionTokens  Int           @default(0) @map("completion_tokens")
-  executionTimeMs   Int           @default(0) @map("execution_time_ms")
-  createdAt         DateTime      @default(now()) @map("created_at")
-  gradingDetail     GradingDetail @relation(fields: [gradingDetailId], references: [id], onDelete: Cascade)
+  id                String         @id @default(uuid())
+  gradingId         String?        @map("grading_id")
+  gradingDetailId   String?        @map("grading_detail_id")
+  agentRole         String         @map("agent_role")
+  modelUsed         String         @map("model_used")
+  chainOfThought    String?        @map("chain_of_thought")
+  ragReferencesUsed String?        @map("rag_references_used")
+  promptTokens      Int            @default(0) @map("prompt_tokens")
+  completionTokens  Int            @default(0) @map("completion_tokens")
+  executionTimeMs   Int            @default(0) @map("execution_time_ms")
+  createdAt         DateTime       @default(now()) @map("created_at")
+  grading           Grading?       @relation(fields: [gradingId], references: [id], onDelete: Cascade)
+  gradingDetail     GradingDetail? @relation(fields: [gradingDetailId], references: [id], onDelete: Cascade)
 
+  @@index([gradingId])
+  @@index([gradingDetailId])
   @@map("evaluation_traces")
 }

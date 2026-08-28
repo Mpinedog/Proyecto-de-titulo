@@ -1,0 +1,101 @@
+---
+name: grading-conventions
+description: Contrato exacto de prompts y JSON que usa el motor de calificación IA de ExamAI (grader.ts). Usar esta convención al implementar o modificar cualquier agente que hable con un LLM (Grader, Solver, Router) para que el sistema completo se mantenga consistente y comparable en Model_studie/pipeline.py.
+---
+
+# Convenciones de grading — ExamAI
+
+Esta skill documenta el contrato que sigue hoy `src/lib/grader.ts` (y su espejo en `Model_studie/pipeline.py`). Cualquier agente nuevo que hable con un LLM para calificar, resolver (Solver) o enrutar (Router) debería respetar este mismo contrato salvo razón explícita para divergir — y si diverge, esta skill debe actualizarse.
+
+## 1. Detección de tipo de examen
+
+`detectExamType(title, description, courseName)` clasifica en `"math" | "humanities" | "general"` contando coincidencias de dos listas de keywords (`MATH_KEYWORDS`, `HUMANITIES_KEYWORDS`) sobre el texto en minúsculas. Empate → `"general"`. Este es hoy el único mecanismo de "enrutamiento" que existe — se aplica a la evaluación completa, no por pregunta. Reutilizar esta función en vez de reimplementar la lista de keywords en otro lado.
+
+## 2. System prompt
+
+Base compartida: *"Eres un corrector de pruebas universitarias experto..."* + un bloque `MODO:` específico por tipo:
+
+- **math**: pide verificar el procedimiento paso a paso, dar puntaje parcial si el método es correcto aunque el resultado final falle, distinguir error aritmético (penaliza menos) de error conceptual (penaliza más).
+- **humanities**: pide evaluar profundidad conceptual, calidad argumentativa (tesis, argumentos, evidencia), uso de vocabulario/autores relevantes.
+- **general**: evalúa contenido y forma, da puntaje parcial por comprensión parcial.
+
+Temperature por defecto según tipo: `math: 0.1`, `humanities: 0.3`, `general: 0.2` (más determinismo para matemáticas, más margen para humanidades). Un `aiConfig.temperature` explícito en la evaluación siempre gana sobre el default.
+
+## 3. User prompt — estructura fija (holística desde 30-ago-2026)
+
+```
+EVALUACIÓN: <título>
+CURSO: <curso>
+TIPO DE PRUEBA: <math|humanities|general, en español>
+DESCRIPCIÓN: <descripción>
+PUNTAJE MÁXIMO TOTAL: <maxTotalScore de la evaluación>
+
+=== PAUTA DE CORRECCIÓN ===
+<nota: no va texto acá — la pauta viene adjunta al mensaje como imagen o PDF, ver §10>
+
+=== RESPUESTA DEL ESTUDIANTE ===
+<nota: tampoco va texto acá — ver §10, la respuesta llega adjunta al mensaje>
+
+=== INSTRUCCIONES ===
+<instrucciones fijas de análisis + formato de salida>
+
+[=== INSTRUCCIONES ADICIONALES ===]
+<aiConfig.extraContext, solo si está configurado>
+```
+
+**Ya no hay una lista de criterios tipeada en el prompt** (el `RubricItem[]`/"CRITERIO 1: ID: ... Nombre: ..." de antes del 30-ago-2026 se eliminó). La pauta de corrección — con las preguntas, respuestas esperadas y puntajes — vive únicamente en el archivo adjunto (`Assessment.rubricFileUrl`); Claude la lee directo, igual que lee la respuesta del estudiante. Si necesitas construir un agente nuevo que replique este contrato, no reintroduzcas una lista de criterios en el texto del prompt — adjunta la pauta como bloque `image`/`document` en su lugar.
+
+## 4. Contrato de respuesta (JSON obligatorio) — un solo puntaje
+
+El modelo debe responder **únicamente** con este JSON (puede venir envuelto en \`\`\`json ... \`\`\`):
+
+```json
+{
+  "puntaje_total": 0,
+  "razonamiento": "<análisis pregunta por pregunta, paso a paso, contra la pauta>",
+  "retroalimentacion_general": "<comentario global>",
+  "confianza": 0.0
+}
+```
+
+Reglas de mapeo:
+- `puntaje_total` se clampa siempre a `[0, maxTotalScore de la evaluación]` — nunca confiar en que el modelo respetó el máximo.
+- `razonamiento` es el chain-of-thought de **toda la corrección** (ya no uno por criterio) — mapea a `GradingResult.chainOfThought` y se persiste en `EvaluationTrace.chainOfThought` colgando directo de `Grading` (`agentRole: "Grader"`, `gradingId` seteado, `gradingDetailId` null — ver el comentario en `schema.prisma` sobre esa relación opcional).
+- `confianza` se clampa a `[0, 1]`; default `0.8` si el modelo no la entrega.
+
+**Contrato anterior (por criterio, hasta el 29-ago-2026)** — ya no lo genera `gradeSubmission()`, pero sigue siendo el que hay guardado en `GradingDetail`/`GradingVersionDetail` para entregas calificadas antes del cambio; la UI (consola de auditoría, modal "Ver", historial de versiones) sigue sabiendo mostrarlo cuando existe:
+```json
+{ "criterios": [{ "id": "<ID>", "razonamiento": "...", "puntaje": 0, "feedback": "..." }], "retroalimentacion_general": "...", "confianza": 0.0 }
+```
+
+## 5. Parseo de la respuesta
+
+Extraer el bloque JSON con fallback en cascada: primero \`\`\`json ... \`\`\`, luego \`\`\` ... \`\`\` genérico, si no hay ninguno usar el texto crudo completo. Envolver `JSON.parse` en try/catch y, si falla, lanzar un error que incluya un fragmento del texto crudo recibido (no fallar en silencio ni devolver un resultado vacío).
+
+## 6. Nota final
+
+`totalScore / maxScore * 100` → `percentageToGrade(porcentaje, passingPercentage)` (`src/lib/grading.ts`, **escala chilena de notas: 1.0 a 7.0**, con 4.0 como aprobación mínima al umbral configurado — default de aprobación 60%). Esto no cambió con la corrección holística: `maxScore` ahora es directo `Assessment.maxTotalScore` en vez de la suma de `maxScore` por criterio, pero la fórmula es la misma. **No reimplementar esta fórmula en un agente nuevo** — importarla. Si el agente vive en Python (como `Model_studie/pipeline.py`), replicar la fórmula manteniéndola matemáticamente idéntica y avisar si alguna vez diverge. `Model_studie/pipeline.py` **todavía no replica** el contrato holístico (sigue con el contrato por criterio) — pendiente de actualizar si se usa para comparar corridas recientes.
+
+## 7. Selección de modelo
+
+Modelos disponibles hoy (`AVAILABLE_MODELS` en `grader.ts`): `claude-sonnet-4-6` (default), `claude-opus-4-8`, `claude-haiku-4-5-20251001`. El Agente Router, cuando se implemente, debería elegir entre estos (o los que se agreguen deliberadamente) — si se agrega un modelo nuevo a esta lista, reflejarlo también en `Model_studie/pipeline.py` (`COMPARISON_MODELS` y `COST_PER_1K`) para que las comparaciones de costo/desempeño sigan siendo representativas de lo que corre en producción.
+
+## 8. Ejemplo real para probar el contrato
+
+`SA/pruebas/Pruebas algebra lineal/prueba1_pauta (3).pdf` es una pauta oficial real con texto extraíble: cada sub-pregunta (P1.a.i, P1.a.ii, ...) trae su enunciado, solución completa y puntaje. Desde el 30-ago-2026 esta pauta se sube tal cual (como `Assessment.rubricFileUrl`) y se adjunta directo al mensaje de corrección — ya no se convierte en una lista de `RubricItem`. Los 8 `CamScanner *.pdf` en esa misma carpeta son exámenes reales de alumnos (escaneados, sin texto embebido, con nombre/RUT a mano) para probar el contrato completo contra letra manuscrita real (Claude la lee nativa, sin OCR) — **pero no hay autorización para usar esos nombres**: anonimizarlos antes de usarlos, o esperar el set ya anonimizado que llega por Slack. Usar este caso como referencia antes de inventar ejemplos sintéticos nuevos.
+
+## 9. Sobre `openclaw.ts`
+
+`src/lib/openclaw.ts` implementa un contrato **distinto** (`puntajeObtenido`/`puntajeMaximo`/`detalle[]`, agente externo vía `OPENCLAW_API_URL`). No mezclar ambos contratos en un mismo agente nuevo. Si hay duda de cuál es el camino vigente para un agente nuevo, preguntar antes de asumir — ver la nota en la memoria del proyecto (`sa-grading-logic.md`).
+
+## 10. Entrada multimodal — sin OCR, corrección holística (28-ago-2026, PDF y holística 30-ago-2026)
+
+Se sacó el OCR de **todos** los flujos de corrección (Ingresar Exámenes, Nuevo Escaneo, "Calificar con IA" individual y "Calificar todos"). `gradeSubmission()` ya no recibe `studentAnswer: string` ni `rubric: RubricItem[]` — recibe `studentInput: StudentInput` y `pautaInput: PautaInput` (`src/lib/grader.ts`, ambos con la misma forma: `{ kind: "image"; mediaType; data } | { kind: "document"; data }`), y arma un mensaje multimodal a Claude con tres bloques en este orden: la pauta (`{ type: "image"|"document", source: {...} }`), el examen del estudiante (mismo tipo de bloque) y por último el texto de instrucciones (`{ type: "text", text: <prompt de §3> }`), todo en el mismo mensaje `role: "user"`. Claude lee ambos archivos directamente — no hay transcripción de texto intermedia ni para el examen ni para la pauta.
+
+`src/lib/studentImage.ts` resuelve cualquier `fileUrl` guardado (el de una `Submission`, o `Assessment.rubricFileUrl` para la pauta — misma función, `loadStudentInput()`, sirve para ambos) al archivo real en `public/uploads/...` y lo codifica en base64. Formatos soportados hoy: JPG, JPEG, PNG, WEBP, GIF (bloque `image`) y **PDF** (bloque `document` — Claude lo procesa nativo página por página, funciona incluso con PDFs escaneados sin texto embebido, no requiere OCR previo). `isGradableFileUrl()` es el chequeo de "¿se puede calificar?" en el backend; el frontend tiene sus propios chequeos equivalentes (`isGradableFile` en `page.tsx` e `ingresar/page.tsx`) que deben mantenerse en sync con esta lista. **Word no está soportado todavía** para calificación directa — una entrega o pauta en ese formato se omite (`grade-all`) o devuelve un error legible (`grade`) en vez de fallar en silencio.
+
+El campo `Submission.ocrTranscript` sigue existiendo en el schema (no se hizo migración para borrarlo) pero ya no se puebla en ningún flujo nuevo — queda siempre `null` o vacío. No reintroducir lógica que dependa de él en un agente nuevo.
+
+**Gate de "¿se puede calificar esta evaluación?"**: antes era `Assessment.rubricCriteria.length > 0`, ahora es `!!Assessment.rubricFileUrl` (`grade/route.ts`, `grade-all/route.ts`, y `hasRubric` en `page.tsx`). La pestaña "Rúbrica" de la evaluación, y también la consola de auditoría de una entrega puntual (`auditar/[submissionId]/page.tsx`), tienen un botón para subir/reemplazar la pauta — ambos pegan al mismo endpoint (`POST /api/evaluations/[id]/rubric/extract`, que hoy solo sube el archivo y guarda `rubricFileUrl`, ya no extrae criterios) y la pauta aplica a **toda la evaluación**, no solo a la entrega desde la que se subió.
+
+**Prompt editable + trazabilidad del prompt usado**: `Assessment.aiSystemPrompt`/`aiExtraContext` (ya existían) se pueden editar tanto desde la pestaña "Config IA" de la evaluación como desde la consola de auditoría de una entrega puntual — se guardan a nivel de evaluación (`PUT /api/evaluations/[id]`) y aplican a todas las correcciones futuras hasta que se cambien de nuevo. Cada corrección deja un snapshot inmutable en `GradingVersion` con el prompt **realmente usado** (no solo el override crudo): `systemPrompt` (texto resuelto: el override, o el prompt integrado por defecto si no había override), `renderedUserPrompt` (el prompt de usuario completo, con instrucciones adicionales incluidas si las había) y `pautaFileUrlUsed` (qué pauta se usó en esa corrección puntual, por si se reemplaza después) — todo esto se muestra en la consola de auditoría bajo "Ver el prompt usado en la última corrección".

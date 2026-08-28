@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getSession } from "@/lib/auth";
 
 type StudentInput = { rut: string; nombre: string };
 
@@ -20,6 +21,11 @@ export async function POST(
     request: NextRequest,
     context: { params: Promise<{ id: string }> },
 ) {
+    const session = await getSession();
+    if (!session || session.role === "STUDENT") {
+        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    }
+
     try {
         const { id: courseId } = await context.params;
         const { students }: { students: StudentInput[] } = await request.json();

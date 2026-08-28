@@ -1,10 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getSession } from "@/lib/auth";
 
 export async function GET(
     _request: NextRequest,
     context: { params: Promise<{ id: string }> },
 ) {
+    const session = await getSession();
+    if (!session || session.role === "STUDENT") {
+        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    }
+
     try {
         const { id } = await context.params;
         const course = await prisma.course.findUnique({
@@ -43,6 +49,11 @@ export async function PUT(
     request: NextRequest,
     context: { params: Promise<{ id: string }> },
 ) {
+    const session = await getSession();
+    if (!session || session.role === "STUDENT") {
+        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    }
+
     try {
         const { id } = await context.params;
         const body = await request.json();
@@ -72,6 +83,11 @@ export async function DELETE(
     _request: NextRequest,
     context: { params: Promise<{ id: string }> },
 ) {
+    const session = await getSession();
+    if (!session || session.role === "STUDENT") {
+        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    }
+
     try {
         const { id } = await context.params;
 

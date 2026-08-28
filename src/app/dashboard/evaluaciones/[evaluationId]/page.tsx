@@ -1,11 +1,18 @@
 "use client";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, BookTemplate, Brain, Check, Eye, History, Pencil, Plus, RefreshCw, Save, Trash2, Upload, Download, FileText, X, BarChart2 } from "lucide-react";
+import { ArrowLeft, Brain, Check, Eye, History, Pencil, RefreshCw, Save, Trash2, Upload, Download, FileText, X, BarChart2 } from "lucide-react";
 import { Card, Button, Modal } from "@/components/common";
 import { percentageToGrade } from "@/lib/grading";
 import { exportEvaluationExcel } from "@/lib/excelExport";
 import { AnalyticsTab } from "./AnalyticsTab";
+
+// 28-ago-2026: sin OCR, "¿se puede calificar?" ahora depende de si el
+// archivo de la entrega es un formato soportado, no de si hay ocrTranscript.
+// 30-ago-2026: se suma PDF (Claude lo procesa nativo, ver src/lib/grader.ts).
+function isGradableFile(fileUrl: string | null | undefined): boolean {
+    return !!fileUrl && /\.(jpe?g|png|webp|gif|pdf)$/i.test(fileUrl);
+}
 
 type RubricCriteria = {
     id: string;
@@ -155,12 +162,9 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     const [loading, setLoading] = useState(true);
 
     const [criteriaList, setCriteriaList] = useState<CriteriaForm[]>([]);
-    const [newName, setNewName] = useState("");
-    const [newMaxScore, setNewMaxScore] = useState<number | "">(10);
-    const [newDescription, setNewDescription] = useState("");
-    const [newReferenceAnswer, setNewReferenceAnswer] = useState("");
     const [isSaving, setIsSaving] = useState(false);
     const [uploadingRubric, setUploadingRubric] = useState(false);
+    const [pautaWarning, setPautaWarning] = useState<string | null>(null);
     const [gradingAll, setGradingAll] = useState(false);
     const rubricInputRef = useRef<HTMLInputElement>(null);
 
@@ -240,18 +244,30 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
 
     useEffect(() => { void loadData(); }, [loadData]);
 
-    function addCriteria() {
-        const name = newName.trim();
-        if (!name || !newMaxScore || newMaxScore <= 0) { alert("Ingresa un nombre y puntaje máximo válido."); return; }
+    // 30-ago-2026: addBlankCriterion/updateCriterion/removeCriterion/saveRubric
+    // quedaron sin botón que las dispare — la edición manual de criterios se
+    // sacó de la pestaña "Rúbrica" (corrección holística, ver grader.ts).
+    // No se borraron por si se necesitan para migrar datos legados; código
+    // muerto documentado, mismo criterio que openclaw.ts/pautaExtractor.ts.
+    function addBlankCriterion() {
         setCriteriaList((prev) => [
             ...prev,
-            { tempId: `new-${prev.length}`, name, maxScore: Number(newMaxScore), description: newDescription.trim(), referenceAnswer: newReferenceAnswer.trim() },
+            { tempId: `new-${Date.now()}-${prev.length}`, name: "", maxScore: "", description: "", referenceAnswer: "" },
         ]);
-        setNewName(""); setNewMaxScore(10); setNewDescription(""); setNewReferenceAnswer("");
+    }
+
+    function updateCriterion(tempId: string, patch: Partial<CriteriaForm>) {
+        setCriteriaList((prev) => prev.map((c) => (c.tempId === tempId ? { ...c, ...patch } : c)));
+    }
+
+    function removeCriterion(tempId: string) {
+        setCriteriaList((prev) => prev.filter((c) => c.tempId !== tempId));
     }
 
     async function saveRubric() {
         if (criteriaList.length === 0) { alert("Define al menos un criterio."); return; }
+        const invalid = criteriaList.some((c) => !c.name.trim() || !c.maxScore || Number(c.maxScore) <= 0);
+        if (invalid) { alert("Cada criterio necesita un nombre y un puntaje máximo mayor que 0."); return; }
         setIsSaving(true);
         const res = await fetch(`/api/evaluations/${evaluationId}/rubric`, {
             method: "PUT",
@@ -269,23 +285,17 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
         setIsSaving(false);
     }
 
-    async function uploadRubricFile(file: File) {
+    // 30-ago-2026: corrección holística — solo sube/reemplaza el archivo de
+    // la pauta (ya no genera/propone una lista de criterios, ver SKILL.md §10).
+    async function uploadPauta(file: File) {
         setUploadingRubric(true);
+        setPautaWarning(null);
         const fd = new FormData();
         fd.append("file", file);
-        fd.append("evaluationId", `rubric-${evaluationId}`);
-        const upRes = await fetch("/api/upload", { method: "POST", body: fd });
-        const upData = await upRes.json() as { success: boolean; url?: string; error?: string };
-        if (!upData.success || !upData.url) { alert(upData.error ?? "Error al subir archivo."); setUploadingRubric(false); return; }
-
-        const patchRes = await fetch(`/api/evaluations/${evaluationId}`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ title: assessment?.title ?? "", rubricFileUrl: upData.url }),
-        });
-        const patchData = await patchRes.json() as { success: boolean; error?: string };
-        if (!patchData.success) { alert(patchData.error ?? "Error al guardar URL."); }
-        else { setAssessment((prev) => prev ? { ...prev, rubricFileUrl: upData.url! } : prev); }
+        const res = await fetch(`/api/evaluations/${evaluationId}/rubric/extract`, { method: "POST", body: fd });
+        const data = await res.json() as { success: boolean; rubricFileUrl?: string; error?: string };
+        if (!data.success) { setPautaWarning(data.error ?? "Error al subir la pauta."); setUploadingRubric(false); return; }
+        if (data.rubricFileUrl) setAssessment((prev) => prev ? { ...prev, rubricFileUrl: data.rubricFileUrl! } : prev);
         setUploadingRubric(false);
     }
 
@@ -476,8 +486,8 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     }
 
     async function gradeOne(submission: Submission) {
-        if (!assessment?.rubricCriteria?.length) { alert("Define una rúbrica antes de calificar con IA."); return; }
-        if (!submission.ocrTranscript?.trim()) { alert("Esta entrega no tiene texto OCR. Vuelve a ingresar el examen."); return; }
+        if (!assessment?.rubricFileUrl) { alert("Sube la pauta de corrección antes de calificar con IA (pestaña Rúbrica)."); return; }
+        if (!isGradableFile(submission.fileUrl)) { alert("Esta entrega no tiene un archivo calificable (solo JPG/PNG/WEBP/GIF y PDF por ahora). Vuelve a ingresar el examen como foto o PDF."); return; }
         if (submission.grading && submission.grading.status !== "AI_GRADED") {
             const statusTxt = submission.grading.status === "PUBLISHED" ? "publicada" : "auditada";
             if (!confirm(`Esta entrega ya fue ${statusTxt}. ¿Re-calificar con IA de todas formas? La versión anterior quedará guardada en el historial.`)) return;
@@ -488,7 +498,6 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
-                    prueba: submission.ocrTranscript,
                     submissionId: submission.id,
                     passingPercentage: assessment.aiPassingPct ?? 60,
                 }),
@@ -513,7 +522,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     }
 
     async function gradeAll() {
-        if (!assessment?.rubricCriteria?.length) { alert("Define una rúbrica antes de calificar con IA."); return; }
+        if (!assessment?.rubricFileUrl) { alert("Sube la pauta de corrección antes de calificar con IA (pestaña Rúbrica)."); return; }
         const pendingCount = submissions.filter((s) => !s.grading || s.grading.status === "PENDING").length;
         if (pendingCount === 0) {
             if (!confirm("Todas las entregas ya tienen calificación IA. ¿Re-calificar todas de todas formas?")) return;
@@ -528,7 +537,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
             const data = await res.json() as { success: boolean; graded?: number; skipped?: number; errors?: number; error?: string };
             if (!data.success) { alert(data.error ?? "Error al calificar."); }
             else {
-                alert(`Calificación completada:\n✓ Calificadas: ${data.graded ?? 0}\n— Omitidas (sin OCR): ${data.skipped ?? 0}\n✗ Errores: ${data.errors ?? 0}`);
+                alert(`Calificación completada:\n✓ Calificadas: ${data.graded ?? 0}\n— Omitidas (sin imagen soportada): ${data.skipped ?? 0}\n✗ Errores: ${data.errors ?? 0}`);
                 await loadData();
             }
         } finally {
@@ -559,7 +568,10 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     const publishedCount = submissions.filter((s) => s.grading?.status === "PUBLISHED").length;
     const notas = gradedSubmissions.map((s) => num(s.grading?.aiGrade));
     const totales = gradedSubmissions.map((s) => num(s.grading?.aiTotalScore));
-    const hasRubric = criteria.length > 0;
+    // 30-ago-2026: corrección holística — "hay rúbrica" ahora significa "hay
+    // pauta subida", ya no "hay criterios definidos" (criteria queda solo
+    // para mostrar/editar entregas calificadas antes de este cambio).
+    const hasRubric = !!assessment.rubricFileUrl;
     const colSpanTotal = criteria.length + 4;
 
     return (
@@ -792,11 +804,11 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                             <button type="button" className="btn btn-outline-primary btn-sm" disabled aria-label="Calificando">
                                                                 <span className="spinner-border spinner-border-sm" role="status" />
                                                             </button>
-                                                        ) : !submission.grading && submission.ocrTranscript ? (
+                                                        ) : !submission.grading && isGradableFile(submission.fileUrl) ? (
                                                             <button type="button" className="btn btn-outline-primary btn-sm d-flex align-items-center gap-1" onClick={() => void gradeOne(submission)}>
                                                                 <Brain size={13} /> Calificar
                                                             </button>
-                                                        ) : submission.grading && submission.ocrTranscript ? (
+                                                        ) : submission.grading && isGradableFile(submission.fileUrl) ? (
                                                             <>
                                                                 {submission.grading.status === "AI_GRADED" && (
                                                                     <Link href={`/dashboard/evaluaciones/${evaluationId}/auditar/${submission.id}`} className="btn btn-warning btn-sm">Auditar</Link>
@@ -813,19 +825,25 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                                 <Eye size={13} /> Ver
                                                             </button>
                                                         ) : (
-                                                            <span className="text-secondary small" title="Sin texto OCR para calificar">Sin OCR</span>
+                                                            <span className="text-secondary small" title="Sin archivo calificable (solo JPG/PNG/WEBP/GIF y PDF por ahora)">Sin archivo</span>
                                                         )}
                                                         {!gradingRows[submission.id] && (
                                                             <>
-                                                                <button
-                                                                    type="button"
-                                                                    className="btn btn-outline-secondary btn-sm"
-                                                                    onClick={() => startRowEdit(submission)}
-                                                                    title="Editar puntajes por criterio"
-                                                                    aria-label="Editar puntajes"
-                                                                >
-                                                                    <Pencil size={13} />
-                                                                </button>
+                                                                {/* 30-ago-2026: edición inline por criterio es solo
+                                                                para entregas calificadas antes de la corrección
+                                                                holística — ya no hay criterios que editar acá, se
+                                                                usa "Ver"/"Auditar" (edita la nota directo). */}
+                                                                {criteria.length > 0 && (
+                                                                    <button
+                                                                        type="button"
+                                                                        className="btn btn-outline-secondary btn-sm"
+                                                                        onClick={() => startRowEdit(submission)}
+                                                                        title="Editar puntajes por criterio"
+                                                                        aria-label="Editar puntajes"
+                                                                    >
+                                                                        <Pencil size={13} />
+                                                                    </button>
+                                                                )}
                                                                 {submission.grading && (
                                                                     <button
                                                                         type="button"
@@ -883,37 +901,53 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
 
             {tab === "rubrica" && (
                 <div className="row g-3">
-                    {/* Rubric file upload */}
+                    {/* 30-ago-2026: corrección holística — ya no se extraen criterios de la
+                    pauta, la IA la lee directo (imagen o PDF) al momento de corregir. */}
                     <div className="col-12">
                         <Card className="border-0">
                             <div className="d-flex justify-content-between align-items-center mb-2">
-                                <h2 className="h6 fw-semibold mb-0">Archivo de rúbrica</h2>
+                                <div>
+                                    <h2 className="h6 fw-semibold mb-0">Pauta de corrección</h2>
+                                    <p className="text-secondary small mb-0">
+                                        Sube la pauta (imagen o PDF, con o sin texto — sirve incluso escaneada) con las preguntas, respuestas esperadas y puntajes. La IA la lee directo al corregir, junto con la prueba del alumno — no hace falta tipear los criterios por separado.
+                                    </p>
+                                </div>
                                 <input
                                     ref={rubricInputRef}
                                     type="file"
-                                    accept=".pdf,.doc,.docx"
+                                    accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.doc,.docx"
                                     className="d-none"
-                                    aria-label="Subir archivo de rúbrica"
-                                    onChange={(e) => { const f = e.target.files?.[0]; if (f) { void uploadRubricFile(f); e.target.value = ""; } }}
+                                    aria-label="Subir pauta de corrección"
+                                    onChange={(e) => { const f = e.target.files?.[0]; if (f) { void uploadPauta(f); e.target.value = ""; } }}
                                 />
                                 <button
                                     type="button"
-                                    className="btn btn-outline-primary btn-sm d-flex align-items-center gap-2"
+                                    className="btn btn-outline-primary btn-sm d-flex align-items-center gap-2 flex-shrink-0"
                                     disabled={uploadingRubric}
                                     onClick={() => rubricInputRef.current?.click()}
                                 >
                                     {uploadingRubric ? <span className="spinner-border spinner-border-sm" role="status" /> : <Upload size={14} />}
-                                    {assessment?.rubricFileUrl ? "Reemplazar" : "Subir rúbrica"}
+                                    {assessment?.rubricFileUrl ? "Reemplazar pauta" : "Subir pauta"}
                                 </button>
                             </div>
+                            {pautaWarning && (
+                                <div className="alert alert-warning small py-2 px-3 mb-2" role="alert">
+                                    {pautaWarning}
+                                </div>
+                            )}
                             {assessment?.rubricFileUrl ? (() => {
                                 const url = assessment.rubricFileUrl!;
                                 const filename = url.split("/").pop() ?? url;
                                 const isPdf = /\.pdf$/i.test(url);
+                                const isImg = /\.(jpe?g|png|webp|gif)$/i.test(url);
                                 return (
                                     <div>
-                                        {isPdf && <iframe src={url} title="Rúbrica PDF" className="w-100 rounded-3 mb-2 border-0 submission-file-pdf" />}
-                                        {!isPdf && (
+                                        {isPdf && <iframe src={url} title="Pauta PDF" className="w-100 rounded-3 mb-2 border-0 submission-file-pdf" />}
+                                        {isImg && (
+                                            // eslint-disable-next-line @next/next/no-img-element
+                                            <img src={url} alt="Pauta de corrección" className="img-fluid rounded-3 mb-2 submission-file-img" />
+                                        )}
+                                        {!isPdf && !isImg && (
                                             <div className="d-flex align-items-center gap-2 p-3 bg-light rounded-3 mb-2">
                                                 <FileText size={24} className="text-secondary flex-shrink-0" />
                                                 <span className="text-secondary small flex-grow-1">{filename}</span>
@@ -930,87 +964,30 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                     </div>
                                 );
                             })() : (
-                                <p className="text-secondary small mb-0">Sin archivo de rúbrica. Sube un PDF, Word (.doc/.docx) con la pauta.</p>
+                                <p className="text-secondary small mb-0">Sin pauta subida todavía.</p>
                             )}
                         </Card>
                     </div>
-                    <div className="col-12 col-lg-5">
-                        <Card className="border-0">
-                            <h2 className="h5 fw-semibold mb-3">Agregar criterio</h2>
-                            <div className="row g-2 mb-3">
-                                <div className="col-12">
-                                    <label className="form-label small">Nombre del criterio</label>
-                                    <input className="form-control" placeholder="Ej: Desarrollo Lógico" value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addCriteria(); }} />
-                                </div>
-                                <div className="col-6">
-                                    <label className="form-label small">Puntaje máximo</label>
-                                    <input className="form-control" type="number" min={1} placeholder="10" value={newMaxScore} onChange={(e) => setNewMaxScore(e.target.value === "" ? "" : Number(e.target.value))} />
-                                </div>
-                                <div className="col-6">
-                                    <label className="form-label small">Descripción (opcional)</label>
-                                    <input className="form-control" placeholder="Qué se evalúa" value={newDescription} onChange={(e) => setNewDescription(e.target.value)} />
-                                </div>
-                                <div className="col-12">
-                                    <label className="form-label small">Respuesta de referencia (pauta)</label>
-                                    <textarea className="form-control" rows={2} placeholder="Respuesta esperada para la IA..." value={newReferenceAnswer} onChange={(e) => setNewReferenceAnswer(e.target.value)} />
-                                </div>
-                            </div>
-                            <Button type="button" onClick={addCriteria} icon={<Plus size={16} />}>Agregar criterio</Button>
-                        </Card>
-                    </div>
-                    <div className="col-12 col-lg-7">
-                        <Card className="border-0">
-                            <div className="d-flex justify-content-between align-items-center mb-3">
-                                <h2 className="h5 fw-semibold mb-0">Criterios definidos</h2>
-                                <span className="text-secondary small">Total: {criteriaList.reduce((s, c) => s + Number(c.maxScore || 0), 0)} pts</span>
-                            </div>
-                            {criteriaList.length === 0 ? (
-                                <p className="text-secondary small mb-3">Sin criterios. Agrega uno desde el panel izquierdo.</p>
-                            ) : (
-                                <div className="table-responsive mb-3">
-                                    <table className="table table-sm align-middle mb-0">
-                                        <thead><tr><th>Criterio</th><th className="text-center">Pts. máx</th><th><span className="visually-hidden">Acciones</span></th></tr></thead>
-                                        <tbody>
-                                            {criteriaList.map((c) => (
-                                                <tr key={c.tempId}>
-                                                    <td>
-                                                        <div className="fw-medium">{c.name}</div>
-                                                        {c.description && <div className="text-secondary small">{c.description}</div>}
-                                                    </td>
-                                                    <td className="text-center">{c.maxScore}</td>
-                                                    <td className="text-end">
-                                                        <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => setCriteriaList((prev) => prev.filter((x) => x.tempId !== c.tempId))} aria-label={`Eliminar ${c.name}`}>
-                                                            <Trash2 size={13} />
-                                                        </button>
-                                                    </td>
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                        <tfoot className="table-light"><tr><td className="fw-semibold">Total</td><td className="fw-semibold text-center">{criteriaList.reduce((s, c) => s + Number(c.maxScore || 0), 0)}</td><td /></tr></tfoot>
-                                    </table>
-                                </div>
-                            )}
-                            <div className="d-flex gap-2 flex-wrap">
-                                <Button type="button" onClick={() => void saveRubric()} isLoading={isSaving} icon={<Save size={16} />}>Guardar rúbrica</Button>
-                                <button
-                                    type="button"
-                                    className="btn btn-outline-secondary d-flex align-items-center gap-2"
-                                    onClick={() => { setTemplateName(""); setShowSaveTemplate(true); }}
-                                    disabled={criteriaList.length === 0}
-                                    title="Guardar criterios actuales como plantilla reutilizable"
-                                >
-                                    <BookTemplate size={15} /> Guardar como plantilla
-                                </button>
-                                <button
-                                    type="button"
-                                    className="btn btn-outline-secondary d-flex align-items-center gap-2"
-                                    onClick={() => { void loadTemplates(); setShowLoadTemplate(true); }}
-                                >
-                                    <BookTemplate size={15} /> Cargar plantilla
-                                </button>
-                            </div>
-                        </Card>
-                    </div>
+
+                    {/* 30-ago-2026: corrección holística — se sacó la edición manual de
+                    criterios (antes "Criterios de corrección"): ahora la pauta de arriba
+                    es la única fuente de las preguntas/criterios, la IA la lee directo al
+                    corregir. Si la evaluación tiene criterios de una corrección anterior
+                    al cambio, se listan acá solo de referencia (siguen mostrándose en el
+                    detalle de esas entregas ya calificadas, ver "Ver"/historial). */}
+                    {criteriaList.length > 0 && (
+                        <div className="col-12">
+                            <Card className="border-0">
+                                <h2 className="h6 fw-semibold mb-1">Criterios de una corrección anterior</h2>
+                                <p className="text-secondary small mb-2">
+                                    Esta evaluación tiene {criteriaList.length} criterio(s) de antes de pasar a corrección holística. Ya no se usan para calificar nuevas entregas — la pauta de arriba los reemplaza — pero se mantienen de referencia para las entregas ya calificadas con el sistema anterior.
+                                </p>
+                                <ul className="small text-secondary mb-0">
+                                    {criteriaList.map((c) => <li key={c.tempId}>{c.name} — {c.maxScore} pts</li>)}
+                                </ul>
+                            </Card>
+                        </div>
+                    )}
                 </div>
             )}
 
@@ -1137,7 +1114,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                 title={`${viewSub?.student.name ?? ""} — Prueba y feedback IA`}
                 footer={
                     <div className="d-flex gap-2 justify-content-end w-100">
-                        {viewSub?.ocrTranscript && (
+                        {viewSub?.fileUrl && isGradableFile(viewSub.fileUrl) && (
                             <button
                                 type="button"
                                 className="btn btn-outline-primary d-flex align-items-center gap-2"
@@ -1168,12 +1145,13 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                         </a>
                                     </div>
                                 )}
-                                {viewSub.ocrTranscript ? (
-                                    <div className="bg-light rounded-3 p-3 submission-view-transcript">
-                                        <pre className="mb-0 small">{viewSub.ocrTranscript}</pre>
-                                    </div>
-                                ) : (
-                                    <p className="text-secondary small">Sin texto OCR disponible.</p>
+                                {!viewSub.fileUrl && (
+                                    <p className="text-secondary small">Sin archivo disponible.</p>
+                                )}
+                                {viewSub.fileUrl && !fileIsImage && !fileIsPdf && (
+                                    <p className="text-secondary small">
+                                        Formato no soportado para calificación directa con IA (solo JPG/PNG/WEBP/GIF y PDF por ahora).
+                                    </p>
                                 )}
                             </div>
 
