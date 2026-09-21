@@ -121,12 +121,16 @@ export async function POST(
         // Agente Router: la evaluación (título/descripción/curso/aiConfig) es
         // la misma para todas las entregas de este batch, así que la decisión
         // de routing se toma una sola vez y se reutiliza para cada submission.
+        // 21-sep-2026: se le pasan las preguntas ya extraídas de la pauta
+        // (assessment.rubricCriteria) para que clasifique el examType
+        // pregunta por pregunta — ver detectExamTypeFromCriteria() en router.ts.
         const routingStart = Date.now();
         const routing = routeSubmission({
             assessmentTitle: assessment.title,
             assessmentDescription: assessment.description,
             courseName: assessment.course?.name ?? "",
             aiConfig,
+            criteria: assessment.rubricCriteria.map((c) => ({ name: c.name, description: c.description })),
         });
         const routingExecutionTimeMs = Date.now() - routingStart;
 

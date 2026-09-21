@@ -84,13 +84,7 @@ export interface GradingResult {
     questionScores: Array<{ criteriaId: string; score: number; comment: string }>;
 }
 
-function buildSystemPrompt(examType: ExamType): string {
-    const shared = `Eres un corrector de pruebas universitarias experto. Usas el sistema de evaluación chileno: notas de 1.0 a 7.0, donde 4.0 es la nota mínima de aprobación (el % exacto de aprobación para llegar a 4.0 te lo indican las instrucciones de abajo). Tu tarea es evaluar la respuesta de un estudiante comparándola contra la pauta de corrección adjunta a este mensaje. Debes ser justo, preciso y dar retroalimentación constructiva en español.`;
-
-    if (examType === "math") {
-        return `${shared}
-
-MODO: Evaluación matemática/científica
+const MATH_MODE_GUIDANCE = `MODO: Evaluación matemática/científica
 - Verifica paso a paso los procedimientos matemáticos
 - El proceso importa tanto como el resultado final: asigna puntaje parcial cuando el método es correcto aunque el resultado final sea erróneo
 - Identifica errores aritméticos vs errores conceptuales (los conceptuales penalizan más)
@@ -98,12 +92,8 @@ MODO: Evaluación matemática/científica
 - Para cálculo diferencial/integral: verifica reglas de derivación/integración, condiciones de contorno, simplificación
 - Para ecuaciones diferenciales: verifica el método de solución, condiciones iniciales, verificación de la solución
 - Sé riguroso y preciso en tu análisis`;
-    }
 
-    if (examType === "humanities") {
-        return `${shared}
-
-MODO: Evaluación de humanidades/ciencias sociales
+const HUMANITIES_MODE_GUIDANCE = `MODO: Evaluación de humanidades/ciencias sociales
 - Evalúa la profundidad conceptual y la comprensión de ideas centrales
 - Valora la calidad argumentativa: tesis clara, argumentos coherentes, evidencias pertinentes
 - Considera el uso apropiado de vocabulario especializado y autores/teorías relevantes
@@ -111,20 +101,44 @@ MODO: Evaluación de humanidades/ciencias sociales
 - Para historia/antropología: evalúa contextualización, manejo de fuentes, análisis multicausal
 - Aprecia la originalidad del pensamiento y la capacidad de síntesis
 - El estilo y la coherencia del discurso también son criterios relevantes`;
-    }
 
-    return `${shared}
-
-MODO: Evaluación general
+const GENERAL_MODE_GUIDANCE = `MODO: Evaluación general
 - Evalúa tanto el contenido como la forma de presentar las respuestas
 - Valora la comprensión de conceptos clave, la claridad y la organización
 - Asigna puntaje parcial cuando hay comprensión parcial
 - Da retroalimentación específica y constructiva`;
+
+// 21-sep-2026: `mixed` viene del Router (RoutingResult.mixed, ver router.ts)
+// cuando clasificó las preguntas de la pauta pregunta por pregunta y
+// encontró una mezcla real de math + humanities (no solo 1-2 preguntas
+// sueltas de vocabulario ambiguo). En ese caso se combinan ambas guías en
+// el mismo system prompt — sigue siendo UNA sola llamada a la API (la
+// corrección sigue siendo holística, ver nota de alcance en router.ts), la
+// IA aplica cada guía a la pregunta que corresponda dentro de esa misma
+// pasada, guiándose por el enunciado real de cada pregunta en la pauta
+// adjunta.
+function buildSystemPrompt(examType: ExamType, mixed: boolean): string {
+    const shared = `Eres un corrector de pruebas universitarias experto. Usas el sistema de evaluación chileno: notas de 1.0 a 7.0, donde 4.0 es la nota mínima de aprobación (el % exacto de aprobación para llegar a 4.0 te lo indican las instrucciones de abajo). Tu tarea es evaluar la respuesta de un estudiante comparándola contra la pauta de corrección adjunta a este mensaje. Debes ser justo, preciso y dar retroalimentación constructiva en español.`;
+
+    if (mixed) {
+        return `${shared}
+
+Esta prueba mezcla preguntas de distinto tipo. Aplica la guía que corresponda a cada pregunta según su propio enunciado (no apliques una sola guía a toda la prueba):
+
+${MATH_MODE_GUIDANCE}
+
+${HUMANITIES_MODE_GUIDANCE}`;
+    }
+
+    if (examType === "math") return `${shared}\n\n${MATH_MODE_GUIDANCE}`;
+    if (examType === "humanities") return `${shared}\n\n${HUMANITIES_MODE_GUIDANCE}`;
+    return `${shared}\n\n${GENERAL_MODE_GUIDANCE}`;
 }
 
-function buildUserPrompt(ctx: GradingContext, examType: ExamType): string {
-    const examTypeLabel =
-        examType === "math"
+function buildUserPrompt(ctx: GradingContext, examType: ExamType, mixed: boolean): string {
+    const examTypeLabel = mixed
+        ? "mixta (varias preguntas de distinto tipo — aplica la guía que corresponda a cada una según su enunciado)"
+        : examType === "math"
             ? "matemática/científica"
             : examType === "humanities"
               ? "humanidades/ciencias sociales"
@@ -223,14 +237,16 @@ export async function gradeSubmission(
     const startTime = Date.now();
     const cfg = ctx.aiConfig;
 
-    const { examType, selectedModel: model, temperature } = routing;
+    const { examType, selectedModel: model, temperature, mixed } = routing;
     const passingPercentage = cfg?.passingPct ?? ctx.passingPercentage ?? 60;
 
     const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 
     // Use custom system prompt if set, otherwise use built-in strategy
-    const systemPrompt = cfg?.systemPrompt?.trim() || buildSystemPrompt(examType);
-    const userPrompt = buildUserPrompt(ctx, examType);
+    // (si el profesor fija un system prompt propio, tiene prioridad y se
+    // ignora `mixed` — es su prompt, se asume que ya cubre lo que necesita).
+    const systemPrompt = cfg?.systemPrompt?.trim() || buildSystemPrompt(examType, mixed);
+    const userPrompt = buildUserPrompt(ctx, examType, mixed);
 
     // Append extra context to user prompt if configured
     const finalUserPrompt = cfg?.extraContext?.trim()

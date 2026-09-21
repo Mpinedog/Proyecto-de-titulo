@@ -119,12 +119,17 @@ export async function POST(
         };
 
         // Agente Router: decide examType/modelo/temperature antes de calificar.
+        // 21-sep-2026: se le pasan las preguntas ya extraídas de la pauta
+        // (assessment.rubricCriteria) para que clasifique el examType
+        // pregunta por pregunta en vez de solo por el título/descripción —
+        // ver detectExamTypeFromCriteria() en router.ts.
         const routingStart = Date.now();
         const routing = routeSubmission({
             assessmentTitle: assessment.title,
             assessmentDescription: assessment.description,
             courseName: assessment.course?.name ?? "",
             aiConfig,
+            criteria: assessment.rubricCriteria.map((c) => ({ name: c.name, description: c.description })),
         });
         const routingExecutionTimeMs = Date.now() - routingStart;
 
