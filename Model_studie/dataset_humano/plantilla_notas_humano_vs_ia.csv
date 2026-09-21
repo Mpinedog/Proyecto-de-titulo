@@ -1,0 +1,5 @@
+submission_id,curso,criterio_id,puntaje_humano,puntaje_ia,puntaje_maximo
+sub_001,Cálculo II,P1,8,7.5,10
+sub_001,Cálculo II,P2,10,10,10
+sub_001,Cálculo II,TOTAL,18,17.5,25
+sub_002,Antropología Cultural,TOTAL,15,16,25

@@ -107,6 +107,10 @@ sa/
 ├── docs/
 │   └── TODO_DESARROLLO_ExamAI.md              # Lista priorizada de qué falta / qué se resolvió, con fechas
 │
+├── Model_studie/                              # Script Python de pruebas (fuera del build de la app)
+│   ├── pipeline.py                            # Multi-proveedor (Anthropic/Gemini/Ollama) + harness Kappa/F1 (OE7)
+│   └── dataset_humano/                        # Dataset humano-vs-IA para OE7 — ignorado por git salvo la plantilla
+│
 ├── public/
 ├── .claude/skills/grading-conventions/         # Contrato de prompts/JSON del Grader (cargado por Claude Code)
 ├── CLAUDE.md                                   # Convenciones técnicas para trabajar en este repo
@@ -134,12 +138,12 @@ Ver `prisma/schema.prisma` para el detalle completo. Módulos:
 
 ```
 SA/
-├── sa/                       # Este repo (la app)
-├── Model_studie/
-│   └── pipeline.py           # Script Python de pruebas multi-proveedor + harness Kappa/F1 (OE7)
-├── pruebas/                  # Casos de prueba reales (pauta + exámenes escaneados) — ver CLAUDE.md, uso restringido
+├── sa/                       # Este repo (la app — incluye Model_studie/, ver arriba)
+├── Pruebas/                  # Casos de prueba reales (pauta + exámenes escaneados) — ver CLAUDE.md, uso restringido
 └── CLAUDE.md                 # Memoria del Proyecto de Título completo
 ```
+
+> `Model_studie/` vivía acá como carpeta hermana hasta el 21-sep-2026, sin control de versiones — se movió dentro de `sa/` (ver árbol de arriba) justamente para que quedara versionado.
 
 ## 🚀 Cómo ejecutar
 

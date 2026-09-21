@@ -19,7 +19,7 @@ Proyecto de Título: una aplicación que automatiza el proceso de corrección de
 
 - Agente **Solver** independiente (hoy el Grader compara directo contra `referenceAnswer` de la rúbrica, sin resolver el problema por su cuenta).
 - **RAG** sobre material de curso (`CourseMaterial.vectorIndexId` existe en el schema, sin pipeline de embeddings todavía).
-- Validación con **Kappa de Cohen / F1-Score** (OE7) — harness en construcción en `../Model_studie/pipeline.py` (ver más abajo), bloqueado en el dataset anonimizado que va a mandar Raimundo.
+- Validación con **Kappa de Cohen / F1-Score** (OE7) — harness en construcción en `Model_studie/pipeline.py` (ver más abajo), bloqueado en el dataset anonimizado que va a mandar Raimundo.
 - Cookie de sesión sin firmar (`src/lib/session.ts`) — aceptable para desarrollo/demo, marcado como deuda técnica antes de cualquier uso con datos reales de alumnos.
 
 ## 🚀 Inicio Rápido
@@ -131,9 +131,9 @@ NEXT_PUBLIC_API_URL=http://localhost:3000
 
 Ver `.env.example` para la lista completa y actualizada.
 
-## 🧪 Model_studie/ — pipeline de pruebas de modelos (fuera de `sa/`)
+## 🧪 Model_studie/ — pipeline de pruebas de modelos (Python, dentro de este repo)
 
-`../Model_studie/pipeline.py` (carpeta hermana de `sa/`, en la raíz de `SA/`) es un script Python independiente para probar distintos proveedores de IA (Anthropic/Gemini/Ollama) fuera de la app Next.js. Hoy sirve para dos cosas:
+`Model_studie/pipeline.py` es un script Python independiente para probar distintos proveedores de IA (Anthropic/Gemini/Ollama) fuera de la app Next.js — vive dentro de este repo (movido acá el 21-sep-2026, antes era una carpeta hermana sin versionar) pero no forma parte del build de la app. Hoy sirve para dos cosas:
 
 1. **Comparar modelos entre sí** (`--comparar`) sobre casos de prueba hardcodeados — útil para elegir qué modelo usa el Router/Grader en producción.
 2. **Harness de validación IA vs. humano** (Kappa de Cohen / F1-Score, OE7) — en construcción, ver el propio `pipeline.py` y `docs/TODO_DESARROLLO_ExamAI.md` (ítems 10/11) para el estado y el formato de dataset esperado. Bloqueado en el set de datos anonimizado.

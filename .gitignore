@@ -45,3 +45,14 @@ next-env.d.ts
 
 # uploaded exam images (stored locally, not committed)
 /public/uploads/
+
+# Model_studie/ (script Python de pruebas, OE7) — 21-sep-2026: dataset_humano/
+# va a contener notas humano-vs-IA sobre entregas reales de alumnos (aunque
+# anonimizadas) para el harness de Kappa/F1 — no se sube al repo aunque esté
+# anonimizado. Se ignora todo dentro de esa carpeta EXCEPTO la plantilla de
+# ejemplo (datos inventados, generada por --generar-plantilla-humano), que
+# sí conviene versionar para que cualquiera vea el formato sin correr nada.
+/Model_studie/dataset_humano/*
+!/Model_studie/dataset_humano/plantilla_notas_humano_vs_ia.csv
+/Model_studie/__pycache__/
+*.pyc
