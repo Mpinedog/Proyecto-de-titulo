@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import Link from "next/link";
+import Image from "next/image";
 import { notFound } from "next/navigation";
 import { ArrowLeft, Download, Flag, FileText } from "lucide-react";
 import { prisma } from "@/lib/prisma";
@@ -136,7 +137,11 @@ export default async function ResultadoDetallePage({ params }: { params: Promise
                 return (
                     <Card className="border-0 mb-3">
                         <h2 className="h5 fw-semibold mb-3">Prueba del estudiante</h2>
-                        {isImg && <img src={url} alt="Prueba del estudiante" className="img-fluid rounded-3 mb-3 w-100 submission-file-img" />}
+                        {isImg && (
+                            <div className="submission-file-frame mb-3">
+                                <Image src={url} alt="Prueba del estudiante" fill unoptimized sizes="100vw" className="submission-file-img" />
+                            </div>
+                        )}
                         {isPdf && <iframe src={url} title="Prueba PDF" className="w-100 rounded-3 mb-3 border-0 submission-file-pdf" />}
                         {!isImg && !isPdf && (
                             <div className="d-flex align-items-center gap-2 p-3 bg-light rounded-3 mb-3">

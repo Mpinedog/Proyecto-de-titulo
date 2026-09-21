@@ -46,20 +46,6 @@ type GradesData = {
     overallAverage: number | null;
 };
 
-function statusClass(status: string) {
-    if (status === "AI_GRADED") return "bg-warning-subtle text-warning";
-    if (status === "HUMAN_AUDITED") return "bg-info-subtle text-info";
-    if (status === "PUBLISHED") return "bg-success-subtle text-success";
-    return "bg-secondary-subtle text-secondary";
-}
-
-function statusLabel(status: string) {
-    const m: Record<string, string> = {
-        PENDING: "Pendiente", AI_GRADED: "IA lista", HUMAN_AUDITED: "Auditado", PUBLISHED: "Publicado",
-    };
-    return m[status] ?? status;
-}
-
 // Mirrors the server-side formatName so the preview shows exactly what will be stored.
 function formatStudentName(raw: string): string {
     return raw

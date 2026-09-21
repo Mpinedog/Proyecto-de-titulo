@@ -1,6 +1,7 @@
 "use client";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, CheckCircle, Download, FileText, Upload, Brain, Save } from "lucide-react";
 import { Card } from "@/components/common";
 import { percentageToGrade } from "@/lib/grading";
@@ -74,7 +75,14 @@ function SubmissionFile({ fileUrl }: { fileUrl: string }) {
     return (
         <div className="mb-3">
             {isImage(fileUrl) && (
-                <img src={fileUrl} alt="Examen del estudiante" className="img-fluid rounded-3 mb-2 w-100 submission-file-img" />
+                // 21-sep-2026: next/image con `fill` en vez de <img> — ver
+                // .submission-file-frame en globals.css. unoptimized porque
+                // fileUrl es un archivo servido por la propia app (no un
+                // dominio remoto configurado en next.config), no porque no
+                // se pueda optimizar.
+                <div className="submission-file-frame mb-2">
+                    <Image src={fileUrl} alt="Examen del estudiante" fill unoptimized sizes="100vw" className="submission-file-img" />
+                </div>
             )}
             {isPdf(fileUrl) && (
                 <iframe src={fileUrl} title="Examen PDF" className="w-100 rounded-3 mb-2 border-0 submission-file-pdf" />
@@ -97,7 +105,11 @@ function SubmissionFile({ fileUrl }: { fileUrl: string }) {
 function FilePreview({ fileUrl }: { fileUrl: string }) {
     const filename = fileUrl.split("/").pop() ?? fileUrl;
     if (isImage(fileUrl)) {
-        return <img src={fileUrl} alt="Pauta de corrección" className="img-fluid rounded-3 mb-2 submission-file-img" />;
+        return (
+            <div className="submission-file-frame mb-2">
+                <Image src={fileUrl} alt="Pauta de corrección" fill unoptimized sizes="100vw" className="submission-file-img" />
+            </div>
+        );
     }
     if (isPdf(fileUrl)) {
         return <iframe src={fileUrl} title="Pauta PDF" className="w-100 rounded-3 mb-2 border-0 submission-file-pdf" />;

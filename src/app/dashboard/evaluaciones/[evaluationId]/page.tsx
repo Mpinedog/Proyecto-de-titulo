@@ -1,6 +1,7 @@
 "use client";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { ArrowLeft, Brain, Check, Eye, History, Pencil, RefreshCw, Save, Trash2, Upload, Download, FileText, X, BarChart2, Inbox, AlertCircle, ClipboardCheck, Send } from "lucide-react";
 import { Card, Button, Modal, PageHeader, StatCard } from "@/components/common";
 import { percentageToGrade } from "@/lib/grading";
@@ -373,20 +374,13 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
         setRowSaving(false);
     }
 
-    function openEdit(sub: Submission) {
-        const currentGrade = num(sub.grading?.finalGrade ?? sub.grading?.aiGrade ?? 4);
-        setEditGrade(currentGrade || 4.0);
-        setEditFeedback(sub.grading?.finalGeneralFeedback ?? sub.grading?.aiGeneralFeedback ?? "");
-        setEditStatus(sub.grading?.status === "PUBLISHED" ? "PUBLISHED" : "HUMAN_AUDITED");
-        // Init per-criterion scores: prefer finalScore, fall back to aiScore
-        const scores: Record<string, number> = {};
-        for (const d of sub.grading?.gradingDetails ?? []) {
-            scores[d.id] = num(d.finalScore ?? d.aiScore);
-        }
-        setEditCriteriaScores(scores);
-        setEditSub(sub);
-    }
-
+    // 21-sep-2026: se elimina openEdit() — nunca se llamaba desde ningún
+    // botón (era la única función que abría el modal "Editar nota" vía
+    // setEditSub, ver comentario del 30-ago-2026 más abajo sobre por qué
+    // ese flujo quedó reemplazado por "Ver"/"Auditar"). El modal en sí
+    // (editSub/editGrade/etc.) queda igual por ahora — abrirlo requeriría
+    // decidir si se recupera ese flujo o se retira del todo, fuera del
+    // alcance de esta limpieza de lint.
     async function loadTemplates() {
         const res = await fetch("/api/rubric-templates");
         const data = await res.json() as { templates?: RubricTemplate[] };
@@ -970,8 +964,11 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                     <div>
                                         {isPdf && <iframe src={url} title="Pauta PDF" className="w-100 rounded-3 mb-2 border-0 submission-file-pdf" />}
                                         {isImg && (
-                                            // eslint-disable-next-line @next/next/no-img-element
-                                            <img src={url} alt="Pauta de corrección" className="img-fluid rounded-3 mb-2 submission-file-img" />
+                                            // 21-sep-2026: next/image con `fill` en vez de <img>+eslint-disable
+                                            // (ver .submission-file-frame en globals.css).
+                                            <div className="submission-file-frame mb-2">
+                                                <Image src={url} alt="Pauta de corrección" fill unoptimized sizes="100vw" className="submission-file-img" />
+                                            </div>
                                         )}
                                         {!isPdf && !isImg && (
                                             <div className="d-flex align-items-center gap-2 p-3 bg-light rounded-3 mb-2">
@@ -1213,7 +1210,11 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                 <div className="fw-semibold small mb-2 text-secondary">Respuesta del alumno</div>
                                 {viewSub.fileUrl && (
                                     <div className="mb-2">
-                                        {fileIsImage && <img src={viewSub.fileUrl} alt="Prueba" className="img-fluid rounded-3 mb-2 submission-view-img" />}
+                                        {fileIsImage && (
+                                            <div className="submission-view-frame mb-2">
+                                                <Image src={viewSub.fileUrl} alt="Prueba" fill unoptimized sizes="100vw" className="submission-view-img" />
+                                            </div>
+                                        )}
                                         {fileIsPdf && <iframe src={viewSub.fileUrl} title="Prueba PDF" className="w-100 rounded-3 mb-2 border-0 submission-file-pdf" />}
                                         <a href={viewSub.fileUrl} target="_blank" rel="noreferrer" className="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1">
                                             <Download size={12} /> Ver archivo original

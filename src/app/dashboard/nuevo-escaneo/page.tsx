@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
+import Image from "next/image";
 import { Camera, FileUp, Upload, Trash2, ScanLine, Save, Plus, Pencil, X, Check } from "lucide-react";
 import { Card, Button } from "@/components/common";
 
@@ -689,7 +690,10 @@ export default function NuevoEscaneoPage() {
                                                 <div className="text-secondary small">{(item.file.size / 1024 / 1024).toFixed(2)} MB</div>
                                             </td>
                                             <td>
-                                                <img src={item.previewUrl} alt={item.file.name} width={48} height={48} className="rounded object-fit-cover" />
+                                                {/* 21-sep-2026: next/image en vez de <img> — previewUrl es un
+                                                blob: URL local (URL.createObjectURL), unoptimized porque el
+                                                optimizador de Next no puede leer blob: URLs. */}
+                                                <Image src={item.previewUrl} alt={item.file.name} width={48} height={48} unoptimized className="rounded object-fit-cover" />
                                             </td>
                                             <td>
                                                 <select

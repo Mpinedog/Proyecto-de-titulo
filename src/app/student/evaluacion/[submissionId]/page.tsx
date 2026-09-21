@@ -1,4 +1,5 @@
 import Link from "next/link";
+import Image from "next/image";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, CheckCircle, AlertCircle, Download, FileText } from "lucide-react";
 import { prisma } from "@/lib/prisma";
@@ -107,7 +108,11 @@ export default async function StudentFeedbackPage({ params }: { params: Promise<
                 return (
                     <Card className="border-0 mb-4">
                         <h2 className="h5 fw-semibold mb-3">Tu prueba</h2>
-                        {isImg && <img src={url} alt="Tu prueba" className="img-fluid rounded-3 mb-3 w-100 submission-file-img" />}
+                        {isImg && (
+                            <div className="submission-file-frame mb-3">
+                                <Image src={url} alt="Tu prueba" fill unoptimized sizes="100vw" className="submission-file-img" />
+                            </div>
+                        )}
                         {isPdf && <iframe src={url} title="Tu prueba PDF" className="w-100 rounded-3 mb-3 border-0 submission-file-pdf" />}
                         {!isImg && !isPdf && (
                             <div className="d-flex align-items-center gap-2 p-3 bg-light rounded-3 mb-3">

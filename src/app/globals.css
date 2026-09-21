@@ -1501,6 +1501,12 @@ textarea.form-control {
 
 .submission-file-img { max-height: 500px; object-fit: contain; background: var(--ex-surface-2); border-radius: var(--ex-radius); }
 .submission-file-pdf { height: 480px; border-radius: var(--ex-radius); }
+/* 21-sep-2026: contenedor para next/image con `fill` en vez de <img> — el
+   examen/pauta es una foto o PDF de tamaño/orientación variable (no se
+   conoce el aspect ratio de antemano), así que se fija una altura (igual
+   al max-height que ya tenía .submission-file-img) y se deja que el objeto
+   con object-fit:contain se ajuste adentro, igual que antes visualmente. */
+.submission-file-frame { position: relative; width: 100%; height: 500px; }
 
 .grades-name-col { min-width: 180px; }
 .grades-eval-col { min-width: 100px; }
@@ -1531,6 +1537,10 @@ textarea.form-control {
 .version-cot-summary { cursor: pointer; }
 
 .submission-view-img { max-height: 400px; object-fit: contain; }
+/* 21-sep-2026: contenedor para next/image con `fill`, ver nota de
+   .submission-file-frame más arriba — misma idea, altura de 400px para
+   calzar con el max-height que tenía .submission-view-img. */
+.submission-view-frame { position: relative; width: 100%; height: 400px; }
 .submission-view-transcript { max-height: 420px; overflow-y: auto; }
 .submission-view-criteria { max-height: 420px; overflow-y: auto; }
 .submission-view-progress { height: 4px; }
