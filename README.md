@@ -1,30 +1,38 @@
-# 📚 ExamAI - Escaneo, Transcripción y Evaluación Inteligente de Exámenes
+# 📚 ExamAI — Escaneo, Corrección y Evaluación Inteligente de Exámenes
 
-Una aplicación moderna e intuitiva que automatiza el proceso completo de procesamiento de pruebas universitarias usando inteligencia artificial y visión por computadora.
+Proyecto de Título: una aplicación que automatiza el proceso de corrección de pruebas universitarias (escritas a mano o digitales) usando IA multimodal. El profesor sube la pauta y los exámenes escaneados, un agente **Router** decide cómo abordar la corrección, un agente **Grader** corrige de forma holística contra la pauta, y el profesor audita/ajusta el resultado antes de publicarlo a los alumnos.
 
-## ✨ Características
+> Para el contexto completo del Proyecto de Título (memoria, objetivos específicos, Carta Gantt) ver `../CLAUDE.md`, un nivel arriba de este repo, en la raíz de `SA/`. Este README describe solo la app (`sa/`).
 
-- **📸 Escaneo Inteligente** - Captura desde cámara o sube archivos (PDF, JPG, PNG)
-- **🧠 Transcripción Automática** - OCR avanzado con Google Cloud Vision API
-- **🤖 Evaluación con IA** - Análisis automático de respuestas y asignación de puntuaciones
-- **📊 Dashboard Completo** - Estadísticas, historial y análisis de resultados
-- **📱 Fully Responsive** - Funciona perfectamente en mobile, tablet y desktop
-- **🌙 Dark Mode** - Interfaz moderna con soporte para modo oscuro
-- **⚡ Fast & Performant** - Optimizado con Next.js 16 y React 19
+## ✨ Estado actual (21-sep-2026)
+
+- **Autenticación y roles** — login con cookie de sesión (`examai_session`) y tres roles: `ADMIN`, `PROFESSOR`, `STUDENT`. Contraseñas hasheadas con `scrypt` (`src/lib/password.ts`); cuentas antiguas en texto plano se migran solas en el próximo login exitoso.
+- **Ingesta** — subida de pauta y exámenes (PDF/imagen) por curso/evaluación; no hay OCR separado: la pauta y el examen se adjuntan como imagen/PDF nativo directamente al modelo de IA.
+- **Router** (`src/lib/router.ts`) — antes de corregir, clasifica la evaluación completa como `math` / `humanities` / `general` (por palabras clave del título/descripción, o por clasificación pregunta a pregunta de la pauta cuando hay `RubricCriteria` cargados, con detección de examen `mixed`) y elige modelo/temperatura. Sigue siendo **una sola llamada a la IA por entrega** — el Router decide el enfoque, no reparte preguntas entre múltiples llamadas.
+- **Grader** (`src/lib/grader.ts`) — corrección holística: una llamada al SDK de Anthropic por entrega, con la pauta y el examen del alumno como adjuntos nativos (imagen/PDF), devuelve nota total y feedback general, más desglose por criterio (`questionScores`) cuando la pauta trae criterios estructurados.
+- **Auditoría** — el profesor revisa la corrección de la IA por alumno/criterio y puede sobrescribir notas antes de publicar (`GradingStatus`: `PENDING` → `AI_GRADED` → `HUMAN_AUDITED` → `PUBLISHED`). Cada corrección queda versionada (`GradingVersion`) con el prompt exacto usado.
+- **Panel de administración** — gestión de usuarios/profesores, límites de uso de IA por profesor (`correctionLimit`, `maxTokensPerCorrection`) y gráficos de consumo.
+- **Vista de alumno** — cada estudiante ve solo sus propias evaluaciones publicadas.
+- **Exportación** — resultados a Excel (`src/lib/excelExport.ts`).
+
+### ⏳ Pendiente (ver `docs/TODO_DESARROLLO_ExamAI.md` para el detalle completo y priorizado)
+
+- Agente **Solver** independiente (hoy el Grader compara directo contra `referenceAnswer` de la rúbrica, sin resolver el problema por su cuenta).
+- **RAG** sobre material de curso (`CourseMaterial.vectorIndexId` existe en el schema, sin pipeline de embeddings todavía).
+- Validación con **Kappa de Cohen / F1-Score** (OE7) — harness en construcción en `../Model_studie/pipeline.py` (ver más abajo), bloqueado en el dataset anonimizado que va a mandar Raimundo.
+- Cookie de sesión sin firmar (`src/lib/session.ts`) — aceptable para desarrollo/demo, marcado como deuda técnica antes de cualquier uso con datos reales de alumnos.
 
 ## 🚀 Inicio Rápido
 
 ### Requisitos Previos
 - Node.js 18+
-- npm o yarn
-- Docker Desktop en ejecución si vas a usar PostgreSQL local con `docker compose`
-- PostgreSQL local o remoto accesible desde `DATABASE_URL`
-- Cuenta de Google Cloud (para Vision API)
+- npm
+- Docker Desktop en ejecución (para PostgreSQL local vía `docker compose`)
+- Una API key de Anthropic (`ANTHROPIC_API_KEY`) para que el Router/Grader funcionen
 
 ### Instalación
 
 ```bash
-# Clonar o descargar el proyecto
 cd sa
 
 # Levantar PostgreSQL local con Docker
@@ -34,191 +42,112 @@ npm run db:up
 npm install
 
 # Configurar variables de entorno
-cp .env.example .env.local
+cp .env.example .env
 
-# Preparar base de datos y seed inicial
+# Generar cliente Prisma + aplicar schema + seed inicial
 npm run db:prepare
 
 # Ejecutar en desarrollo
 npm run dev
 ```
 
-La aplicación estará disponible en [http://localhost:3000](http://localhost:3000)
+La aplicación queda disponible en [http://localhost:3000](http://localhost:3000). El seed (`prisma/seed.mjs`) crea un usuario admin con contraseña `demo1234` (ya hasheada al guardarse).
 
 ### PostgreSQL local con Docker
 
-Si prefieres un entorno local reproducible, asegúrate de tener Docker Desktop en ejecución y usa el archivo [docker-compose.yml](./docker-compose.yml), que levanta una instancia de PostgreSQL con estas credenciales:
+El archivo [docker-compose.yml](./docker-compose.yml) levanta Postgres con:
 
-- Host: `localhost`
-- Puerto: `5432`
-- Usuario: `postgres`
-- Contraseña: `postgres`
-- Base de datos: `examai`
+- Host: `localhost` · Puerto: `5432` · Usuario: `postgres` · Contraseña: `postgres` · Base de datos: `examai`
 
-La URL ya configurada en [.env](./.env) apunta a esa instancia.
+La URL en `.env` ya apunta a esa instancia.
 
 ## 📁 Estructura del Proyecto
 
-Consulta los siguientes archivos para más detalles:
-- **[PROJECT_STRUCTURE.md](./PROJECT_STRUCTURE.md)** - Estructura completa de carpetas
-- **[DESIGN_GUIDE.md](./DESIGN_GUIDE.md)** - Guía de diseño y componentes
+Ver **[PROJECT_STRUCTURE.md](./PROJECT_STRUCTURE.md)** para el detalle completo de carpetas, y **[CLAUDE.md](./CLAUDE.md)** para las convenciones técnicas del código (qué hace cada archivo de `src/lib/`, convenciones de nombres, deuda técnica).
 
-### Carpetas Principales
 ```
 src/
-├── app/                    # Páginas y rutas de Next.js
-│   ├── page.tsx           # Landing page
-│   ├── dashboard/         # Dashboard y funcionalidades
-│   └── api/               # Rutas API
-├── components/            # Componentes React reutilizables
-├── lib/                   # Utilidades, tipos y hooks
-└── ...
+├── app/
+│   ├── page.tsx                # Landing
+│   ├── login/                  # Login
+│   ├── dashboard/               # Vistas de profesor/admin (protegidas)
+│   ├── student/                 # Vistas de alumno (protegidas)
+│   └── api/                     # Rutas API (cursos, evaluaciones, grading, admin, etc.)
+├── components/                  # Componentes React reutilizables
+└── lib/                         # Router, Grader, auth, tipos, utilidades
 ```
 
-## 🎯 Flujo de Usuario
+## 🎯 Flujo Principal
 
 ```
-Landing → Dashboard → Nuevo Escaneo → Procesamiento → Resultados
-                         ↓
-                    Mis Exámenes
-                         ↓
-                    Ver Resultados
+Login → Dashboard (profesor) → Curso → Nueva evaluación → Subir pauta + exámenes
+                                                                   ↓
+                                          Router elige enfoque → Grader corrige (IA)
+                                                                   ↓
+                                          Profesor audita / ajusta notas → Publica
+                                                                   ↓
+                                          Alumno ve su resultado (vista /student)
 ```
 
 ## 🛠️ Stack Tecnológico
 
-- **Framework:** Next.js 16
-- **UI Library:** React 19
-- **Language:** TypeScript
-- **Styling:** Tailwind CSS 4
-- **Icons:** Lucide React
-- **Database:** Prisma + PostgreSQL
-- **Vision AI:** Google Cloud Vision API
+- **Framework:** Next.js 16 (App Router)
+- **UI:** React 19 + TypeScript + Tailwind CSS 4 + Lucide React
+- **Base de datos:** Prisma 6 + PostgreSQL
+- **IA:** `@anthropic-ai/sdk` (Router + Grader, multimodal)
+- **Otros:** recharts (gráficos de consumo), xlsx (exportación de resultados)
 
 ## 📋 Scripts Disponibles
 
 ```bash
-# Desarrollo
-npm run dev              # Iniciar servidor de desarrollo
-
-# Producción
+npm run dev              # Servidor de desarrollo
 npm run build            # Compilar para producción
 npm run start            # Iniciar en producción
 
-# Database
-npm run db:up            # Levantar PostgreSQL local
+npm run db:up            # Levantar PostgreSQL local (Docker)
 npm run db:down          # Detener PostgreSQL local
 npm run db:status        # Ver estado del contenedor
-npm run db:prepare       # Generar Prisma, aplicar schema y seed
+npm run db:prepare       # prisma generate + db push + seed
 npm run prisma:generate  # Generar cliente Prisma
 npm run prisma:migrate   # Ejecutar migraciones
 npm run prisma:studio    # Abrir Prisma Studio
 
-# Linting
 npm run lint             # Verificar estilo de código
 npm run lint:fix         # Corregir estilo automáticamente
 ```
 
-## 🎨 Diseño y Componentes
-
-### Componentes Disponibles
-- **Button** - 4 variantes (primary, secondary, outlined, ghost)
-- **Card** - Contenedor reutilizable
-- **Modal** - Diálogos modales
-- **Header** - Navegación superior
-- **Sidebar** - Menú lateral colapsable
-- **Footer** - Pie de página
-
-### Paleta de Colores
-- Primario: Azul (`#3b82f6`)
-- Secundario: Índigo (`#6366f1`)
-- Éxito: Verde (`#10b981`)
-- Error: Rojo (`#ef4444`)
-
-## 📖 Documentación
-
-Para más información, consulta:
-- [Guía de Diseño](./DESIGN_GUIDE.md) - UI/UX, wireframes y ejemplos de uso
-- [Estructura del Proyecto](./PROJECT_STRUCTURE.md) - Organización de carpetas
-- [Documentación de Next.js](https://nextjs.org/docs) - Framework docs
-
 ## 🔐 Variables de Entorno
 
 ```env
-# Google Cloud Vision API
-NEXT_PUBLIC_GOOGLE_CLOUD_PROJECT_ID=your_project_id
-GOOGLE_CLOUD_VISION_API_KEY=your_api_key
-
+# Anthropic (Router + Grader)
+ANTHROPIC_API_KEY=your_api_key
 
 # Base de datos
-DATABASE_URL=postgresql://user:password@localhost:5432/examai?schema=public
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/examai?schema=public
 
 # App
 NEXT_PUBLIC_API_URL=http://localhost:3000
 ```
 
+Ver `.env.example` para la lista completa y actualizada.
 
-## 🚧 Roadmap
+## 🧪 Model_studie/ — pipeline de pruebas de modelos (fuera de `sa/`)
 
-- [x] Landing page rediseñada
-- [x] Dashboard principal
-- [x] Páginas de nuevo escaneo
-- [x] Gestión de exámenes
-- [x] Sistema de resultados
-- [ ] Autenticación y autorización
-- [ ] Integración completa con APIs
-- [ ] Exportación a PDF
-- [ ] Gráficas de desempeño
-- [ ] Sistema de notificaciones
-- [ ] Análisis avanzados con IA
+`../Model_studie/pipeline.py` (carpeta hermana de `sa/`, en la raíz de `SA/`) es un script Python independiente para probar distintos proveedores de IA (Anthropic/Gemini/Ollama) fuera de la app Next.js. Hoy sirve para dos cosas:
 
-## 💡 Próximos Pasos
+1. **Comparar modelos entre sí** (`--comparar`) sobre casos de prueba hardcodeados — útil para elegir qué modelo usa el Router/Grader en producción.
+2. **Harness de validación IA vs. humano** (Kappa de Cohen / F1-Score, OE7) — en construcción, ver el propio `pipeline.py` y `docs/TODO_DESARROLLO_ExamAI.md` (ítems 10/11) para el estado y el formato de dataset esperado. Bloqueado en el set de datos anonimizado.
 
-1. Conectar componentes con las APIs backend
-2. Implementar autenticación
-3. Crear hooks personalizados para manejo de estado
-4. Implementar carga y procesamiento de imágenes
-5. Agregar validaciones robustas
+Nota: la lógica de corrección de `pipeline.py` es más antigua que la de `grader.ts`/`router.ts` (por-criterio en vez de holística) — no asumir que se comporta igual que la app.
 
-## 📞 Soporte
+## 📖 Documentación
 
-Para reportar bugs o sugerencias, abre un issue en el repositorio.
+- [PROJECT_STRUCTURE.md](./PROJECT_STRUCTURE.md) — estructura de carpetas
+- [CLAUDE.md](./CLAUDE.md) — convenciones técnicas del código
+- [DESIGN_GUIDE.md](./DESIGN_GUIDE.md) — guía de diseño y componentes
+- [docs/TODO_DESARROLLO_ExamAI.md](./docs/TODO_DESARROLLO_ExamAI.md) — lista priorizada de qué falta y qué se hizo
+- `../CLAUDE.md` — memoria del Proyecto de Título completo (objetivos, Gantt, hitos)
 
 ## 📄 Licencia
 
-Este proyecto es propietario y confidencial.
-
-## Getting Started
-
-First, run the development server:
-
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
-
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Proyecto de Título — uso académico. Propietario y confidencial.

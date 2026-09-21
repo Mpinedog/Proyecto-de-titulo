@@ -1,175 +1,150 @@
-# 🗂️ Estructura del Proyecto ExamAI
+# 🗂️ Estructura del Proyecto — ExamAI (`sa/`)
 
-## Nueva Organización de Carpetas
+> Actualizado 21-sep-2026 para reflejar el estado real del código (la versión anterior de este archivo describía el scaffold inicial del proyecto, de antes de que existieran auth, Router/Grader, panel de admin, etc.). Para las convenciones técnicas de cada archivo de `src/lib/` ver [CLAUDE.md](./CLAUDE.md); para el estado funcional y lo pendiente ver [README.md](./README.md) y `docs/TODO_DESARROLLO_ExamAI.md`.
 
 ```
 sa/
 ├── src/
 │   ├── app/
-│   │   ├── page.tsx                          # Landing Page
-│   │   ├── layout.tsx                        # Root Layout (actualizado)
+│   │   ├── page.tsx                          # Landing page
+│   │   ├── layout.tsx                        # Root layout
 │   │   ├── globals.css
-│   │   ├── api/                              # Rutas API existentes
-│   │   │   ├── courses/route.ts
-│   │   │   ├── evaluations/route.ts
-│   │   │   ├── ocr/route.ts
-│   │   │   ├── records/route.ts
-│   │   │   └── records/batch/route.ts
+│   │   ├── proxy.ts
 │   │   │
-│   │   ├── dashboard/                        # Grupo de rutas protegidas
-│   │   │   ├── layout.tsx                    # Dashboard Layout
-│   │   │   ├── page.tsx                      # Dashboard Principal
-│   │   │   ├── nuevo-escaneo/
-│   │   │   │   └── page.tsx
-│   │   │   ├── mis-examenes/
-│   │   │   │   └── page.tsx
+│   │   ├── login/
+│   │   │   └── page.tsx                      # Login (única puerta de entrada; sin registro público)
+│   │   │
+│   │   ├── student/                          # Vistas de alumno (rol STUDENT)
+│   │   │   ├── layout.tsx
+│   │   │   ├── page.tsx                      # Lista de evaluaciones publicadas del alumno
+│   │   │   └── evaluacion/[submissionId]/page.tsx   # Detalle de una corrección publicada
+│   │   │
+│   │   ├── dashboard/                        # Vistas de profesor/admin (rutas protegidas)
+│   │   │   ├── layout.tsx
+│   │   │   ├── page.tsx                      # Dashboard principal
+│   │   │   ├── cursos/
+│   │   │   │   ├── page.tsx                  # Lista de cursos del profesor
+│   │   │   │   └── [courseId]/
+│   │   │   │       ├── page.tsx              # Detalle de curso (alumnos, evaluaciones)
+│   │   │   │       └── evaluaciones/nueva/    # Crear evaluación (subir pauta, definir rúbrica)
+│   │   │   ├── evaluaciones/[evaluationId]/
+│   │   │   │   ├── page.tsx                  # Detalle de evaluación + lista de entregas
+│   │   │   │   ├── AnalyticsTab.tsx           # Estadísticas de la evaluación
+│   │   │   │   ├── ingresar/                  # Ingresar/subir entregas de alumnos
+│   │   │   │   └── auditar/[submissionId]/    # Consola de auditoría: corrección IA vs. ajuste del profesor
+│   │   │   ├── nuevo-escaneo/                # Subida de exámenes escaneados
+│   │   │   ├── mis-examenes/                 # Historial de exámenes del profesor
 │   │   │   ├── resultados/
-│   │   │   │   ├── page.tsx
-│   │   │   │   └── [id]/
-│   │   │   │       └── page.tsx
-│   │   │   └── configuracion/
-│   │   │       └── page.tsx
+│   │   │   │   ├── page.tsx                  # Resultados generales
+│   │   │   │   └── [id]/page.tsx             # Resultado detallado de una entrega
+│   │   │   ├── admin/                        # Solo rol ADMIN
+│   │   │   │   ├── page.tsx                  # Panel de administración
+│   │   │   │   ├── ConsumptionCharts.tsx      # Gráficos de consumo de IA por profesor
+│   │   │   │   ├── ProfessorLimitEditor.tsx   # Editar correctionLimit / maxTokensPerCorrection
+│   │   │   │   └── usuarios/page.tsx          # Gestión de usuarios (crear/editar/eliminar)
+│   │   │   └── configuracion/page.tsx        # Configuración de cuenta
 │   │   │
-│   ├── components/
-│   │   ├── layout/
-│   │   │   └── index.tsx                     # Header, Sidebar, Footer
-│   │   │
-│   │   ├── common/
-│   │   │   └── index.tsx                     # Button, Card, Modal
-│   │   │
-│   │   ├── dashboard/                        # Por completar
-│   │   │   ├── StatsCards.tsx
-│   │   │   ├── RecentExams.tsx
-│   │   │   └── QuickActions.tsx
-│   │   │
-│   │   ├── scanner/                          # Por implementar
-│   │   │   ├── CameraCapture.tsx
-│   │   │   ├── FileUpload.tsx
-│   │   │   └── ScannerPreview.tsx
-│   │   │
-│   │   ├── processing/                       # Por implementar
-│   │   │   ├── TranscriptionView.tsx
-│   │   │   ├── ProcessingStatus.tsx
-│   │   │   └── OcrEditor.tsx
-│   │   │
-│   │   └── evaluation/                       # Por implementar
-│   │       ├── EvaluationResults.tsx
-│   │       ├── AnswerReview.tsx
-│   │       └── ScoreDisplay.tsx
+│   │   └── api/                              # Rutas API (Next.js Route Handlers)
+│   │       ├── auth/
+│   │       │   ├── login/route.ts             # Verifica credenciales (hash scrypt), setea cookie de sesión
+│   │       │   ├── logout/route.ts
+│   │       │   └── me/route.ts                # Devuelve el usuario de la sesión actual
+│   │       ├── admin/
+│   │       │   ├── users/route.ts             # CRUD de usuarios (ADMIN)
+│   │       │   ├── users/[id]/route.ts
+│   │       │   └── professors/[id]/route.ts   # Límites de uso de IA por profesor
+│   │       ├── courses/
+│   │       │   ├── route.ts                   # Listar/crear cursos
+│   │       │   └── [id]/
+│   │       │       ├── route.ts
+│   │       │       ├── enrollments/route.ts        # Matricular alumnos
+│   │       │       ├── enrollments/import/route.ts # Import masivo de alumnos
+│   │       │       ├── grades/route.ts             # Notas del curso
+│   │       │       └── materials/[materialId]      # Material de curso (insumo futuro de RAG)
+│   │       ├── evaluations/
+│   │       │   ├── route.ts                   # Listar/crear evaluaciones
+│   │       │   └── [id]/
+│   │       │       ├── route.ts
+│   │       │       ├── grade/route.ts              # Corregir UNA entrega (Router → Grader)
+│   │       │       ├── grade-all/route.ts          # Corregir TODAS las entregas pendientes
+│   │       │       ├── rubric/route.ts             # Rúbrica de la evaluación
+│   │       │       ├── rubric/extract/route.ts     # Extraer criterios desde la pauta (PDF)
+│   │       │       └── submissions/[submissionId]  # Entregas de una evaluación
+│   │       ├── submissions/[id]/
+│   │       │   ├── route.ts
+│   │       │   └── versions/route.ts          # Historial de versiones de corrección (GradingVersion)
+│   │       ├── rubric-templates/              # Biblioteca de rúbricas reutilizables
+│   │       │   ├── route.ts
+│   │       │   └── [id]/route.ts
+│   │       ├── records/                       # Registro/notas (route.ts + batch/route.ts)
+│   │       ├── ocr/route.ts                   # (legacy — la corrección actual no depende de OCR separado)
+│   │       └── upload/route.ts                # Subida de archivos (pauta, exámenes)
 │   │
-│   └── lib/
-│       ├── types.ts                          # ✅ Tipos TypeScript
-│       ├── prisma.ts                         # Existente
-│       └── hooks/                            # Por implementar
-│           ├── useScan.ts
-│           ├── useProcessing.ts
-│           └── useEvaluation.ts
+│   ├── components/
+│   │   ├── layout/index.tsx                   # Header, Sidebar, Footer
+│   │   └── common/index.tsx                   # Button, Card, Modal
+│   │
+│   └── lib/                                   # Ver CLAUDE.md para el detalle de cada archivo
+│       ├── auth.ts                            # getSession(): lee cookie examai_session
+│       ├── session.ts                         # parse/build de la cookie (sin firma — deuda técnica)
+│       ├── prisma.ts                          # Cliente Prisma singleton
+│       ├── types.ts                           # Tipos de dominio AppXxx (a mano, no autogenerados)
+│       ├── password.ts                        # hashPassword/verifyHashedPassword (scrypt)
+│       ├── router.ts                          # Agente Router: examType/modelo/temperatura por entrega
+│       ├── grader.ts                          # Agente Grader: corrección holística (Anthropic SDK)
+│       ├── pautaStructure.ts                  # Extrae RubricCriteria estructurados desde la pauta
+│       ├── grading.ts                         # percentageToGrade: escala chilena 1.0–7.0
+│       ├── correctionLimit.ts                 # Límites de uso de IA por profesor
+│       ├── dashboard-data.ts                  # Parsers/formatters puros para vistas de dashboard
+│       ├── excelExport.ts                     # Exportación de resultados a .xlsx
+│       ├── studentIdentity.ts                 # Manejo de RUT/email real del alumno
+│       └── studentImage.ts                    # Utilidades de imagen de entregas
 │
 ├── prisma/
-│   └── schema.prisma                         # Esquema de base de datos
+│   ├── schema.prisma                          # Esquema (User/Course/Assessment/Submission/Grading/...)
+│   └── seed.mjs                                # Seed inicial (admin demo con password hasheada)
+│
+├── docs/
+│   └── TODO_DESARROLLO_ExamAI.md              # Lista priorizada de qué falta / qué se resolvió, con fechas
 │
 ├── public/
-├── DESIGN_GUIDE.md                           # ✅ Nuevo - Guía de diseño
-├── PROJECT_STRUCTURE.md                      # ✅ Este archivo
+├── .claude/skills/grading-conventions/         # Contrato de prompts/JSON del Grader (cargado por Claude Code)
+├── CLAUDE.md                                   # Convenciones técnicas para trabajar en este repo
+├── DESIGN_GUIDE.md                             # Guía de diseño y componentes
+├── PROJECT_STRUCTURE.md                        # Este archivo
+├── README.md
+├── docker-compose.yml                          # PostgreSQL local
 ├── package.json
 ├── next.config.ts
-├── tailwind.config.js
 ├── tsconfig.json
-└── README.md
+└── SA.drawio                                   # Diagrama de arquitectura
 ```
 
-## 📊 Cambios Realizados
+## Modelo de datos (resumen)
 
-### ✅ Completado
-- [x] Documento de tipos TypeScript (`lib/types.ts`)
-- [x] Landing page rediseñada (`page.tsx`)
-- [x] Layout de dashboard (`dashboard/layout.tsx`)
-- [x] Dashboard principal (`dashboard/page.tsx`)
-- [x] Página de nuevo escaneo (`nuevo-escaneo/page.tsx`)
-- [x] Página de mis exámenes (`mis-examenes/page.tsx`)
-- [x] Página de resultados general (`resultados/page.tsx`)
-- [x] Página de resultados detallados (`resultados/[id]/page.tsx`)
-- [x] Página de configuración (`configuracion/page.tsx`)
-- [x] Componentes comunes (`components/common/index.tsx`)
-  - Button (4 variantes: primary, secondary, outlined, ghost)
-  - Card
-  - Modal
-- [x] Componentes de layout (`components/layout/index.tsx`)
-  - Header con navegación
-  - Sidebar con menú colapsable
-  - Footer
-- [x] Guía de diseño (`DESIGN_GUIDE.md`)
+Ver `prisma/schema.prisma` para el detalle completo. Módulos:
 
-### ⏳ Por Implementar
+1. **Gestión académica** — `User` (roles `STUDENT`/`PROFESSOR`/`ADMIN`), `Course`, `Enrollment`.
+2. **Configuración de evaluación y RAG** — `Assessment` (config de IA: `aiExamType`, `aiTemperature`, `aiModel`, etc.), `RubricCriteria`, `CourseMaterial` (`vectorIndexId` reservado para RAG, sin pipeline todavía).
+3. **Ingesta y corrección** — `Submission`, `Grading` (nota IA vs. nota final del profesor), `GradingDetail` (por criterio), `GradingVersion`/`GradingVersionDetail` (historial versionado de cada corrección, con el prompt exacto usado).
+4. **Biblioteca de rúbricas** — `RubricTemplate`, `RubricTemplateCriteria` (rúbricas reutilizables entre evaluaciones).
+5. **Trazabilidad IA** — `EvaluationTrace` (registro de qué agente, qué modelo, cuántos tokens, cuánto tiempo, por cada `Grading`/`GradingDetail`).
 
-#### Fase 2: Integración Backend
-- [ ] Conectar páginas con APIs existentes
-- [ ] Crear hooks personalizados:
-  - `useScan()` - Gestionar captura/subida
-  - `useProcessing()` - Gestionar OCR
-  - `useEvaluation()` - Gestionar evaluación IA
+## Fuera de `sa/` (raíz de `SA/`)
 
-#### Fase 3: Componentes Avanzados
-- [ ] Componente de captura de cámara `CameraCapture.tsx`
-- [ ] Componente de carga de archivos `FileUpload.tsx`
-- [ ] Visualizador de transcripción `TranscriptionView.tsx`
-- [ ] Indicador de estado `ProcessingStatus.tsx`
-- [ ] Resultados de evaluación `EvaluationResults.tsx`
-- [ ] Revisión de respuestas `AnswerReview.tsx`
-
-#### Fase 4: Autenticación y Seguridad
-- [ ] Sistema de autenticación
-- [ ] Protección de rutas
-- [ ] Gestión de sesiones
-
-#### Fase 5: Exportación y Analytics
-- [ ] Exportación a PDF
-- [ ] Exportación a Excel
-- [ ] Gráficas de desempeño
-- [ ] Análisis avanzados
-
-## 🚀 Cómo Ejecutar
-
-```bash
-# Instalar dependencias
-npm install
-
-# Ejecutar en desarrollo
-npm run dev
-
-# La app estará disponible en http://localhost:3000
+```
+SA/
+├── sa/                       # Este repo (la app)
+├── Model_studie/
+│   └── pipeline.py           # Script Python de pruebas multi-proveedor + harness Kappa/F1 (OE7)
+├── pruebas/                  # Casos de prueba reales (pauta + exámenes escaneados) — ver CLAUDE.md, uso restringido
+└── CLAUDE.md                 # Memoria del Proyecto de Título completo
 ```
 
-## 🎯 Flujo Principal del Usuario
+## 🚀 Cómo ejecutar
 
-1. **Landing** (`/`) - Página de presentación
-2. **Dashboard** (`/dashboard`) - Panel principal con estadísticas
-3. **Nuevo Escaneo** (`/dashboard/nuevo-escaneo`) - Capturar prueba
-4. **Mis Exámenes** (`/dashboard/mis-examenes`) - Ver historial
-5. **Resultados** (`/dashboard/resultados`) - Ver y analizar
-6. **Detalle** (`/dashboard/resultados/[id]`) - Retroalimentación completa
+Ver la sección "Inicio Rápido" de [README.md](./README.md).
 
-## 📱 Características Clave
+## 🎯 Flujo principal
 
-- **Escaneo Multi-método** - Cámara o archivo
-- **OCR Automático** - Transcripción con Google Vision API
-- **Evaluación IA** - Análisis automático de respuestas
-- **Reportes Detallados** - Calificación y retroalimentación
-- **Dashboard Intuitivo** - Estadísticas y gestión centralizada
-- **Responsive Design** - Funciona en mobile, tablet y desktop
-- **Dark Mode** - Soporte completo
-
-## 🔧 Configuración
-
-- Framework: Next.js 16
-- Runtime: React 19
-- Lenguaje: TypeScript
-- Estilos: Tailwind CSS 4
-- Icons: Lucide React
-- BD: Prisma + PostgreSQL
-- OCR: Google Cloud Vision API
-
-## 📚 Documentación Adicional
-
-- Consulta `DESIGN_GUIDE.md` para detalles completos del diseño
-- Ver `README.md` para instrucciones de instalación y setup
+Ver la sección "Flujo Principal" de [README.md](./README.md).
