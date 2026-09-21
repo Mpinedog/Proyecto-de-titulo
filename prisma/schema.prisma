@@ -31,7 +31,13 @@ model User {
   // RUT tiene su propia columna, opcional (profesores/admin no tienen) y única.
   rut             String?      @unique
   role            Role
-  password        String       @default("demo1234")
+  // 21-sep-2026: se saca el @default("demo1234") en texto plano — la
+  // contraseña ahora se hashea siempre antes de guardarse (ver
+  // src/lib/password.ts), así que dejar un default acá solo invitaría a
+  // que algún `prisma.user.create` nuevo se le olvide hashear y quede en
+  // texto plano sin que nadie lo note. Con el campo obligatorio, TypeScript
+  // avisa en tiempo de compilación si falta.
+  password        String
   createdAt       DateTime     @default(now()) @map("created_at")
   correctionLimit        Int?  @map("correction_limit")
   maxTokensPerCorrection Int?  @map("max_tokens_per_correction")

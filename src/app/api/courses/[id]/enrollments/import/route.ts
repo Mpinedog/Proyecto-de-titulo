@@ -8,6 +8,7 @@ import {
     isValidEmail,
     formatStudentName,
 } from "@/lib/studentIdentity";
+import { hashPassword } from "@/lib/password";
 
 type StudentInput = { rut?: string; nombre: string; email?: string };
 
@@ -87,8 +88,10 @@ export async function POST(
                         continue;
                     }
                 }
+                // 21-sep-2026: contraseña default hasheada, no en texto
+                // plano — ver src/lib/password.ts.
                 const created = await prisma.user.create({
-                    data: { email: emailRaw, name, rut, role: "STUDENT", password: "demo1234" },
+                    data: { email: emailRaw, name, rut, role: "STUDENT", password: hashPassword("demo1234") },
                     select: { id: true },
                 });
                 userId = created.id;

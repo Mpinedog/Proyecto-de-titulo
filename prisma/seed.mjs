@@ -1,6 +1,18 @@
 import { PrismaClient } from "@prisma/client";
+import { randomBytes, scryptSync } from "crypto";
 
 const prisma = new PrismaClient();
+
+// 21-sep-2026: mismo esquema de hash que src/lib/password.ts (scrypt +
+// salt, formato "scrypt:<saltHex>:<hashHex>") — reimplementado acá porque
+// este script corre con `node prisma/seed.mjs` fuera de Next.js/TS, así
+// que no puede importar directo desde src/. Si el formato de
+// src/lib/password.ts cambia alguna vez, hay que actualizar esto también.
+function hashPassword(plain) {
+    const salt = randomBytes(16).toString("hex");
+    const hash = scryptSync(plain, salt, 64).toString("hex");
+    return `scrypt:${salt}:${hash}`;
+}
 
 // 10-sep-2026: este script dejó de sembrar mock data (cursos, alumnos,
 // evaluaciones, entregas ni gradings de ejemplo). Ahora solo deja la base de
@@ -9,8 +21,9 @@ const prisma = new PrismaClient();
 //
 // Si ya existe un usuario ADMIN, se preserva tal cual está (mismo email,
 // misma contraseña) — "las credenciales de ahora" no se tocan. Si no existe
-// ninguno todavía, se crea uno nuevo con la contraseña default del schema
-// ("demo1234"), pensado para cambiarla antes de cualquier uso real.
+// ninguno todavía, se crea uno nuevo con la contraseña default "demo1234"
+// (hasheada, ver hashPassword() arriba), pensada para cambiarla antes de
+// cualquier uso real.
 async function main() {
     const existingAdmins = await prisma.user.findMany({
         where: { role: "ADMIN" },
@@ -43,7 +56,10 @@ async function main() {
                 name: "Administrador",
                 email: "admin@examai.cl",
                 role: "ADMIN",
-                // password usa el default del schema ("demo1234").
+                // 21-sep-2026: contraseña default hasheada explícitamente
+                // acá (ya no existe un @default en el schema — password es
+                // obligatorio en User.create desde que se agregó hashing).
+                password: hashPassword("demo1234"),
             },
         });
         console.log("Base de datos limpia (sin mock data).");

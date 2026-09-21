@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
+import { hashPassword } from "@/lib/password";
 
 export async function GET() {
     const session = await getSession();
@@ -60,8 +61,10 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: "Ya existe un usuario con ese email" }, { status: 409 });
     }
 
+    // 21-sep-2026: la contraseña ya no se guarda en texto plano — ver
+    // src/lib/password.ts.
     const user = await prisma.user.create({
-        data: { name, email, password, role: role as "STUDENT" | "PROFESSOR" | "ADMIN" },
+        data: { name, email, password: hashPassword(password), role: role as "STUDENT" | "PROFESSOR" | "ADMIN" },
         select: { id: true, name: true, email: true, role: true, createdAt: true, correctionLimit: true },
     });
 

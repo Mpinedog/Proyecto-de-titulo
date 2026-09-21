@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
+import { hashPassword } from "@/lib/password";
 
 export async function PATCH(
     request: NextRequest,
@@ -23,7 +24,8 @@ export async function PATCH(
     const data: Record<string, unknown> = {};
     if (body.name?.trim()) data.name = body.name.trim();
     if (body.email?.trim()) data.email = body.email.toLowerCase().trim();
-    if (body.password?.trim()) data.password = body.password.trim();
+    // 21-sep-2026: hashear la contraseña acá también — ver src/lib/password.ts.
+    if (body.password?.trim()) data.password = hashPassword(body.password.trim());
     if (body.role && ["STUDENT", "PROFESSOR", "ADMIN"].includes(body.role)) data.role = body.role;
     if ("correctionLimit" in body) data.correctionLimit = body.correctionLimit === null ? null : Number(body.correctionLimit);
 

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { buildSessionCookie } from "@/lib/session";
+import { hashPassword, isHashedPassword, verifyHashedPassword } from "@/lib/password";
 
 export async function POST(request: NextRequest) {
     try {
@@ -15,8 +16,28 @@ export async function POST(request: NextRequest) {
             select: { id: true, name: true, email: true, role: true, password: true },
         });
 
-        if (!user || user.password !== password) {
+        if (!user) {
             return NextResponse.json({ success: false, error: "Credenciales inválidas" }, { status: 401 });
+        }
+
+        // 21-sep-2026: hashing de contraseñas (antes se comparaba en texto
+        // plano). Cuentas creadas antes de este cambio siguen con la
+        // contraseña vieja en texto plano en la base de datos — se detecta
+        // por el formato (ver isHashedPassword) y, si el login es exitoso,
+        // se migra a hash en este mismo momento (lazy migration): no hace
+        // falta tocar la base de datos a mano ni conocer la contraseña de
+        // nadie de antemano, se resuelve sola la primera vez que cada
+        // cuenta inicia sesión.
+        const passwordOk = isHashedPassword(user.password)
+            ? verifyHashedPassword(password, user.password)
+            : user.password === password;
+
+        if (!passwordOk) {
+            return NextResponse.json({ success: false, error: "Credenciales inválidas" }, { status: 401 });
+        }
+
+        if (!isHashedPassword(user.password)) {
+            await prisma.user.update({ where: { id: user.id }, data: { password: hashPassword(password) } });
         }
 
         const cookieValue = buildSessionCookie(user.id, user.role, user.name);
