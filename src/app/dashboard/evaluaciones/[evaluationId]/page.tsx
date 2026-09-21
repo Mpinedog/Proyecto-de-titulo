@@ -1,8 +1,8 @@
 "use client";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Brain, Check, Eye, History, Pencil, RefreshCw, Save, Trash2, Upload, Download, FileText, X, BarChart2 } from "lucide-react";
-import { Card, Button, Modal } from "@/components/common";
+import { ArrowLeft, Brain, Check, Eye, History, Pencil, RefreshCw, Save, Trash2, Upload, Download, FileText, X, BarChart2, Inbox, AlertCircle, ClipboardCheck, Send } from "lucide-react";
+import { Card, Button, Modal, PageHeader, StatCard } from "@/components/common";
 import { percentageToGrade } from "@/lib/grading";
 import { exportEvaluationExcel } from "@/lib/excelExport";
 import { AnalyticsTab } from "./AnalyticsTab";
@@ -244,11 +244,13 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
 
     useEffect(() => { void loadData(); }, [loadData]);
 
-    // 30-ago-2026: addBlankCriterion/updateCriterion/removeCriterion/saveRubric
-    // quedaron sin botón que las dispare — la edición manual de criterios se
-    // sacó de la pestaña "Rúbrica" (corrección holística, ver grader.ts).
-    // No se borraron por si se necesitan para migrar datos legados; código
-    // muerto documentado, mismo criterio que openclaw.ts/pautaExtractor.ts.
+    // 09-sep-2026: vuelven a estar en uso — al subir la pauta, la IA propone
+    // esta lista automáticamente (ver uploadPauta/pautaStructure.ts); estas
+    // funciones son las que dejan al profesor corregirla/completarla a mano
+    // en la pestaña "Rúbrica" antes de guardar. Ya no definen CÓMO se
+    // corrige (eso lo sigue haciendo la IA leyendo la pauta completa) — solo
+    // fijan las preguntas para el desglose por pregunta y la tabla de
+    // resultados.
     function addBlankCriterion() {
         setCriteriaList((prev) => [
             ...prev,
@@ -285,17 +287,29 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
         setIsSaving(false);
     }
 
-    // 30-ago-2026: corrección holística — solo sube/reemplaza el archivo de
-    // la pauta (ya no genera/propone una lista de criterios, ver SKILL.md §10).
+    // 09-sep-2026: sube/reemplaza el archivo de la pauta Y además dispara la
+    // extracción automática de la lista de preguntas + puntaje máximo (ver
+    // src/lib/pautaStructure.ts) — esa lista NO cambia cómo se corrige (la
+    // IA sigue leyendo la pauta completa en cada corrección, ver grader.ts),
+    // solo fija las columnas para el desglose por pregunta y la tabla de
+    // resultados. Si la extracción falla, la pauta igual queda subida y
+    // sirve para calificar — se muestra una advertencia y el profesor puede
+    // definir los criterios a mano abajo.
     async function uploadPauta(file: File) {
         setUploadingRubric(true);
         setPautaWarning(null);
         const fd = new FormData();
         fd.append("file", file);
         const res = await fetch(`/api/evaluations/${evaluationId}/rubric/extract`, { method: "POST", body: fd });
-        const data = await res.json() as { success: boolean; rubricFileUrl?: string; error?: string };
+        const data = await res.json() as { success: boolean; rubricFileUrl?: string; evaluation?: Assessment; structureWarning?: string | null; error?: string };
         if (!data.success) { setPautaWarning(data.error ?? "Error al subir la pauta."); setUploadingRubric(false); return; }
-        if (data.rubricFileUrl) setAssessment((prev) => prev ? { ...prev, rubricFileUrl: data.rubricFileUrl! } : prev);
+        if (data.evaluation) {
+            setAssessment((prev) => prev ? { ...prev, rubricFileUrl: data.evaluation!.rubricFileUrl, rubricCriteria: data.evaluation!.rubricCriteria } : prev);
+            setCriteriaList(data.evaluation.rubricCriteria.map((c) => ({ tempId: c.id, name: c.name, maxScore: num(c.maxScore), description: c.description ?? "", referenceAnswer: c.referenceAnswer ?? "" })));
+        } else if (data.rubricFileUrl) {
+            setAssessment((prev) => prev ? { ...prev, rubricFileUrl: data.rubricFileUrl! } : prev);
+        }
+        if (data.structureWarning) setPautaWarning(data.structureWarning);
         setUploadingRubric(false);
     }
 
@@ -576,49 +590,61 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
 
     return (
         <div className="container-fluid px-0">
-            <Link href={`/dashboard/cursos/${assessment.courseId}`} className="btn btn-link text-decoration-none ps-0 mb-2 d-inline-flex align-items-center gap-2">
-                <ArrowLeft size={16} /> {assessment.course.name}
+            <Link
+                href={`/dashboard/cursos/${assessment.courseId}`}
+                className="text-decoration-none small text-secondary d-inline-flex align-items-center gap-1 mb-3"
+            >
+                <ArrowLeft size={14} /> {assessment.course.name}
             </Link>
 
-            <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-start gap-3 mb-4">
-                <div>
-                    <h1 className="h2 fw-bold mb-1">{assessment.title}</h1>
-                    <p className="text-secondary mb-0">
+            <PageHeader
+                eyebrow="Consola de auditoría"
+                title={assessment.title}
+                subtitle={
+                    <>
                         {assessment.course.name}
                         {assessment.description && ` — ${assessment.description}`}
-                        {" · Puntaje máx: "}{num(assessment.maxTotalScore)}
-                    </p>
-                </div>
-                <div className="d-flex gap-2 flex-wrap">
-                    <button
-                        type="button"
-                        className="btn btn-outline-primary d-flex align-items-center gap-2"
-                        onClick={() => void gradeAll()}
-                        disabled={gradingAll || submissions.length === 0}
-                        title={!hasRubric ? "Define una rúbrica primero" : "Calificar todas las entregas pendientes con IA"}
-                    >
-                        {gradingAll
-                            ? <><span className="spinner-border spinner-border-sm" role="status" /> Calificando...</>
-                            : <><Brain size={16} /> Calificar con IA</>}
-                    </button>
-                    <Link href={`/dashboard/evaluaciones/${evaluationId}/ingresar`} className="btn btn-primary d-flex align-items-center gap-2">
-                        <Upload size={16} /> Ingresar exámenes
-                    </Link>
-                </div>
-            </div>
+                        {" · Puntaje máx: "}
+                        <span className="app-num fw-semibold text-dark">{num(assessment.maxTotalScore)}</span>
+                    </>
+                }
+                actions={
+                    <>
+                        <button
+                            type="button"
+                            className="btn btn-outline-primary btn-sm d-flex align-items-center gap-2"
+                            onClick={() => void gradeAll()}
+                            disabled={gradingAll || submissions.length === 0}
+                            title={!hasRubric ? "Define una rúbrica primero" : "Calificar todas las entregas pendientes con IA"}
+                        >
+                            {gradingAll
+                                ? <><span className="spinner-border spinner-border-sm" role="status" /> Calificando...</>
+                                : <><Brain size={15} /> Calificar con IA</>}
+                        </button>
+                        <Link href={`/dashboard/evaluaciones/${evaluationId}/ingresar`} className="btn btn-primary btn-sm d-flex align-items-center gap-2">
+                            <Upload size={15} /> Ingresar exámenes
+                        </Link>
+                    </>
+                }
+            />
 
             <div className="row g-3 mb-4">
-                <div className="col-6 col-md-3">
-                    <Card className="border-0"><div className="small text-secondary">Entregas</div><div className="h3 fw-bold mb-0">{submissions.length}</div></Card>
+                <div className="col-6 col-xl-3">
+                    <StatCard label="Entregas" value={submissions.length} icon={<Inbox size={18} />} tone="neutral" />
                 </div>
-                <div className="col-6 col-md-3">
-                    <Card className="border-0"><div className="small text-secondary">Listas para auditar</div><div className={`h3 fw-bold mb-0 ${aiGradedCount > 0 ? "text-warning" : ""}`}>{aiGradedCount}</div></Card>
+                <div className="col-6 col-xl-3">
+                    <StatCard
+                        label="Listas para auditar"
+                        value={aiGradedCount}
+                        icon={<AlertCircle size={18} />}
+                        tone={aiGradedCount > 0 ? "warning" : "neutral"}
+                    />
                 </div>
-                <div className="col-6 col-md-3">
-                    <Card className="border-0"><div className="small text-secondary">Auditadas</div><div className="h3 fw-bold mb-0">{auditedCount}</div></Card>
+                <div className="col-6 col-xl-3">
+                    <StatCard label="Auditadas" value={auditedCount} icon={<ClipboardCheck size={18} />} tone="info" />
                 </div>
-                <div className="col-6 col-md-3">
-                    <Card className="border-0"><div className="small text-secondary">Publicadas</div><div className="h3 fw-bold mb-0 text-success">{publishedCount}</div></Card>
+                <div className="col-6 col-xl-3">
+                    <StatCard label="Publicadas" value={publishedCount} icon={<Send size={18} />} tone="success" />
                 </div>
             </div>
 
@@ -909,7 +935,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                 <div>
                                     <h2 className="h6 fw-semibold mb-0">Pauta de corrección</h2>
                                     <p className="text-secondary small mb-0">
-                                        Sube la pauta (imagen o PDF, con o sin texto — sirve incluso escaneada) con las preguntas, respuestas esperadas y puntajes. La IA la lee directo al corregir, junto con la prueba del alumno — no hace falta tipear los criterios por separado.
+                                        Sube la pauta (imagen o PDF, con o sin texto — sirve incluso escaneada) con las preguntas, respuestas esperadas y puntajes.
                                     </p>
                                 </div>
                                 <input
@@ -969,25 +995,74 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                         </Card>
                     </div>
 
-                    {/* 30-ago-2026: corrección holística — se sacó la edición manual de
-                    criterios (antes "Criterios de corrección"): ahora la pauta de arriba
-                    es la única fuente de las preguntas/criterios, la IA la lee directo al
-                    corregir. Si la evaluación tiene criterios de una corrección anterior
-                    al cambio, se listan acá solo de referencia (siguen mostrándose en el
-                    detalle de esas entregas ya calificadas, ver "Ver"/historial). */}
-                    {criteriaList.length > 0 && (
-                        <div className="col-12">
-                            <Card className="border-0">
-                                <h2 className="h6 fw-semibold mb-1">Criterios de una corrección anterior</h2>
-                                <p className="text-secondary small mb-2">
-                                    Esta evaluación tiene {criteriaList.length} criterio(s) de antes de pasar a corrección holística. Ya no se usan para calificar nuevas entregas — la pauta de arriba los reemplaza — pero se mantienen de referencia para las entregas ya calificadas con el sistema anterior.
-                                </p>
-                                <ul className="small text-secondary mb-0">
-                                    {criteriaList.map((c) => <li key={c.tempId}>{c.name} — {c.maxScore} pts</li>)}
-                                </ul>
-                            </Card>
-                        </div>
-                    )}
+                    {/* 09-sep-2026: la pauta de arriba sigue siendo la única fuente de
+                    CÓMO se corrige (la IA la lee completa en cada corrección, ver
+                    grader.ts) — esta tabla es la lista de preguntas + puntaje máximo
+                    que se le pide de vuelta como desglose, para armar la tabla de
+                    resultados por alumno/pregunta. Se propone sola al subir la pauta
+                    (ver uploadPauta); el profesor la revisa/edita acá antes de guardar. */}
+                    <div className="col-12">
+                        <Card className="border-0">
+                            <div className="d-flex justify-content-between align-items-center mb-1">
+                                <h2 className="h6 fw-semibold mb-0">Preguntas y puntaje máximo</h2>
+                                <button type="button" className="btn btn-outline-secondary btn-sm" onClick={addBlankCriterion}>
+                                    + Agregar pregunta
+                                </button>
+                            </div>
+                            <p className="text-secondary small mb-2">
+                                La IA propone esta lista al subir la pauta, a partir de las preguntas y puntajes que identifica en ella. Revísala y corrígela si algo quedó mal — se usa para pedirle a la IA el desglose de puntaje por pregunta de cada alumno (tabla de &ldquo;Resultados&rdquo; y exportación a Excel), no cambia cómo se corrige la prueba en sí.
+                            </p>
+                            {criteriaList.length === 0 && (
+                                <p className="text-secondary small mb-2">Sin preguntas definidas todavía — sube la pauta arriba, o agrégalas a mano.</p>
+                            )}
+                            {criteriaList.map((c) => (
+                                <div key={c.tempId} className="row g-2 align-items-center mb-2">
+                                    <div className="col-5">
+                                        <input
+                                            type="text"
+                                            className="form-control form-control-sm"
+                                            placeholder="Código (ej: P1.a.i)"
+                                            aria-label="Código de la pregunta"
+                                            value={c.name}
+                                            onChange={(e) => updateCriterion(c.tempId, { name: e.target.value })}
+                                        />
+                                    </div>
+                                    <div className="col-3">
+                                        <input
+                                            type="number"
+                                            min={0} step={0.5}
+                                            className="form-control form-control-sm"
+                                            placeholder="Puntaje máx."
+                                            aria-label="Puntaje máximo de la pregunta"
+                                            value={c.maxScore}
+                                            onChange={(e) => updateCriterion(c.tempId, { maxScore: e.target.value === "" ? "" : Number(e.target.value) })}
+                                        />
+                                    </div>
+                                    <div className="col-3">
+                                        <input
+                                            type="text"
+                                            className="form-control form-control-sm"
+                                            placeholder="Descripción breve (opcional)"
+                                            aria-label="Descripción de la pregunta"
+                                            value={c.description}
+                                            onChange={(e) => updateCriterion(c.tempId, { description: e.target.value })}
+                                        />
+                                    </div>
+                                    <div className="col-1 text-end">
+                                        <button type="button" className="btn btn-outline-danger btn-sm" aria-label="Quitar pregunta" onClick={() => removeCriterion(c.tempId)}>
+                                            <X size={14} />
+                                        </button>
+                                    </div>
+                                </div>
+                            ))}
+                            {criteriaList.length > 0 && (
+                                <button type="button" className="btn btn-primary btn-sm d-inline-flex align-items-center gap-2 mt-1" disabled={isSaving} onClick={() => void saveRubric()}>
+                                    {isSaving ? <span className="spinner-border spinner-border-sm" role="status" /> : <Save size={14} />}
+                                    Guardar preguntas
+                                </button>
+                            )}
+                        </Card>
+                    </div>
                 </div>
             )}
 

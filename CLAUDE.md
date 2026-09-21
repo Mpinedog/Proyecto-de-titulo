@@ -20,7 +20,6 @@ npm run lint / lint:fix
 - `types.ts` — tipos de dominio `AppXxx` (`AppUser`, `AppCourse`, `AppSubmission`, etc.) para las vistas, **separados a mano** de los modelos de `schema.prisma` — no hay generación automática, así que si agregás un campo al schema hay que reflejarlo acá también.
 - `grading.ts` — `percentageToGrade`: escala chilena 1.0–7.0, lineal por tramos alrededor del % de aprobación (default 60%). Único lugar donde debe vivir esta fórmula en TypeScript.
 - `grader.ts` — el grader vigente (Anthropic SDK directo). **Contrato completo en `.claude/skills/grading-conventions/SKILL.md`.**
-- `openclaw.ts` — camino alternativo/legacy que llama a un agente externo "OpenCLAW". El `README.md` todavía lo documenta como si fuera el vigente, pero `grader.ts` es el que corre hoy. **No uses este contrato en código nuevo sin confirmar antes con Martín cuál es el camino oficial.**
 - `correctionLimit.ts` — límites de uso de IA por profesor (`correctionLimit`, `maxTokensPerCorrection` en `User`).
 - `dashboard-data.ts` — parsers/formatters puros para las vistas de dashboard (`parseScore`, `parsePercentage`, `parseAnswers`, etc.) — sin lógica de negocio, solo mapeo de datos ya calculados.
 - `excelExport.ts` — exportación de resultados a `.xlsx`.

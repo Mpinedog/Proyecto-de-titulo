@@ -149,10 +149,6 @@ Para más información, consulta:
 NEXT_PUBLIC_GOOGLE_CLOUD_PROJECT_ID=your_project_id
 GOOGLE_CLOUD_VISION_API_KEY=your_api_key
 
-# OpenCLAW (agente de correccion)
-OPENCLAW_API_URL=https://tu-openclaw-host/api/agents/run
-OPENCLAW_API_KEY=tu_api_key
-OPENCLAW_AGENT_ID=grade-exam
 
 # Base de datos
 DATABASE_URL=postgresql://user:password@localhost:5432/examai?schema=public
@@ -161,43 +157,6 @@ DATABASE_URL=postgresql://user:password@localhost:5432/examai?schema=public
 NEXT_PUBLIC_API_URL=http://localhost:3000
 ```
 
-## Calificacion con OpenCLAW
-
-Endpoint:
-
-```bash
-POST /api/evaluations/:id/grade
-```
-
-Body de ejemplo:
-
-```json
-{
-     "prueba": "Respuesta del alumno...",
-     "rubrica": [
-          { "criterio": "Comprension conceptual", "puntajeMaximo": 4 },
-          { "criterio": "Argumentacion", "puntajeMaximo": 3 },
-          { "criterio": "Ortografia", "puntajeMaximo": 1 }
-     ],
-     "passingPercentage": 60
-}
-```
-
-Respuesta esperada:
-
-```json
-{
-     "success": true,
-     "evaluationId": "...",
-     "puntajeObtenido": 6,
-     "puntajeMaximo": 8,
-     "porcentaje": 75,
-     "nota": 5.1,
-     "passingPercentage": 60,
-     "retroalimentacion": "...",
-     "detalle": []
-}
-```
 
 ## 🚧 Roadmap
 

@@ -161,7 +161,11 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
         setLoading(false);
     }, [submissionId]);
 
-    useEffect(() => { void loadSubmission(); }, [loadSubmission]);
+    // 21-sep-2026: se difiere a un microtask para que el setLoading(true)
+    // inicial de loadSubmission no corra sincrónicamente dentro del efecto
+    // — eslint react-hooks/set-state-in-effect (mismo patrón que en
+    // admin/usuarios/page.tsx y dashboard/cursos/page.tsx).
+    useEffect(() => { void Promise.resolve().then(loadSubmission); }, [loadSubmission]);
 
     const hasCriteria = (submission?.grading?.gradingDetails.length ?? 0) > 0;
     const computedTotal = hasCriteria
@@ -231,14 +235,27 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
         setSavingPrompt(false);
     }
 
+    // 09-sep-2026: además de subir/reemplazar el archivo, este endpoint ahora
+    // también regenera la lista de preguntas (RubricCriteria) — ver
+    // src/lib/pautaStructure.ts y la pestaña "Rúbrica" de la evaluación
+    // (donde el profesor puede corregirla). Acá solo se refleja el resultado
+    // en el estado local para que el desglose por pregunta de esta vista se
+    // actualice sin recargar; la edición de esa lista se hace desde la
+    // pestaña "Rúbrica", no desde esta consola.
     async function uploadPauta(file: File) {
         setUploadingPauta(true);
         const fd = new FormData();
         fd.append("file", file);
         const res = await fetch(`/api/evaluations/${evaluationId}/rubric/extract`, { method: "POST", body: fd });
-        const data = await res.json() as { success: boolean; rubricFileUrl?: string; error?: string };
+        const data = await res.json() as { success: boolean; rubricFileUrl?: string; evaluation?: { rubricFileUrl: string | null; rubricCriteria: RubricCriteria[] }; structureWarning?: string | null; error?: string };
         if (!data.success) {
             alert(data.error ?? "Error al subir la pauta.");
+        } else if (data.evaluation) {
+            setSubmission((prev) => prev ? {
+                ...prev,
+                assessment: { ...prev.assessment, rubricFileUrl: data.evaluation!.rubricFileUrl, rubricCriteria: data.evaluation!.rubricCriteria },
+            } : prev);
+            if (data.structureWarning) alert(data.structureWarning);
         } else if (data.rubricFileUrl) {
             setSubmission((prev) => prev ? {
                 ...prev,
@@ -461,7 +478,7 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
                         </div>
 
                         {!grading ? (
-                            <p className="text-secondary small">Esta entrega no tiene calificación IA aún — usa "Corregir con IA" arriba.</p>
+                            <p className="text-secondary small">Esta entrega no tiene calificación IA aún — usa &quot;Corregir con IA&quot; arriba.</p>
                         ) : hasCriteria ? (
                             // ── Legado: entregas calificadas por criterio antes de la corrección holística ──
                             <div className="d-flex flex-column gap-2">

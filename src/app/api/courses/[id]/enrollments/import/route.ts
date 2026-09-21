@@ -1,21 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
+import {
+    rutToEmail,
+    normalizeRut,
+    normalizeEmail,
+    isValidEmail,
+    formatStudentName,
+} from "@/lib/studentIdentity";
 
-type StudentInput = { rut: string; nombre: string };
-
-function rutToEmail(rut: string): string {
-    return `${rut.replace(/\./g, "").toLowerCase()}@alumnos.examai.cl`;
-}
-
-function formatName(raw: string): string {
-    return raw
-        .replace(/[/\\]/g, " ")         // slash/backslash → space
-        .replace(/\s+/g, " ")           // collapse multiple spaces
-        .trim()
-        .toLowerCase()
-        .replace(/(?:^|\s)\S/g, (c) => c.toUpperCase()); // title-case (handles ñ, á, etc.)
-}
+type StudentInput = { rut?: string; nombre: string; email?: string };
 
 export async function POST(
     request: NextRequest,
@@ -42,18 +36,59 @@ export async function POST(
         let newUsers = 0;
         let newEnrollments = 0;
         let alreadyEnrolled = 0;
+        const errors: Array<{ record: string; error: string }> = [];
 
         for (const s of students) {
-            const email = rutToEmail(s.rut);
-            const name = formatName(s.nombre);
+            const name = formatStudentName(s.nombre ?? "");
+            const rut = s.rut ? normalizeRut(s.rut) : null;
+            const label = name || rut || "fila sin datos";
 
-            const existingUser = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+            // 10-sep-2026: el correo del archivo manda. `rutToEmail` quedó solo
+            // como respaldo para archivos antiguos que traen RUT y nombre pero
+            // ninguna columna de correo — un correo inventado no sirve para
+            // contactar al alumno ni para que entre al portal, así que conviene
+            // que los archivos nuevos traigan la columna.
+            const emailRaw = s.email?.trim()
+                ? normalizeEmail(s.email)
+                : (rut ? rutToEmail(rut) : "");
+
+            if (!name || !emailRaw) {
+                errors.push({ record: label, error: "Falta el nombre, o el correo y el RUT (se necesita al menos uno de los dos)." });
+                continue;
+            }
+            if (s.email?.trim() && !isValidEmail(emailRaw)) {
+                errors.push({ record: label, error: `"${s.email.trim()}" no parece un correo válido.` });
+                continue;
+            }
+
+            const byEmail = await prisma.user.findUnique({
+                where: { email: emailRaw },
+                select: { id: true, rut: true },
+            });
+
             let userId: string;
-            if (existingUser) {
-                userId = existingUser.id;
+            if (byEmail) {
+                // Completa el RUT si la cuenta venía sin él; nunca lo sobrescribe.
+                if (rut && !byEmail.rut) {
+                    const rutTaken = await prisma.user.findUnique({ where: { rut }, select: { id: true } });
+                    if (!rutTaken) {
+                        await prisma.user.update({ where: { id: byEmail.id }, data: { rut } });
+                    }
+                }
+                userId = byEmail.id;
             } else {
+                if (rut) {
+                    const byRut = await prisma.user.findUnique({ where: { rut }, select: { email: true } });
+                    if (byRut) {
+                        errors.push({
+                            record: label,
+                            error: `El RUT ${rut} ya está registrado con el correo ${byRut.email}.`,
+                        });
+                        continue;
+                    }
+                }
                 const created = await prisma.user.create({
-                    data: { email, name, role: "STUDENT", password: "demo1234" },
+                    data: { email: emailRaw, name, rut, role: "STUDENT", password: "demo1234" },
                     select: { id: true },
                 });
                 userId = created.id;
@@ -72,7 +107,7 @@ export async function POST(
             }
         }
 
-        return NextResponse.json({ success: true, newUsers, newEnrollments, alreadyEnrolled });
+        return NextResponse.json({ success: true, newUsers, newEnrollments, alreadyEnrolled, errors });
     } catch (e) {
         console.error(e);
         return NextResponse.json({ success: false, error: "Error al importar alumnos" }, { status: 500 });

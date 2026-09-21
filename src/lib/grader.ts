@@ -33,16 +33,26 @@ export interface GradingContext {
     assessmentDescription: string | null;
     courseName: string;
     // 30-ago-2026: corrección holística — se sacó la lista de criterios
-    // (RubricItem[]) del contrato. La IA ya no recibe una lista de
-    // preguntas/criterios tipeada a mano: lee la pauta de corrección
-    // adjunta directamente (mismo mecanismo que el examen del estudiante,
-    // sin OCR) y devuelve un solo puntaje total + feedback general. Ver
-    // docs/grading-conventions-skill/SKILL.md §3/§4/§10.
+    // (RubricItem[]) del contrato como fuente de la corrección. La IA ya no
+    // recibe una lista de preguntas/criterios tipeada a mano para comparar:
+    // lee la pauta de corrección adjunta directamente (mismo mecanismo que
+    // el examen del estudiante, sin OCR) y devuelve un solo puntaje total +
+    // feedback general. Ver docs/grading-conventions-skill/SKILL.md §3/§4/§10.
     maxTotalScore: number;
     studentInput: StudentInput;
     pautaInput: PautaInput;
     passingPercentage?: number;
     aiConfig?: AIConfig | null;
+    // 09-sep-2026: lista canónica de preguntas (código + puntaje máximo),
+    // generada una sola vez al subir la pauta (ver src/lib/pautaStructure.ts
+    // y rubric/extract/route.ts) y editable por el profesor. No cambia CÓMO
+    // se corrige (sigue siendo un solo mensaje holístico, pauta+examen
+    // adjuntos) — solo se usa para pedirle a la IA que además reporte un
+    // desglose de puntaje por pregunta usando estos códigos exactos, para
+    // poder armar la tabla de resultados por alumno/pregunta. Si viene
+    // vacía o no viene, la corrección sigue funcionando igual, solo sin
+    // desglose (compatibilidad con evaluaciones sin estructura extraída).
+    criteria?: Array<{ id: string; name: string; maxScore: number }>;
 }
 
 export interface GradingResult {
@@ -66,6 +76,12 @@ export interface GradingResult {
     // la config de la evaluación cambie después.
     systemPromptUsed: string;
     userPromptUsed: string;
+    // 09-sep-2026: desglose de puntaje por pregunta, solo si ctx.criteria
+    // venía con datos — mapeado por nombre exacto contra ctx.criteria (no
+    // reemplaza puntaje_total, que sigue siendo la fuente de la nota; esto
+    // es información adicional para la tabla de resultados). Vacío si no
+    // había criteria o si la IA no devolvió el desglose.
+    questionScores: Array<{ criteriaId: string; score: number; comment: string }>;
 }
 
 function buildSystemPrompt(examType: ExamType): string {
@@ -114,6 +130,37 @@ function buildUserPrompt(ctx: GradingContext, examType: ExamType): string {
               ? "humanidades/ciencias sociales"
               : "general";
 
+    // 09-sep-2026: si la evaluación tiene una lista canónica de preguntas
+    // (ctx.criteria, ver GradingContext más arriba), se le pide a la IA que
+    // además del total reporte un desglose por pregunta usando EXACTAMENTE
+    // esos códigos — así el desglose de cada alumno usa las mismas columnas
+    // y se puede armar la tabla de resultados. Si no hay criteria, se pide
+    // solo el total, igual que antes del 09-sep-2026.
+    const hasCriteria = !!ctx.criteria && ctx.criteria.length > 0;
+    const criteriaListText = hasCriteria
+        ? ctx.criteria!.map((c) => `- "${c.name}" (puntaje máximo: ${c.maxScore})`).join("\n")
+        : "";
+
+    const breakdownSection = hasCriteria
+        ? `
+=== PREGUNTAS DE LA PAUTA (lista fija, no la cambies) ===
+Estas son las preguntas ya identificadas en la pauta, con su puntaje máximo. Úsalas tal cual para el desglose que pides el punto 5 de las instrucciones — no agregues, quites ni renombres preguntas:
+${criteriaListText}
+`
+        : "";
+
+    const breakdownInstruction = hasCriteria
+        ? `
+5. Además del total, da el puntaje que obtuvo el estudiante en cada una de las preguntas listadas arriba (deben sumar aproximadamente el total que reportas en "puntaje_total") y un comentario breve por pregunta.`
+        : "";
+
+    const breakdownContract = hasCriteria
+        ? `,
+  "puntajes_por_pregunta": [
+    { "nombre": "<código exacto de la pregunta, igual al de la lista de arriba>", "puntaje": <número entre 0 y el máximo de esa pregunta>, "comentario": "<feedback breve de esa pregunta>" }
+  ]`
+        : "";
+
     return `EVALUACIÓN: ${ctx.assessmentTitle}
 CURSO: ${ctx.courseName}
 TIPO DE PRUEBA: ${examTypeLabel}
@@ -122,23 +169,23 @@ PUNTAJE MÁXIMO TOTAL: ${ctx.maxTotalScore}
 
 === PAUTA DE CORRECCIÓN ===
 La pauta de corrección (con las preguntas, las respuestas esperadas y el puntaje de cada una) viene adjunta a este mensaje como archivo, junto con la respuesta del estudiante. Revísala directamente ahí — no hay una lista de criterios aparte.
-
+${breakdownSection}
 === RESPUESTA DEL ESTUDIANTE ===
 La respuesta del estudiante también viene adjunta a este mensaje (imagen o PDF del examen, manuscrito u otro). Léela directamente desde el archivo adjunto — no hay transcripción de texto por separado.
 
 === INSTRUCCIONES ===
 Evalúa la respuesta completa del estudiante comparándola contra la pauta adjunta:
 1. Revisa cada pregunta de la pauta y compárala con lo que respondió el estudiante, pregunta por pregunta.
-2. Da un solo puntaje total entre 0 y ${ctx.maxTotalScore} (pueden ser decimales) — internamente puedes sumar el puntaje de cada pregunta según la pauta, pero el resultado que entregas es un único total.
-3. Documenta tu razonamiento pregunta por pregunta en "razonamiento" (chain-of-thought), aunque el puntaje final que reportes sea uno solo.
-4. Da retroalimentación general específica y constructiva para el estudiante.
+2. Da un solo puntaje total entre 0 y ${ctx.maxTotalScore} (pueden ser decimales) — internamente puedes sumar el puntaje de cada pregunta según la pauta, pero el resultado que entregas en "puntaje_total" es un único total.
+3. Documenta tu razonamiento pregunta por pregunta en "razonamiento" (chain-of-thought), aunque el puntaje final que reportes en "puntaje_total" sea uno solo.
+4. Da retroalimentación general específica y constructiva para el estudiante.${breakdownInstruction}
 
 Responde ÚNICAMENTE con un objeto JSON válido con esta estructura exacta:
 {
   "puntaje_total": <número entre 0 y ${ctx.maxTotalScore}>,
   "razonamiento": "<análisis pregunta por pregunta, paso a paso, contra la pauta>",
   "retroalimentacion_general": "<comentario global sobre el desempeño del estudiante>",
-  "confianza": <número entre 0 y 1 indicando tu confianza en la evaluación>
+  "confianza": <número entre 0 y 1 indicando tu confianza en la evaluación>${breakdownContract}
 }`;
 }
 
@@ -147,6 +194,11 @@ interface ClaudeGradingResponse {
     razonamiento: string;
     retroalimentacion_general: string;
     confianza: number;
+    // 09-sep-2026: solo viene cuando GradingContext.criteria no estaba vacío
+    // (ver buildUserPrompt) — la IA reporta estos "nombre" usando los mismos
+    // códigos que se le pasaron, se mapean de vuelta a criteriaId en
+    // gradeSubmission() más abajo.
+    puntajes_por_pregunta?: Array<{ nombre: string; puntaje: number; comentario?: string }>;
 }
 
 export const AVAILABLE_MODELS = [
@@ -196,6 +248,15 @@ export async function gradeSubmission(
     // con tsc --strict real, no solo el chequeo de sintaxis). Ver también
     // el bug de narrowing de isImageFile en page.tsx — misma familia de
     // problema (TS no infiere lo que "debería" sin ayuda explícita).
+    // 09-sep-2026: cache_control ephemeral en el bloque de la pauta — el
+    // mismo archivo se reenvía en cada corrección de la evaluación (una
+    // pauta, muchos alumnos, sobre todo en "Calificar todos"/grade-all, que
+    // reutiliza este mismo pautaInput en un loop). Con el breakpoint de
+    // cache, Anthropic cobra a precio reducido (~10%) las veces que ese
+    // mismo prefijo se reenvía dentro de la ventana de cache (por defecto
+    // 5 min), sin cambiar qué lee el modelo ni la precisión — sigue siendo
+    // el archivo completo, sin OCR. No sirve de nada cachear el examBlock
+    // (cambia en cada llamada, un examen por alumno).
     const pautaBlock: Anthropic.ContentBlockParam =
         ctx.pautaInput.kind === "image"
             ? {
@@ -205,6 +266,7 @@ export async function gradeSubmission(
                       media_type: ctx.pautaInput.mediaType,
                       data: ctx.pautaInput.data,
                   },
+                  cache_control: { type: "ephemeral" },
               }
             : {
                   type: "document",
@@ -213,6 +275,7 @@ export async function gradeSubmission(
                       media_type: "application/pdf",
                       data: ctx.pautaInput.data,
                   },
+                  cache_control: { type: "ephemeral" },
               };
 
     const examBlock: Anthropic.ContentBlockParam =
@@ -266,6 +329,28 @@ export async function gradeSubmission(
     const nota = percentageToGrade(porcentaje, passingPercentage);
     const executionTimeMs = Date.now() - startTime;
 
+    // 09-sep-2026: mapea el desglose que devolvió la IA (por nombre) contra
+    // ctx.criteria (la lista canónica que se le pasó en el prompt) para
+    // obtener el criteriaId real. Si no venía ctx.criteria, o la IA no
+    // devolvió puntajes_por_pregunta, o algún nombre no calza (no debería
+    // pasar porque se le pidió que usara los códigos tal cual, pero un LLM
+    // puede desviarse), esa pregunta simplemente no queda con desglose —
+    // no bloquea la corrección, puntaje_total sigue siendo la fuente de la
+    // nota.
+    const normalize = (n: string) => n.trim().toLowerCase();
+    const scoresByName = new Map(
+        (parsed.puntajes_por_pregunta ?? []).map((p) => [normalize(p.nombre ?? ""), p]),
+    );
+    const questionScores = (ctx.criteria ?? []).flatMap((c) => {
+        const match = scoresByName.get(normalize(c.name));
+        if (!match) return [];
+        return [{
+            criteriaId: c.id,
+            score: Math.max(0, Math.min(c.maxScore, Number(match.puntaje) || 0)),
+            comment: match.comentario?.trim() ?? "",
+        }];
+    });
+
     return {
         totalScore,
         maxScore,
@@ -281,5 +366,6 @@ export async function gradeSubmission(
         executionTimeMs,
         systemPromptUsed: systemPrompt,
         userPromptUsed: finalUserPrompt,
+        questionScores,
     };
 }

@@ -7,6 +7,12 @@ export async function checkCorrectionLimit(professorId: string): Promise<{
     remaining: number | null;
     maxTokensPerCorrection: number | null;
 }> {
+    // 10-sep-2026: STAGE=dev — sin límite de correcciones IA ni de tokens
+    // por corrección, sin importar el rol de quien esté corrigiendo.
+    if (process.env.STAGE === "dev") {
+        return { allowed: true, used: 0, limit: null, remaining: null, maxTokensPerCorrection: null };
+    }
+
     const professor = await prisma.user.findUnique({
         where: { id: professorId },
         select: { correctionLimit: true, maxTokensPerCorrection: true },

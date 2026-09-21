@@ -18,7 +18,8 @@ function pctClass(pct: number) {
 export default async function StudentFeedbackPage({ params }: { params: Promise<{ submissionId: string }> }) {
     const { submissionId } = await params;
     const session = await getSession();
-    if (!session || session.role !== "STUDENT") redirect("/login");
+    // 10-sep-2026: el ADMIN también puede entrar al portal del estudiante.
+    if (!session || (session.role !== "STUDENT" && session.role !== "ADMIN")) redirect("/login");
 
     const submission = await prisma.submission.findUnique({
         where: { id: submissionId },
@@ -38,7 +39,10 @@ export default async function StudentFeedbackPage({ params }: { params: Promise<
     });
 
     if (!submission) notFound();
-    if (submission.studentId !== session.id) redirect("/student");
+    // El ADMIN puede ver la retroalimentación de cualquier entrega (para
+    // probar el flujo o revisar el resultado de cualquier alumno); un
+    // STUDENT solo puede ver la suya.
+    if (session.role === "STUDENT" && submission.studentId !== session.id) redirect("/student");
     if (!submission.grading || submission.grading.status !== "PUBLISHED") redirect("/student");
 
     const grading = submission.grading;

@@ -23,6 +23,7 @@ export async function POST(
             where: { id },
             include: {
                 course: { select: { name: true, professorId: true } },
+                rubricCriteria: true,
             },
         });
 
@@ -137,6 +138,7 @@ export async function POST(
                 pautaInput,
                 passingPercentage,
                 aiConfig,
+                criteria: assessment.rubricCriteria.map((c) => ({ id: c.id, name: c.name, maxScore: Number(c.maxScore) })),
             },
             routing,
         );
@@ -165,10 +167,24 @@ export async function POST(
                     },
                 });
 
-                // Limpia cualquier GradingDetail de una corrección anterior por
-                // criterio (schema legado, previo a la corrección holística) —
-                // una re-corrección holística no debe dejar detalles viejos.
+                // 09-sep-2026: se vuelve a poblar GradingDetail, pero ahora como
+                // desglose informativo de una corrección que sigue siendo
+                // holística (result.questionScores, ver grader.ts) — no como
+                // la fuente de la nota (esa sigue siendo aiTotalScore). Se
+                // borran los detalles de la corrección anterior de esta
+                // entrega antes de crear los nuevos (misma entrega
+                // re-calificada, o cambiaron los criterios de la evaluación).
                 await tx.gradingDetail.deleteMany({ where: { gradingId: grading.id } });
+                if (result.questionScores.length > 0) {
+                    await tx.gradingDetail.createMany({
+                        data: result.questionScores.map((qs) => ({
+                            gradingId: grading.id,
+                            rubricCriteriaId: qs.criteriaId,
+                            aiScore: qs.score,
+                            aiFeedback: qs.comment,
+                        })),
+                    });
+                }
 
                 // Trace del Router: decisión a nivel de la entrega completa.
                 await tx.evaluationTrace.create({
@@ -217,6 +233,17 @@ export async function POST(
                         promptTokens: result.promptTokens,
                         completionTokens: result.completionTokens,
                         executionTimeMs,
+                        // 09-sep-2026: snapshot del desglose por pregunta de ESTA
+                        // versión puntual (independiente de GradingDetail, que
+                        // refleja la corrección vigente) — mismo patrón que ya
+                        // usaba el sistema por criterio antes del 30-ago-2026.
+                        details: result.questionScores.length > 0 ? {
+                            create: result.questionScores.map((qs) => ({
+                                rubricCriteriaId: qs.criteriaId,
+                                score: qs.score,
+                                feedback: qs.comment,
+                            })),
+                        } : undefined,
                     },
                 });
             });

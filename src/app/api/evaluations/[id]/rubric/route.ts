@@ -36,6 +36,9 @@ export async function PUT(
             );
         }
 
+        // El puntaje máximo de la evaluación se deriva de la pauta: suma de los criterios.
+        const maxTotalScore = criterios.reduce((sum, c) => sum + Number(c.maxScore), 0);
+
         // Reemplaza todos los criterios de la evaluación en una transacción
         await prisma.$transaction([
             prisma.rubricCriteria.deleteMany({ where: { assessmentId: id } }),
@@ -48,6 +51,7 @@ export async function PUT(
                     referenceAnswer: c.referenceAnswer ?? null,
                 })),
             }),
+            prisma.assessment.update({ where: { id }, data: { maxTotalScore } }),
         ]);
 
         const updated = await prisma.assessment.findUnique({

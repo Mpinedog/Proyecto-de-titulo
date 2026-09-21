@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Camera, FileUp, Upload, Trash2, ScanLine, Save, Plus, Pencil, X, Check } from "lucide-react";
 import { Card, Button } from "@/components/common";
 
@@ -16,6 +16,12 @@ type Evaluation = {
     title: string;
 };
 
+type Student = {
+    id: string;
+    name: string;
+    email: string;
+};
+
 type UploadStatus = "pending" | "processing" | "done" | "error";
 
 type UploadItem = {
@@ -24,6 +30,9 @@ type UploadItem = {
     previewUrl: string;
     status: UploadStatus;
     uploadedUrl: string | null;
+    // 10-sep-2026: el alumno ahora se elige explícitamente (antes se adivinaba
+    // desde el nombre del archivo, ver nota en saveResults).
+    studentId: string | null;
     errorMessage?: string;
 };
 
@@ -31,35 +40,6 @@ type ApiResult<T = unknown> = {
     success: boolean;
     error?: string;
 } & T;
-
-function toTitleCase(value: string): string {
-    return value
-        .toLowerCase()
-        .split(" ")
-        .filter(Boolean)
-        .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-        .join(" ");
-}
-
-function parseStudentFromFileName(fileName: string): { apellido: string; nombre: string } {
-    const rawName = fileName.replace(/\.[^/.]+$/, "");
-    const tokens = rawName
-        .split(/[\s_-]+/)
-        .map((part) => part.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑ]/g, ""))
-        .filter(Boolean);
-
-    if (tokens.length >= 2) {
-        return {
-            apellido: toTitleCase(tokens[0]),
-            nombre: toTitleCase(tokens.slice(1).join(" ")),
-        };
-    }
-
-    return {
-        apellido: toTitleCase(tokens[0] ?? "SinApellido"),
-        nombre: "SinNombre",
-    };
-}
 
 async function parseJsonSafe<T>(response: Response): Promise<ApiResult<T>> {
     const rawText = await response.text();
@@ -148,21 +128,40 @@ export default function NuevoEscaneoPage() {
     // 28-ago-2026: sin OCR, para saber si conviene calificar automático al
     // guardar necesitamos saber si la evaluación ya tiene pauta configurada.
     const [hasRubric, setHasRubric] = useState(false);
+    const [students, setStudents] = useState<Student[]>([]);
     useEffect(() => {
-        if (!selectedEvaluationId) { setHasRubric(false); return; }
+        if (!selectedEvaluationId) { setHasRubric(false); setStudents([]); return; }
         fetch(`/api/evaluations/${selectedEvaluationId}`)
             .then((r) => r.json())
-            .then((d: { success: boolean; evaluation?: { rubricCriteria?: unknown[] } }) => {
-                setHasRubric(!!d.success && (d.evaluation?.rubricCriteria?.length ?? 0) > 0);
+            .then((d: {
+                success: boolean;
+                evaluation?: {
+                    rubricFileUrl?: string | null;
+                    course?: { enrollments?: Array<{ student: Student }> };
+                };
+            }) => {
+                // 10-sep-2026: se mira `rubricFileUrl` (la pauta), no
+                // `rubricCriteria` (el desglose por pregunta, opcional) — es lo
+                // único que exige /api/evaluations/[id]/grade.
+                setHasRubric(!!d.success && !!d.evaluation?.rubricFileUrl);
+                setStudents((d.evaluation?.course?.enrollments ?? []).map((e) => e.student));
             })
-            .catch(() => setHasRubric(false));
+            .catch(() => { setHasRubric(false); setStudents([]); });
     }, [selectedEvaluationId]);
 
+    // Al cambiar de evaluación cambia la lista de alumnos matriculados, así que
+    // las asignaciones previas dejan de ser válidas.
+    useEffect(() => {
+        setUploadItems((previous) => previous.map((item) => ({ ...item, studentId: null })));
+    }, [selectedEvaluationId]);
+
+    const uploadItemsRef = useRef<UploadItem[]>([]);
+    uploadItemsRef.current = uploadItems;
     useEffect(() => {
         return () => {
-            uploadItems.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+            uploadItemsRef.current.forEach((item) => URL.revokeObjectURL(item.previewUrl));
         };
-    }, [uploadItems]);
+    }, []);
 
     const processedCount = useMemo(
         () => uploadItems.filter((item) => item.status === "done").length,
@@ -287,11 +286,18 @@ export default function NuevoEscaneoPage() {
             previewUrl: URL.createObjectURL(file),
             status: "pending",
             uploadedUrl: null,
+            studentId: null,
         }));
 
         setUploadItems((previous) => [...previous, ...nextItems]);
         setMethod("file");
         event.target.value = "";
+    };
+
+    const assignStudent = (id: string, studentId: string) => {
+        setUploadItems((previous) =>
+            previous.map((item) => item.id === id ? { ...item, studentId: studentId || null } : item),
+        );
     };
 
     const removeItem = (id: string) => {
@@ -350,19 +356,28 @@ export default function NuevoEscaneoPage() {
     const saveResults = async () => {
         if (!selectedEvaluationId) { alert("Selecciona una evaluación antes de guardar."); return; }
 
-        const records = uploadItems
-            .filter((item) => item.status === "done" && item.uploadedUrl)
-            .map((item) => {
-                const student = parseStudentFromFileName(item.file.name);
-                return {
-                    apellido: student.apellido,
-                    nombre: student.nombre,
-                    fileName: item.uploadedUrl as string,
-                    textoExtraido: "",
-                };
-            });
+        // 10-sep-2026: antes el alumno se adivinaba con parseStudentFromFileName
+        // desde el nombre del archivo y el backend creaba al alumno si no
+        // existía — un archivo "CamScanner 09-10-2026.pdf" terminaba guardado
+        // bajo un alumno fantasma y la pantalla decía "guardado correctamente".
+        // Ahora el alumno se elige a mano, igual que en "Ingresar Exámenes".
+        const uploaded = uploadItems.filter((item) => item.status === "done" && item.uploadedUrl);
+        if (uploaded.length === 0) { alert("No hay archivos subidos para guardar."); return; }
 
-        if (records.length === 0) { alert("No hay archivos subidos para guardar."); return; }
+        const sinAlumno = uploaded.filter((item) => !item.studentId);
+        if (sinAlumno.length > 0) {
+            alert(
+                `Asigna un alumno a ${sinAlumno.length} archivo${sinAlumno.length !== 1 ? "s" : ""} antes de guardar:\n` +
+                sinAlumno.map((item) => `• ${item.file.name}`).join("\n"),
+            );
+            return;
+        }
+
+        const records = uploaded.map((item) => ({
+            studentId: item.studentId as string,
+            fileName: item.uploadedUrl as string,
+            textoExtraido: "",
+        }));
 
         setIsSaving(true);
 
@@ -373,7 +388,11 @@ export default function NuevoEscaneoPage() {
                 body: JSON.stringify({ assessmentId: selectedEvaluationId, records }),
             });
 
-            const result = await parseJsonSafe<{ saved?: number; results?: Array<{ studentId: string; submissionId: string }> }>(response);
+            const result = await parseJsonSafe<{
+                saved?: number;
+                results?: Array<{ studentId: string; submissionId: string }>;
+                errors?: Array<{ record: string; error: string }>;
+            }>(response);
             if (!result.success) throw new Error(result.error ?? "No se pudieron guardar los resultados");
 
             // Corrección automática, igual que en "Ingresar Exámenes": solo si
@@ -397,8 +416,12 @@ export default function NuevoEscaneoPage() {
 
             const summary = hasRubric
                 ? `\n${gradedCount}/${result.saved} calificados automáticamente con IA.`
-                : "\n(Esta evaluación no tiene pauta configurada — no se calificaron automáticamente.)";
-            alert(`Se guardaron ${result.saved} resultados correctamente.${summary}`);
+                : "\n(Esta evaluación no tiene pauta subida — no se calificaron automáticamente.)";
+            const rechazados = (result.errors ?? []).length > 0
+                ? `\n\nNo se guardaron ${result.errors!.length}:\n` +
+                  result.errors!.map((e) => `• ${e.record}: ${e.error}`).join("\n")
+                : "";
+            alert(`Se guardaron ${result.saved} resultados correctamente.${summary}${rechazados}`);
         } catch (error) {
             alert(error instanceof Error ? error.message : "Error al guardar resultados");
         } finally {
@@ -622,7 +645,7 @@ export default function NuevoEscaneoPage() {
 
                         {!hasRubric && selectedEvaluationId && (
                             <div className="alert alert-warning py-2 small mt-3 mb-0">
-                                Esta evaluación no tiene pauta/rúbrica configurada — las fotos se van a subir pero no se van a calificar automáticamente.
+                                Esta evaluación no tiene pauta subida — las fotos se van a subir pero no se van a calificar automáticamente.
                             </div>
                         )}
 
@@ -650,13 +673,14 @@ export default function NuevoEscaneoPage() {
                                     <tr>
                                         <th>Archivo</th>
                                         <th>Vista</th>
+                                        <th>Alumno</th>
                                         <th>Estado</th>
                                         <th className="text-end">Acción</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {uploadItems.length === 0 && (
-                                        <tr><td colSpan={4} className="text-secondary">No hay fotos cargadas.</td></tr>
+                                        <tr><td colSpan={5} className="text-secondary">No hay fotos cargadas.</td></tr>
                                     )}
                                     {uploadItems.map((item) => (
                                         <tr key={item.id}>
@@ -666,6 +690,23 @@ export default function NuevoEscaneoPage() {
                                             </td>
                                             <td>
                                                 <img src={item.previewUrl} alt={item.file.name} width={48} height={48} className="rounded object-fit-cover" />
+                                            </td>
+                                            <td>
+                                                <select
+                                                    className={`form-select form-select-sm ${item.studentId ? "" : "border-danger"}`}
+                                                    value={item.studentId ?? ""}
+                                                    onChange={(e) => assignStudent(item.id, e.target.value)}
+                                                    aria-label={`Alumno para ${item.file.name}`}
+                                                    disabled={students.length === 0}
+                                                >
+                                                    <option value="">— Sin asignar —</option>
+                                                    {students.map((s) => (
+                                                        <option key={s.id} value={s.id}>{s.name}</option>
+                                                    ))}
+                                                </select>
+                                                {students.length === 0 && selectedEvaluationId && (
+                                                    <div className="text-danger small mt-1">Este curso no tiene alumnos matriculados.</div>
+                                                )}
                                             </td>
                                             <td>
                                                 {item.status === "pending"    && <span className="badge text-bg-secondary">Pendiente</span>}

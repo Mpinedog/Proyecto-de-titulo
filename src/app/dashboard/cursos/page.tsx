@@ -2,15 +2,19 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { BookOpen, FileText, Users, Plus, Pencil, Trash2 } from "lucide-react";
-import { Card, Button, Modal } from "@/components/common";
+import { Card, Button, Modal, PageHeader, EmptyState } from "@/components/common";
 
 type Course = {
     id: string;
     name: string;
+    code?: string | null;
+    semester?: string | null;
     createdAt: string;
+    // Ojo: son los nombres que devuelve /api/courses (modelos Assessment y
+    // Enrollment), no "evaluations"/"records".
     _count: {
-        evaluations: number;
-        records: number;
+        assessments: number;
+        enrollments: number;
     };
 };
 
@@ -24,8 +28,6 @@ export default function CursosPage() {
     const [isSaving, setIsSaving] = useState(false);
     const [isDeleting, setIsDeleting] = useState<string | null>(null);
 
-    useEffect(() => { void loadCourses(); }, []);
-
     async function loadCourses() {
         setLoading(true);
         const res = await fetch("/api/courses");
@@ -33,6 +35,13 @@ export default function CursosPage() {
         if (data.success) setCourses(data.courses as Course[]);
         setLoading(false);
     }
+
+    // 21-sep-2026: reordenado para que loadCourses quede declarada antes de
+    // este efecto (eslint react-hooks/immutability — "accessed before
+    // declared"), y se difiere la invocación a un microtask para que
+    // setLoading(true) no corra sincrónicamente dentro del efecto (mismo
+    // motivo que en admin/usuarios/page.tsx).
+    useEffect(() => { void Promise.resolve().then(loadCourses); }, []);
 
     function openCreate() {
         setEditingCourse(null);
@@ -106,15 +115,16 @@ export default function CursosPage() {
 
     return (
         <div className="container-fluid px-0">
-            <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
-                <div>
-                    <h1 className="h2 fw-bold mb-1">Cursos</h1>
-                    <p className="text-secondary mb-0">Gestiona los cursos y accede a sus evaluaciones.</p>
-                </div>
-                <Button type="button" onClick={openCreate} icon={<Plus size={16} />}>
-                    Nuevo curso
-                </Button>
-            </div>
+            <PageHeader
+                eyebrow="Gestión académica"
+                title="Cursos"
+                subtitle="Administra tus cursos y accede a sus evaluaciones."
+                actions={
+                    <Button type="button" size="sm" onClick={openCreate} icon={<Plus size={15} />}>
+                        Nuevo curso
+                    </Button>
+                }
+            />
 
             {loading ? (
                 <div className="d-flex justify-content-center py-5">
@@ -123,43 +133,56 @@ export default function CursosPage() {
                     </div>
                 </div>
             ) : courses.length === 0 ? (
-                <Card className="border-0" hover={false}>
-                    <p className="text-secondary text-center mb-0">
-                        No hay cursos registrados. Crea el primero con el botón &ldquo;Nuevo curso&rdquo;.
-                    </p>
-                </Card>
+                <div className="app-panel">
+                    <EmptyState
+                        icon={<BookOpen size={22} />}
+                        title="No hay cursos registrados"
+                        description="Crea tu primer curso para matricular estudiantes y empezar a corregir evaluaciones."
+                        action={
+                            <Button type="button" size="sm" onClick={openCreate} icon={<Plus size={15} />}>
+                                Nuevo curso
+                            </Button>
+                        }
+                    />
+                </div>
             ) : (
                 <div className="row g-3">
                     {courses.map((course) => (
                         <div key={course.id} className="col-12 col-md-6 col-xl-4">
-                            <Card className="border-0">
+                            <Card className="border-0 app-card-link">
                                 <div className="d-flex align-items-start gap-3">
-                                    <div className="p-2 rounded-3 bg-primary-subtle text-primary flex-shrink-0 mt-1">
-                                        <BookOpen size={20} />
-                                    </div>
+                                    <span className="app-metric-icon flex-shrink-0">
+                                        <BookOpen size={18} />
+                                    </span>
 
                                     <div className="flex-grow-1 overflow-hidden">
                                         <Link
                                             href={`/dashboard/cursos/${course.id}`}
-                                            className="text-decoration-none"
+                                            className="text-decoration-none stretched-link"
                                         >
-                                            <h3 className="h5 fw-semibold mb-1 text-body text-truncate">
+                                            <h3 className="h6 fw-semibold mb-1 text-dark text-truncate">
                                                 {course.name}
                                             </h3>
                                         </Link>
+                                        <p className="small text-secondary font-monospace mb-2 text-truncate">
+                                            {course.code ?? "—"}
+                                            {course.semester ? ` · ${course.semester}` : ""}
+                                        </p>
                                         <div className="d-flex gap-3 text-secondary small">
-                                            <span>
-                                                <FileText size={13} className="me-1" />
-                                                {course._count.evaluations} evaluaciones
+                                            <span className="d-inline-flex align-items-center gap-1">
+                                                <FileText size={13} />
+                                                <strong className="text-dark app-num">{course._count.assessments}</strong> evaluaciones
                                             </span>
-                                            <span>
-                                                <Users size={13} className="me-1" />
-                                                {course._count.records} registros
+                                            <span className="d-inline-flex align-items-center gap-1">
+                                                <Users size={13} />
+                                                <strong className="text-dark app-num">{course._count.enrollments}</strong> estudiantes
                                             </span>
                                         </div>
                                     </div>
 
-                                    <div className="d-flex gap-1 flex-shrink-0">
+                                    {/* position-relative deja estos botones por
+                                        encima del stretched-link de la tarjeta */}
+                                    <div className="d-flex gap-1 flex-shrink-0 position-relative">
                                         <button
                                             type="button"
                                             className="btn btn-sm btn-outline-secondary"

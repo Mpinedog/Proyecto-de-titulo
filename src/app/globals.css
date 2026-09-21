@@ -1,142 +1,1663 @@
-:root {
-  --app-surface: #ffffff;
-  --app-primary: #5f8bff;
-  --app-border: #e7ecf5;
+/* ============================================================================
+   ExamAI — Sistema de diseño
+   ----------------------------------------------------------------------------
+   Este archivo se importa DESPUÉS de bootstrap.min.css (ver src/app/layout.tsx),
+   así que todo lo que hay acá sobreescribe a Bootstrap.
+
+   Estrategia:
+   1. Tokens propios en :root (colores, radios, sombras, tipografía).
+   2. Re-mapeo de las variables --bs-* de Bootstrap 5.3 a esos tokens, para que
+      TODAS las pantallas hereden la paleta nueva sin tocar su markup.
+   3. Pulido de los componentes que la app realmente usa (botones, cards,
+      tablas, badges, formularios, tabs, accordion, alerts, modales).
+   4. Clases propias del shell (.app-*) y utilidades puntuales por pantalla.
+
+   Tailwind v4 está activo con prefijo `tw:` y SIN preflight, así que sus
+   utilidades son puramente aditivas y no chocan con las de Bootstrap
+   (`tw:p-4` es Tailwind, `p-4` sigue siendo Bootstrap).
+   ========================================================================== */
+
+@import "tailwindcss/theme.css" prefix(tw);
+@import "tailwindcss/utilities.css" prefix(tw);
+
+@source "../";
+
+/* Tokens expuestos también a Tailwind (tw:text-brand-500, tw:bg-surface, ...) */
+@theme {
+  --color-brand-50: #eef1ff;
+  --color-brand-100: #e0e5ff;
+  --color-brand-200: #c7cffe;
+  --color-brand-300: #a5b0fc;
+  --color-brand-400: #818cf8;
+  --color-brand-500: #4f46e5;
+  --color-brand-600: #4338ca;
+  --color-brand-700: #3730a3;
+  --color-brand-900: #1e1b4b;
+
+  --color-ink-900: #0b1220;
+  --color-ink-800: #16202f;
+  --color-ink-700: #29354a;
+  --color-ink-600: #475467;
+  --color-ink-500: #667085;
+  --color-ink-400: #98a2b3;
+
+  --color-surface: #ffffff;
+  --color-surface-2: #f7f8fa;
+  --color-surface-3: #f1f3f7;
+  --color-line: #e4e7ec;
+
+  --radius-card: 12px;
+  --radius-control: 8px;
 }
+
+/* ==========================================================================
+   1. Tokens
+   ========================================================================== */
+
+:root {
+  /* Marca */
+  --ex-brand-50: #eef1ff;
+  --ex-brand-100: #e0e5ff;
+  --ex-brand-200: #c7cffe;
+  --ex-brand-300: #a5b0fc;
+  --ex-brand-500: #4f46e5;
+  --ex-brand-600: #4338ca;
+  --ex-brand-700: #3730a3;
+  --ex-brand-900: #1e1b4b;
+  --ex-brand-rgb: 79, 70, 229;
+
+  /* Texto / neutros */
+  --ex-ink-900: #0b1220;
+  --ex-ink-800: #16202f;
+  --ex-ink-700: #29354a;
+  --ex-ink-600: #475467;
+  --ex-ink-500: #667085;
+  --ex-ink-400: #98a2b3;
+
+  /* Superficies y líneas */
+  --ex-surface: #ffffff;
+  --ex-surface-2: #f7f8fa;
+  --ex-surface-3: #f1f3f7;
+  --ex-line: #e4e7ec;
+  --ex-line-strong: #d0d5dd;
+
+  /* Semánticos: 700 = texto/relleno fuerte, 50 = fondo suave, 200 = borde suave */
+  --ex-success-700: #047857;
+  --ex-success-600: #059669;
+  --ex-success-200: #a7f3d0;
+  --ex-success-50: #ecfdf5;
+  --ex-success-rgb: 4, 120, 87;
+
+  --ex-warning-700: #b45309;
+  --ex-warning-600: #d97706;
+  --ex-warning-200: #fde68a;
+  --ex-warning-50: #fffbeb;
+  --ex-warning-rgb: 180, 83, 9;
+
+  --ex-danger-700: #b42318;
+  --ex-danger-600: #d92d20;
+  --ex-danger-200: #fecdca;
+  --ex-danger-50: #fef3f2;
+  --ex-danger-rgb: 180, 35, 24;
+
+  --ex-info-700: #0e7490;
+  --ex-info-600: #0891b2;
+  --ex-info-200: #a5f3fc;
+  --ex-info-50: #ecfeff;
+  --ex-info-rgb: 14, 116, 144;
+
+  /* Radios */
+  --ex-radius-xs: 6px;
+  --ex-radius-sm: 8px;
+  --ex-radius: 10px;
+  --ex-radius-lg: 14px;
+  --ex-radius-xl: 18px;
+
+  /* Sombras */
+  --ex-shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --ex-shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.06), 0 1px 2px rgba(16, 24, 40, 0.04);
+  --ex-shadow-md: 0 4px 10px -2px rgba(16, 24, 40, 0.08), 0 2px 4px -2px rgba(16, 24, 40, 0.04);
+  --ex-shadow-lg: 0 14px 26px -6px rgba(16, 24, 40, 0.12), 0 6px 10px -6px rgba(16, 24, 40, 0.05);
+  --ex-ring: 0 0 0 3px rgba(79, 70, 229, 0.18);
+
+  /* Medidas del shell */
+  --ex-sidebar-w: 264px;
+  --ex-topbar-h: 60px;
+
+  /* Compatibilidad con clases antiguas */
+  --app-surface: var(--ex-surface);
+  --app-primary: var(--ex-brand-500);
+  --app-border: var(--ex-line);
+}
+
+/* ==========================================================================
+   2. Re-mapeo de Bootstrap 5.3
+   ========================================================================== */
+
+:root,
+[data-bs-theme="light"] {
+  --bs-body-bg: var(--ex-surface-2);
+  --bs-body-color: var(--ex-ink-700);
+  --bs-body-color-rgb: 41, 53, 74;
+  --bs-body-font-size: 0.9375rem;
+  --bs-body-line-height: 1.55;
+
+  --bs-emphasis-color: var(--ex-ink-900);
+  --bs-secondary-color: var(--ex-ink-500);
+  --bs-secondary-bg: var(--ex-surface-3);
+  --bs-tertiary-color: var(--ex-ink-400);
+  --bs-tertiary-bg: var(--ex-surface-2);
+
+  --bs-border-color: var(--ex-line);
+  --bs-border-color-translucent: var(--ex-line);
+  --bs-border-radius: var(--ex-radius);
+  --bs-border-radius-sm: var(--ex-radius-xs);
+  --bs-border-radius-lg: var(--ex-radius-lg);
+  --bs-border-radius-xl: var(--ex-radius-xl);
+
+  --bs-primary: var(--ex-brand-500);
+  --bs-primary-rgb: var(--ex-brand-rgb);
+  --bs-primary-bg-subtle: var(--ex-brand-50);
+  --bs-primary-border-subtle: var(--ex-brand-200);
+  --bs-primary-text-emphasis: var(--ex-brand-700);
+
+  --bs-secondary: var(--ex-ink-500);
+  --bs-secondary-rgb: 102, 112, 133;
+  --bs-secondary-bg-subtle: var(--ex-surface-3);
+  --bs-secondary-border-subtle: var(--ex-line);
+  --bs-secondary-text-emphasis: var(--ex-ink-600);
+
+  --bs-success: var(--ex-success-700);
+  --bs-success-rgb: var(--ex-success-rgb);
+  --bs-success-bg-subtle: var(--ex-success-50);
+  --bs-success-border-subtle: var(--ex-success-200);
+  --bs-success-text-emphasis: var(--ex-success-700);
+
+  --bs-warning: var(--ex-warning-700);
+  --bs-warning-rgb: var(--ex-warning-rgb);
+  --bs-warning-bg-subtle: var(--ex-warning-50);
+  --bs-warning-border-subtle: var(--ex-warning-200);
+  --bs-warning-text-emphasis: var(--ex-warning-700);
+
+  --bs-danger: var(--ex-danger-700);
+  --bs-danger-rgb: var(--ex-danger-rgb);
+  --bs-danger-bg-subtle: var(--ex-danger-50);
+  --bs-danger-border-subtle: var(--ex-danger-200);
+  --bs-danger-text-emphasis: var(--ex-danger-700);
+
+  --bs-info: var(--ex-info-700);
+  --bs-info-rgb: var(--ex-info-rgb);
+  --bs-info-bg-subtle: var(--ex-info-50);
+  --bs-info-border-subtle: var(--ex-info-200);
+  --bs-info-text-emphasis: var(--ex-info-700);
+
+  --bs-light: var(--ex-surface-2);
+  --bs-light-rgb: 247, 248, 250;
+  --bs-dark: var(--ex-ink-900);
+  --bs-dark-rgb: 11, 18, 32;
+
+  --bs-link-color: var(--ex-brand-600);
+  --bs-link-color-rgb: 67, 56, 202;
+  --bs-link-hover-color: var(--ex-brand-700);
+  --bs-link-hover-color-rgb: 55, 48, 163;
+
+  --bs-heading-color: var(--ex-ink-900);
+  --bs-code-color: var(--ex-brand-700);
+  --bs-highlight-bg: #fef7c3;
+  --bs-focus-ring-color: rgba(79, 70, 229, 0.2);
+  --bs-focus-ring-width: 3px;
+}
+
+/* ==========================================================================
+   3. Base
+   ========================================================================== */
 
 html,
 body {
   min-height: 100%;
 }
 
-.app-body {
-  background: linear-gradient(180deg, #f8fbff 0%, #f4f6fb 100%);
-  color: #1f2937;
-  font-family: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+html {
+  -webkit-text-size-adjust: 100%;
 }
+
+.app-body {
+  background: var(--ex-surface-2);
+  color: var(--ex-ink-700);
+  font-family: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-feature-settings: "cv11";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+.h1,
+.h2,
+.h3,
+.h4,
+.h5,
+.h6 {
+  color: var(--ex-ink-900);
+  letter-spacing: -0.014em;
+}
+
+h1,
+.h1 {
+  letter-spacing: -0.022em;
+}
+
+h2,
+.h2 {
+  letter-spacing: -0.019em;
+}
+
+.text-secondary {
+  color: var(--ex-ink-500) !important;
+}
+
+.text-muted {
+  color: var(--ex-ink-400) !important;
+}
+
+.text-dark {
+  color: var(--ex-ink-900) !important;
+}
+
+small,
+.small {
+  font-size: 0.8125rem;
+}
+
+code,
+kbd,
+pre,
+samp,
+.font-monospace {
+  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+code {
+  background: var(--ex-surface-3);
+  padding: 0.1rem 0.35rem;
+  border-radius: var(--ex-radius-xs);
+  font-size: 0.85em;
+}
+
+hr {
+  border-color: var(--ex-line);
+  opacity: 1;
+}
+
+::selection {
+  background: var(--ex-brand-100);
+  color: var(--ex-brand-900);
+}
+
+/* Foco visible y consistente en toda la app */
+a:focus-visible,
+button:focus-visible,
+.btn:focus-visible,
+[role="button"]:focus-visible,
+.form-control:focus-visible,
+.form-select:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--ex-brand-500);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+/* Scrollbars discretas */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ex-line-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--ex-line-strong);
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--ex-ink-400);
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+/* ==========================================================================
+   4. Botones
+   ========================================================================== */
+
+.btn {
+  --bs-btn-padding-y: 0.5rem;
+  --bs-btn-padding-x: 0.9rem;
+  --bs-btn-font-size: 0.875rem;
+  --bs-btn-font-weight: 550;
+  --bs-btn-border-radius: var(--ex-radius-sm);
+  --bs-btn-focus-box-shadow: none;
+  line-height: 1.3;
+  letter-spacing: -0.006em;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease,
+    box-shadow 0.15s ease, transform 0.12s ease;
+}
+
+.btn:active {
+  transform: translateY(0.5px);
+}
+
+.btn-sm {
+  --bs-btn-padding-y: 0.3rem;
+  --bs-btn-padding-x: 0.65rem;
+  --bs-btn-font-size: 0.8125rem;
+  --bs-btn-border-radius: var(--ex-radius-xs);
+}
+
+.btn-lg {
+  --bs-btn-padding-y: 0.65rem;
+  --bs-btn-padding-x: 1.15rem;
+  --bs-btn-font-size: 0.9375rem;
+  --bs-btn-border-radius: var(--ex-radius);
+}
+
+.btn-primary {
+  --bs-btn-bg: var(--ex-brand-500);
+  --bs-btn-border-color: var(--ex-brand-500);
+  --bs-btn-hover-bg: var(--ex-brand-600);
+  --bs-btn-hover-border-color: var(--ex-brand-600);
+  --bs-btn-active-bg: var(--ex-brand-700);
+  --bs-btn-active-border-color: var(--ex-brand-700);
+  --bs-btn-disabled-bg: var(--ex-brand-300);
+  --bs-btn-disabled-border-color: var(--ex-brand-300);
+  box-shadow: var(--ex-shadow-xs);
+}
+
+.btn-success {
+  --bs-btn-bg: var(--ex-success-600);
+  --bs-btn-border-color: var(--ex-success-600);
+  --bs-btn-hover-bg: var(--ex-success-700);
+  --bs-btn-hover-border-color: var(--ex-success-700);
+  --bs-btn-active-bg: var(--ex-success-700);
+  --bs-btn-active-border-color: var(--ex-success-700);
+  --bs-btn-disabled-bg: var(--ex-success-200);
+  --bs-btn-disabled-border-color: var(--ex-success-200);
+  --bs-btn-disabled-color: var(--ex-success-700);
+  box-shadow: var(--ex-shadow-xs);
+}
+
+.btn-warning {
+  --bs-btn-color: #fff;
+  --bs-btn-bg: var(--ex-warning-600);
+  --bs-btn-border-color: var(--ex-warning-600);
+  --bs-btn-hover-color: #fff;
+  --bs-btn-hover-bg: var(--ex-warning-700);
+  --bs-btn-hover-border-color: var(--ex-warning-700);
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: var(--ex-warning-700);
+  --bs-btn-active-border-color: var(--ex-warning-700);
+  --bs-btn-disabled-color: var(--ex-warning-700);
+  --bs-btn-disabled-bg: var(--ex-warning-200);
+  --bs-btn-disabled-border-color: var(--ex-warning-200);
+  box-shadow: var(--ex-shadow-xs);
+}
+
+.btn-danger {
+  --bs-btn-bg: var(--ex-danger-600);
+  --bs-btn-border-color: var(--ex-danger-600);
+  --bs-btn-hover-bg: var(--ex-danger-700);
+  --bs-btn-hover-border-color: var(--ex-danger-700);
+  --bs-btn-active-bg: var(--ex-danger-700);
+  --bs-btn-active-border-color: var(--ex-danger-700);
+  box-shadow: var(--ex-shadow-xs);
+}
+
+.btn-secondary {
+  --bs-btn-color: var(--ex-ink-800);
+  --bs-btn-bg: var(--ex-surface-3);
+  --bs-btn-border-color: var(--ex-line);
+  --bs-btn-hover-color: var(--ex-ink-900);
+  --bs-btn-hover-bg: #e8ebf1;
+  --bs-btn-hover-border-color: var(--ex-line-strong);
+  --bs-btn-active-color: var(--ex-ink-900);
+  --bs-btn-active-bg: #e2e6ee;
+  --bs-btn-active-border-color: var(--ex-line-strong);
+}
+
+/* Botones "outline": borde neutro + hover teñido. Se ven mucho más
+   contemporáneos que el outline de color saturado de Bootstrap. */
+.btn-outline-primary {
+  --bs-btn-color: var(--ex-brand-700);
+  --bs-btn-border-color: var(--ex-brand-200);
+  --bs-btn-bg: var(--ex-surface);
+  --bs-btn-hover-color: var(--ex-brand-700);
+  --bs-btn-hover-bg: var(--ex-brand-50);
+  --bs-btn-hover-border-color: var(--ex-brand-300);
+  --bs-btn-active-color: var(--ex-brand-700);
+  --bs-btn-active-bg: var(--ex-brand-100);
+  --bs-btn-active-border-color: var(--ex-brand-300);
+  box-shadow: var(--ex-shadow-xs);
+}
+
+.btn-outline-secondary {
+  --bs-btn-color: var(--ex-ink-700);
+  --bs-btn-border-color: var(--ex-line-strong);
+  --bs-btn-bg: var(--ex-surface);
+  --bs-btn-hover-color: var(--ex-ink-900);
+  --bs-btn-hover-bg: var(--ex-surface-2);
+  --bs-btn-hover-border-color: var(--ex-ink-400);
+  --bs-btn-active-color: var(--ex-ink-900);
+  --bs-btn-active-bg: var(--ex-surface-3);
+  --bs-btn-active-border-color: var(--ex-ink-400);
+  box-shadow: var(--ex-shadow-xs);
+}
+
+.btn-outline-danger {
+  --bs-btn-color: var(--ex-danger-700);
+  --bs-btn-border-color: var(--ex-danger-200);
+  --bs-btn-bg: var(--ex-surface);
+  --bs-btn-hover-color: var(--ex-danger-700);
+  --bs-btn-hover-bg: var(--ex-danger-50);
+  --bs-btn-hover-border-color: var(--ex-danger-600);
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: var(--ex-danger-600);
+  --bs-btn-active-border-color: var(--ex-danger-600);
+  box-shadow: var(--ex-shadow-xs);
+}
+
+.btn-outline-success {
+  --bs-btn-color: var(--ex-success-700);
+  --bs-btn-border-color: var(--ex-success-200);
+  --bs-btn-bg: var(--ex-surface);
+  --bs-btn-hover-color: var(--ex-success-700);
+  --bs-btn-hover-bg: var(--ex-success-50);
+  --bs-btn-hover-border-color: var(--ex-success-600);
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: var(--ex-success-600);
+  --bs-btn-active-border-color: var(--ex-success-600);
+  box-shadow: var(--ex-shadow-xs);
+}
+
+.btn-outline-warning {
+  --bs-btn-color: var(--ex-warning-700);
+  --bs-btn-border-color: var(--ex-warning-200);
+  --bs-btn-bg: var(--ex-surface);
+  --bs-btn-hover-color: var(--ex-warning-700);
+  --bs-btn-hover-bg: var(--ex-warning-50);
+  --bs-btn-hover-border-color: var(--ex-warning-600);
+  --bs-btn-active-color: #fff;
+  --bs-btn-active-bg: var(--ex-warning-600);
+  --bs-btn-active-border-color: var(--ex-warning-600);
+}
+
+.btn-light {
+  --bs-btn-bg: var(--ex-surface);
+  --bs-btn-border-color: var(--ex-line);
+  --bs-btn-color: var(--ex-ink-700);
+  --bs-btn-hover-bg: var(--ex-surface-2);
+  --bs-btn-hover-border-color: var(--ex-line-strong);
+  --bs-btn-hover-color: var(--ex-ink-900);
+}
+
+.btn-link {
+  --bs-btn-color: var(--ex-brand-600);
+  --bs-btn-hover-color: var(--ex-brand-700);
+  --bs-btn-font-weight: 550;
+  text-underline-offset: 0.2em;
+}
+
+/* ==========================================================================
+   5. Cards y superficies
+   ========================================================================== */
+
+.card {
+  --bs-card-bg: var(--ex-surface);
+  --bs-card-border-color: var(--ex-line);
+  --bs-card-border-radius: var(--ex-radius-lg);
+  --bs-card-inner-border-radius: calc(var(--ex-radius-lg) - 1px);
+  --bs-card-spacer-y: 1.25rem;
+  --bs-card-spacer-x: 1.25rem;
+  box-shadow: var(--ex-shadow-sm);
+}
+
+.app-card {
+  border: 1px solid var(--ex-line);
+  border-radius: var(--ex-radius-lg);
+  background-color: var(--ex-surface);
+  box-shadow: var(--ex-shadow-sm);
+}
+
+/* Cards que son enlaces (ej. tarjetas de curso en el dashboard) */
+.app-card-link {
+  transition: box-shadow 0.18s ease, transform 0.18s ease, border-color 0.18s ease;
+}
+
+.app-card-link:hover {
+  transform: translateY(-2px);
+  border-color: var(--ex-brand-200);
+  box-shadow: var(--ex-shadow-lg);
+}
+
+.app-course-card {
+  transition: box-shadow 0.18s ease, transform 0.18s ease, border-color 0.18s ease;
+}
+
+a:hover > .app-course-card,
+a:hover > .card.app-course-card {
+  transform: translateY(-2px);
+  border-color: var(--ex-brand-200);
+  box-shadow: var(--ex-shadow-lg);
+}
+
+.bg-light {
+  background-color: var(--ex-surface-2) !important;
+}
+
+.bg-white {
+  background-color: var(--ex-surface) !important;
+}
+
+.border,
+.border-top,
+.border-bottom,
+.border-start,
+.border-end {
+  border-color: var(--ex-line) !important;
+}
+
+.rounded-3 {
+  border-radius: var(--ex-radius) !important;
+}
+
+.rounded-4 {
+  border-radius: var(--ex-radius-lg) !important;
+}
+
+.shadow-sm {
+  box-shadow: var(--ex-shadow-sm) !important;
+}
+
+.shadow {
+  box-shadow: var(--ex-shadow-md) !important;
+}
+
+/* Panel con encabezado propio, para secciones dentro de una pantalla */
+.app-panel {
+  background: var(--ex-surface);
+  border: 1px solid var(--ex-line);
+  border-radius: var(--ex-radius-lg);
+  box-shadow: var(--ex-shadow-sm);
+  overflow: hidden;
+}
+
+.app-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.9rem 1.25rem;
+  border-bottom: 1px solid var(--ex-line);
+  background: var(--ex-surface);
+}
+
+.app-panel-title {
+  font-size: 0.9375rem;
+  font-weight: 650;
+  color: var(--ex-ink-900);
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+
+.app-panel-body {
+  padding: 1.25rem;
+}
+
+.app-panel-body-flush {
+  padding: 0;
+}
+
+/* ==========================================================================
+   6. Encabezados de página y métricas
+   ========================================================================== */
+
+.app-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.app-page-title {
+  font-size: 1.5rem;
+  font-weight: 680;
+  line-height: 1.2;
+  letter-spacing: -0.022em;
+  color: var(--ex-ink-900);
+  margin: 0;
+}
+
+.app-page-subtitle {
+  margin: 0.35rem 0 0;
+  color: var(--ex-ink-500);
+  font-size: 0.9375rem;
+}
+
+.app-eyebrow {
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ex-ink-400);
+}
+
+.app-section-title {
+  font-weight: 650;
+  color: var(--ex-ink-900);
+  letter-spacing: -0.012em;
+}
+
+.app-stat {
+  border-left: none;
+}
+
+/* Tarjeta de métrica */
+.app-metric {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.875rem;
+  padding: 1.1rem 1.25rem;
+  background: var(--ex-surface);
+  border: 1px solid var(--ex-line);
+  border-radius: var(--ex-radius-lg);
+  box-shadow: var(--ex-shadow-sm);
+  height: 100%;
+}
+
+.app-metric-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: var(--ex-radius);
+  background: var(--ex-brand-50);
+  color: var(--ex-brand-600);
+}
+
+.app-metric-icon-success {
+  background: var(--ex-success-50);
+  color: var(--ex-success-700);
+}
+
+.app-metric-icon-warning {
+  background: var(--ex-warning-50);
+  color: var(--ex-warning-700);
+}
+
+.app-metric-icon-info {
+  background: var(--ex-info-50);
+  color: var(--ex-info-700);
+}
+
+.app-metric-icon-neutral {
+  background: var(--ex-surface-3);
+  color: var(--ex-ink-600);
+}
+
+.app-metric-label {
+  font-size: 0.8125rem;
+  color: var(--ex-ink-500);
+  margin: 0 0 0.15rem;
+}
+
+.app-metric-value {
+  font-size: 1.5rem;
+  font-weight: 680;
+  line-height: 1.1;
+  color: var(--ex-ink-900);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+}
+
+.app-metric-hint {
+  font-size: 0.75rem;
+  color: var(--ex-ink-400);
+  margin: 0.2rem 0 0;
+}
+
+/* Estado vacío */
+.app-empty {
+  text-align: center;
+  padding: 2.5rem 1.5rem;
+}
+
+.app-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--ex-surface-3);
+  color: var(--ex-ink-400);
+  margin-bottom: 0.85rem;
+}
+
+.app-empty-title {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--ex-ink-800);
+  margin: 0 0 0.25rem;
+}
+
+.app-empty-text {
+  color: var(--ex-ink-500);
+  font-size: 0.875rem;
+  margin: 0 auto 1rem;
+  max-width: 34rem;
+}
+
+/* ==========================================================================
+   7. Shell: topbar y sidebar
+   ========================================================================== */
 
 .app-shell {
   min-height: 100vh;
 }
 
 .app-navbar {
-  background: rgba(255, 255, 255, 0.85);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  border-bottom: 1px solid var(--app-border);
+  background: rgba(255, 255, 255, 0.86);
+  -webkit-backdrop-filter: saturate(180%) blur(12px);
+  backdrop-filter: saturate(180%) blur(12px);
+  border-bottom: 1px solid var(--ex-line);
+  height: var(--ex-topbar-h);
 }
 
-.app-card {
-  border: 1px solid var(--app-border);
-  border-radius: 1rem;
-  background-color: var(--app-surface);
-  box-shadow: 0 8px 20px rgba(33, 60, 115, 0.06);
+.app-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  text-decoration: none;
+  color: var(--ex-ink-900);
+  font-weight: 680;
+  font-size: 1.0625rem;
+  letter-spacing: -0.02em;
 }
 
-.app-stat {
-  border-left: 4px solid var(--app-primary);
+.app-brand:hover {
+  color: var(--ex-ink-900);
+}
+
+.app-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: linear-gradient(140deg, var(--ex-brand-500) 0%, var(--ex-brand-700) 100%);
+  color: #fff;
+  box-shadow: 0 2px 6px rgba(79, 70, 229, 0.3);
+  flex-shrink: 0;
 }
 
 .app-title-gradient {
-  background: linear-gradient(90deg, #567dff 0%, #7aa2ff 60%, #8bb8ff 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--ex-ink-900);
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  font-weight: 680;
+  letter-spacing: -0.02em;
 }
 
-.app-section-title {
-  font-weight: 700;
-  color: #25324a;
+.app-topbar-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8125rem;
+  color: var(--ex-ink-500);
 }
 
-.app-soft-badge {
+.app-topbar-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.6rem;
+  border: 1px solid var(--ex-line);
   border-radius: 999px;
-  padding: 0.25rem 0.65rem;
+  background: var(--ex-surface);
   font-size: 0.75rem;
-  font-weight: 600;
-}
-
-.app-hero {
-  background: radial-gradient(circle at 20% 20%, #e9f1ff 0%, #f8fbff 45%, #f4f7ff 100%);
-  border: 1px solid var(--app-border);
-  border-radius: 1.25rem;
-}
-
-.sidebar-link {
-  border-radius: 0.75rem;
-  color: #3c4b68;
-}
-
-.sidebar-link:hover,
-.sidebar-link.active {
-  background: #edf2ff;
-  color: #2849a8;
-}
-
-.sidebar-toggle {
-  top: 84px;
-  right: 16px;
-  z-index: 1030;
+  font-weight: 550;
+  color: var(--ex-ink-600);
 }
 
 .app-sidebar {
-  width: 260px;
-  min-height: calc(100vh - 72px);
+  width: var(--ex-sidebar-w);
+  min-height: calc(100vh - var(--ex-topbar-h));
+  background: var(--ex-surface);
+  border-right: 1px solid var(--ex-line);
+}
+
+.app-sidebar-nav {
+  padding: 0.85rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.app-nav-group-label {
+  padding: 0.85rem 0.65rem 0.4rem;
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ex-ink-400);
+}
+
+.sidebar-link {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: var(--ex-radius-sm);
+  color: var(--ex-ink-600);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-decoration: none;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.sidebar-link svg {
+  color: var(--ex-ink-400);
+  flex-shrink: 0;
+  transition: color 0.14s ease;
+}
+
+.sidebar-link:hover {
+  background: var(--ex-surface-2);
+  color: var(--ex-ink-900);
+}
+
+.sidebar-link:hover svg {
+  color: var(--ex-ink-600);
+}
+
+.sidebar-link.active {
+  background: var(--ex-brand-50);
+  color: var(--ex-brand-700);
+  font-weight: 600;
+}
+
+.sidebar-link.active svg {
+  color: var(--ex-brand-600);
+}
+
+.sidebar-link-badge {
+  margin-left: auto;
+  min-width: 20px;
+  padding: 0.05rem 0.35rem;
+  border-radius: 999px;
+  background: var(--ex-warning-50);
+  color: var(--ex-warning-700);
+  border: 1px solid var(--ex-warning-200);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.app-sidebar-footer {
+  padding: 0.75rem;
+  border-top: 1px solid var(--ex-line);
+}
+
+.app-user-card {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem;
+  border-radius: var(--ex-radius-sm);
+  background: var(--ex-surface-2);
+  border: 1px solid var(--ex-line);
+  margin-bottom: 0.5rem;
+}
+
+.app-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--ex-brand-100);
+  color: var(--ex-brand-700);
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.app-user-name {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--ex-ink-900);
+  line-height: 1.25;
+}
+
+.app-user-role {
+  font-size: 0.6875rem;
+  color: var(--ex-ink-500);
+  line-height: 1.3;
+}
+
+/* En móvil el botón de menú vive dentro de la barra superior (a la derecha,
+   donde el chip de "Corrección asistida por IA" está oculto), para no quedar
+   encima del botón de acción del encabezado de cada pantalla. */
+.sidebar-toggle {
+  top: 12px;
+  right: 12px;
+  z-index: 1040;
+  padding: 0.35rem 0.5rem;
+  background: var(--ex-surface);
+}
+
+.app-main {
+  padding: 1.75rem;
+  min-width: 0;
+}
+
+@media (max-width: 767.98px) {
+  /* En móvil el sidebar se despliega por encima del contenido, no al lado */
+  .app-shell-body {
+    flex-direction: column;
+  }
+
+  .app-main {
+    padding: 1.1rem;
+  }
+
+  .app-sidebar {
+    width: 100%;
+    min-height: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--ex-line);
+  }
+
+  .app-sidebar-nav {
+    padding-right: 3.25rem;
+  }
+}
+
+/* Hero de landing / login */
+.app-hero {
+  background:
+    radial-gradient(900px 380px at 12% -10%, rgba(79, 70, 229, 0.1) 0%, transparent 62%),
+    radial-gradient(700px 320px at 92% 8%, rgba(14, 116, 144, 0.08) 0%, transparent 60%),
+    var(--ex-surface);
+  border: 1px solid var(--ex-line);
+  border-radius: var(--ex-radius-xl);
+  box-shadow: var(--ex-shadow-sm);
+}
+
+/* ==========================================================================
+   8. Tablas
+   ========================================================================== */
+
+.table {
+  --bs-table-color: var(--ex-ink-700);
+  --bs-table-bg: transparent;
+  --bs-table-border-color: var(--ex-line);
+  --bs-table-hover-bg: var(--ex-surface-2);
+  --bs-table-hover-color: var(--ex-ink-900);
+  --bs-table-striped-bg: var(--ex-surface-2);
+  margin-bottom: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.table > thead {
+  background: var(--ex-surface-2);
 }
 
 .table thead th {
-  color: #475569;
-  font-weight: 600;
-  border-bottom-width: 1px;
-  border-color: var(--app-border);
+  color: var(--ex-ink-500);
+  font-size: 0.75rem;
+  font-weight: 620;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  padding: 0.65rem 0.85rem;
+  border-bottom: 1px solid var(--ex-line);
+  background: var(--ex-surface-2);
 }
 
 .table tbody td {
-  border-color: var(--app-border);
+  border-color: var(--ex-line);
+  vertical-align: middle;
+  padding: 0.7rem 0.85rem;
+  font-size: 0.875rem;
+}
+
+.table tbody tr:last-child td {
+  border-bottom-width: 0;
+}
+
+.table-hover > tbody > tr {
+  transition: background-color 0.12s ease;
+}
+
+/* Tabla que vive dentro de un panel: sin bordes redondeados propios */
+.app-panel .table thead th:first-child,
+.app-panel-body-flush .table thead th:first-child {
+  padding-left: 1.25rem;
+}
+
+.app-panel .table thead th:last-child,
+.app-panel-body-flush .table thead th:last-child {
+  padding-right: 1.25rem;
+}
+
+.app-panel .table tbody td:first-child,
+.app-panel-body-flush .table tbody td:first-child {
+  padding-left: 1.25rem;
+}
+
+.app-panel .table tbody td:last-child,
+.app-panel-body-flush .table tbody td:last-child {
+  padding-right: 1.25rem;
+}
+
+/* ==========================================================================
+   9. Badges y píldoras de estado
+   ========================================================================== */
+
+.badge {
+  --bs-badge-padding-x: 0.55em;
+  --bs-badge-padding-y: 0.34em;
+  --bs-badge-font-size: 0.6875rem;
+  --bs-badge-font-weight: 620;
+  --bs-badge-border-radius: var(--ex-radius-xs);
+  letter-spacing: 0.01em;
   vertical-align: middle;
 }
+
+/* Los badges sólidos de Bootstrap (text-bg-*) pasan a ser píldoras suaves:
+   fondo tenue + texto de color fuerte + borde de 1px. */
+.badge.text-bg-primary {
+  color: var(--ex-brand-700) !important;
+  background-color: var(--ex-brand-50) !important;
+  box-shadow: inset 0 0 0 1px var(--ex-brand-200);
+}
+
+.badge.text-bg-secondary {
+  color: var(--ex-ink-600) !important;
+  background-color: var(--ex-surface-3) !important;
+  box-shadow: inset 0 0 0 1px var(--ex-line);
+}
+
+.badge.text-bg-success {
+  color: var(--ex-success-700) !important;
+  background-color: var(--ex-success-50) !important;
+  box-shadow: inset 0 0 0 1px var(--ex-success-200);
+}
+
+.badge.text-bg-warning {
+  color: var(--ex-warning-700) !important;
+  background-color: var(--ex-warning-50) !important;
+  box-shadow: inset 0 0 0 1px var(--ex-warning-200);
+}
+
+.badge.text-bg-danger {
+  color: var(--ex-danger-700) !important;
+  background-color: var(--ex-danger-50) !important;
+  box-shadow: inset 0 0 0 1px var(--ex-danger-200);
+}
+
+.badge.text-bg-info {
+  color: var(--ex-info-700) !important;
+  background-color: var(--ex-info-50) !important;
+  box-shadow: inset 0 0 0 1px var(--ex-info-200);
+}
+
+.badge.text-bg-light {
+  color: var(--ex-ink-600) !important;
+  background-color: var(--ex-surface-2) !important;
+  box-shadow: inset 0 0 0 1px var(--ex-line);
+}
+
+.badge.text-bg-dark {
+  color: #fff !important;
+  background-color: var(--ex-ink-800) !important;
+}
+
+/* Píldora de estado usada en varias pantallas junto a bg-*-subtle/text-* */
+.app-soft-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border-radius: 999px;
+  padding: 0.2rem 0.6rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  box-shadow: inset 0 0 0 1px rgba(16, 24, 40, 0.06);
+}
+
+/* Punto de estado (se puede poner dentro de una píldora) */
+.app-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   10. Formularios
+   ========================================================================== */
+
+.form-label {
+  font-size: 0.8125rem;
+  font-weight: 580;
+  color: var(--ex-ink-700);
+  margin-bottom: 0.35rem;
+}
+
+.form-text {
+  font-size: 0.78125rem;
+  color: var(--ex-ink-500);
+}
+
+.form-control,
+.form-select {
+  border-color: var(--ex-line-strong);
+  border-radius: var(--ex-radius-sm);
+  padding: 0.5rem 0.7rem;
+  font-size: 0.875rem;
+  color: var(--ex-ink-900);
+  background-color: var(--ex-surface);
+  box-shadow: var(--ex-shadow-xs);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.form-control::placeholder {
+  color: var(--ex-ink-400);
+}
+
+.form-control:focus,
+.form-select:focus {
+  border-color: var(--ex-brand-400);
+  box-shadow: var(--ex-ring);
+  outline: none;
+}
+
+.form-control-sm,
+.form-select-sm {
+  padding: 0.3rem 0.55rem;
+  font-size: 0.8125rem;
+  border-radius: var(--ex-radius-xs);
+}
+
+.form-control-lg,
+.form-select-lg {
+  padding: 0.65rem 0.85rem;
+  font-size: 0.9375rem;
+  border-radius: var(--ex-radius);
+}
+
+.form-control:disabled,
+.form-select:disabled {
+  background-color: var(--ex-surface-3);
+  color: var(--ex-ink-500);
+  box-shadow: none;
+}
+
+textarea.form-control {
+  line-height: 1.55;
+}
+
+.input-group > .form-control,
+.input-group > .form-select {
+  box-shadow: none;
+}
+
+.input-group-text {
+  background: var(--ex-surface-2);
+  border-color: var(--ex-line-strong);
+  color: var(--ex-ink-500);
+  font-size: 0.8125rem;
+  border-radius: var(--ex-radius-sm);
+}
+
+.form-check-input {
+  border-color: var(--ex-line-strong);
+  box-shadow: none;
+}
+
+.form-check-input:checked {
+  background-color: var(--ex-brand-500);
+  border-color: var(--ex-brand-500);
+}
+
+.form-check-input:focus {
+  border-color: var(--ex-brand-400);
+  box-shadow: var(--ex-ring);
+}
+
+.form-check-label {
+  font-size: 0.875rem;
+}
+
+.form-range::-webkit-slider-thumb {
+  background: var(--ex-brand-500);
+}
+
+.form-range::-moz-range-thumb {
+  background: var(--ex-brand-500);
+}
+
+.form-range::-webkit-slider-runnable-track {
+  background: var(--ex-surface-3);
+  height: 5px;
+  border-radius: 999px;
+}
+
+.form-range::-moz-range-track {
+  background: var(--ex-surface-3);
+  height: 5px;
+  border-radius: 999px;
+}
+
+.is-invalid ~ .invalid-feedback,
+.invalid-feedback {
+  font-size: 0.78125rem;
+}
+
+/* Zona de arrastrar y soltar archivos */
+.import-drop-zone {
+  cursor: pointer;
+  border: 1.5px dashed var(--ex-line-strong) !important;
+  border-radius: var(--ex-radius-lg) !important;
+  background: var(--ex-surface-2);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.import-drop-zone:hover {
+  border-color: var(--ex-brand-400) !important;
+  background: var(--ex-brand-50);
+}
+
+/* ==========================================================================
+   11. Tabs, accordion, alerts, progress, spinners, modales
+   ========================================================================== */
+
+.nav-tabs {
+  --bs-nav-tabs-border-color: var(--ex-line);
+  --bs-nav-tabs-link-active-color: var(--ex-brand-700);
+  --bs-nav-tabs-link-active-bg: transparent;
+  --bs-nav-tabs-link-active-border-color: transparent;
+  --bs-nav-tabs-border-width: 1px;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--ex-line);
+}
+
+.nav-tabs .nav-link {
+  position: relative;
+  border: none;
+  border-radius: 0;
+  padding: 0.6rem 0.9rem;
+  margin-bottom: -1px;
+  color: var(--ex-ink-500);
+  font-size: 0.875rem;
+  font-weight: 550;
+  background: transparent;
+  transition: color 0.14s ease;
+}
+
+.nav-tabs .nav-link:hover {
+  color: var(--ex-ink-900);
+  border: none;
+  background: transparent;
+}
+
+.nav-tabs .nav-link::after {
+  content: "";
+  position: absolute;
+  left: 0.6rem;
+  right: 0.6rem;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: transparent;
+  transition: background-color 0.16s ease;
+}
+
+.nav-tabs .nav-link.active {
+  color: var(--ex-brand-700);
+  font-weight: 620;
+  background: transparent;
+  border: none;
+}
+
+.nav-tabs .nav-link.active::after {
+  background: var(--ex-brand-500);
+}
+
+.nav-link {
+  color: var(--ex-ink-600);
+}
+
+.nav-link:hover {
+  color: var(--ex-ink-900);
+}
+
+.accordion {
+  --bs-accordion-border-color: var(--ex-line);
+  --bs-accordion-border-radius: var(--ex-radius);
+  --bs-accordion-btn-focus-box-shadow: var(--ex-ring);
+  --bs-accordion-active-color: var(--ex-brand-700);
+  --bs-accordion-active-bg: var(--ex-brand-50);
+  --bs-accordion-btn-padding-y: 0.75rem;
+  --bs-accordion-btn-padding-x: 1rem;
+  --bs-accordion-body-padding-y: 1rem;
+  --bs-accordion-body-padding-x: 1rem;
+}
+
+.accordion-button {
+  font-size: 0.875rem;
+  font-weight: 580;
+  color: var(--ex-ink-800);
+}
+
+.accordion-button:not(.collapsed) {
+  box-shadow: none;
+}
+
+.alert {
+  --bs-alert-border-radius: var(--ex-radius);
+  border-width: 1px;
+  padding: 0.8rem 1rem;
+  font-size: 0.875rem;
+}
+
+.alert-primary {
+  --bs-alert-color: var(--ex-brand-700);
+  --bs-alert-bg: var(--ex-brand-50);
+  --bs-alert-border-color: var(--ex-brand-200);
+}
+
+.alert-success {
+  --bs-alert-color: var(--ex-success-700);
+  --bs-alert-bg: var(--ex-success-50);
+  --bs-alert-border-color: var(--ex-success-200);
+}
+
+.alert-warning {
+  --bs-alert-color: var(--ex-warning-700);
+  --bs-alert-bg: var(--ex-warning-50);
+  --bs-alert-border-color: var(--ex-warning-200);
+}
+
+.alert-danger {
+  --bs-alert-color: var(--ex-danger-700);
+  --bs-alert-bg: var(--ex-danger-50);
+  --bs-alert-border-color: var(--ex-danger-200);
+}
+
+.alert-info {
+  --bs-alert-color: var(--ex-info-700);
+  --bs-alert-bg: var(--ex-info-50);
+  --bs-alert-border-color: var(--ex-info-200);
+}
+
+.alert-secondary,
+.alert-light {
+  --bs-alert-color: var(--ex-ink-700);
+  --bs-alert-bg: var(--ex-surface-2);
+  --bs-alert-border-color: var(--ex-line);
+}
+
+.progress,
+.progress-stacked {
+  --bs-progress-bg: var(--ex-surface-3);
+  --bs-progress-border-radius: 999px;
+  --bs-progress-bar-bg: var(--ex-brand-500);
+  height: 8px;
+}
+
+.progress-bar {
+  border-radius: 999px;
+}
+
+.spinner-border {
+  border-width: 0.15em;
+}
+
+.modal-content {
+  border: 1px solid var(--ex-line);
+  border-radius: var(--ex-radius-xl);
+  box-shadow: var(--ex-shadow-lg);
+}
+
+.modal-header {
+  padding: 1.15rem 1.35rem 0.5rem;
+}
+
+.modal-title {
+  font-size: 1.125rem !important;
+  font-weight: 660;
+  letter-spacing: -0.018em;
+}
+
+.modal-body {
+  padding: 0.75rem 1.35rem 1.15rem;
+}
+
+.modal-footer {
+  padding: 0.5rem 1.35rem 1.25rem;
+  gap: 0.5rem;
+}
+
+.modal-backdrop {
+  --bs-backdrop-bg: rgba(11, 18, 32, 0.45);
+  --bs-backdrop-opacity: 1;
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+}
+
+/* ==========================================================================
+   12. Utilidades por pantalla (se mantienen las existentes)
+   ========================================================================== */
 
 .import-preview-scroll {
   max-height: 340px;
   overflow-y: auto;
 }
 
-.import-drop-zone {
-  cursor: pointer;
-  border-style: dashed !important;
-}
-
 .ingresar-th-thumb { width: 48px; }
-.ingresar-thumb-img { width: 40px; height: 40px; object-fit: cover; }
-.ingresar-thumb-placeholder { width: 40px; height: 40px; }
+.ingresar-thumb-img { width: 40px; height: 40px; object-fit: cover; border-radius: var(--ex-radius-xs); border: 1px solid var(--ex-line); }
+.ingresar-thumb-placeholder { width: 40px; height: 40px; border-radius: var(--ex-radius-xs); background: var(--ex-surface-3); }
 .ingresar-filename { max-width: 180px; }
 .ingresar-filesize { font-size: 0.7rem; }
 .ingresar-student-col { min-width: 200px; }
-.submission-file-img { max-height: 500px; object-fit: contain; background: #f8f9fa; }
-.submission-file-pdf { height: 480px; }
+
+.submission-file-img { max-height: 500px; object-fit: contain; background: var(--ex-surface-2); border-radius: var(--ex-radius); }
+.submission-file-pdf { height: 480px; border-radius: var(--ex-radius); }
+
 .grades-name-col { min-width: 180px; }
 .grades-eval-col { min-width: 100px; }
 .grades-badge { font-size: 0.6rem; vertical-align: middle; }
+
 .ai-config-range-labels { font-size: 0.7rem; }
 .ai-config-prompt { font-size: 0.8rem; }
 .ai-config-extra { font-size: 0.85rem; }
+
 .edit-score-col { width: 110px; }
 .edit-criterion-hint { font-size: 0.72rem; }
 .limit-editor-input { width: 90px; }
 .user-search-box { max-width: 280px; }
 .user-no-limit { font-size: 0.8rem; }
+
 .analytics-stat-sub { font-size: 0.72rem; }
-.analytics-legend-swatch { width: 12px; height: 12px; }
-.analytics-swatch-success { background: #198754; }
-.analytics-swatch-danger { background: #dc3545; }
-.analytics-swatch-primary { background: #0d6efd; }
-.analytics-swatch-warning { background: #fd7e14; }
+.analytics-legend-swatch { width: 12px; height: 12px; border-radius: 3px; }
+.analytics-swatch-success { background: var(--ex-success-600); }
+.analytics-swatch-danger { background: var(--ex-danger-600); }
+.analytics-swatch-primary { background: var(--ex-brand-500); }
+.analytics-swatch-warning { background: var(--ex-warning-600); }
 .analytics-chart-tooltip { font-size: 0.8rem; }
-.inline-score-input { width: 64px; min-width: 64px; font-size: 0.82rem; padding: 0.2rem 0.3rem; }
+
+.inline-score-input { width: 64px; min-width: 64px; font-size: 0.82rem; padding: 0.2rem 0.3rem; font-variant-numeric: tabular-nums; }
 .inline-score-max { font-size: 0.68rem; line-height: 1; margin-top: 1px; }
-.version-cot { font-size: 0.78rem; white-space: pre-wrap; max-height: 300px; overflow-y: auto; }
+
+.version-cot { font-size: 0.78rem; white-space: pre-wrap; max-height: 300px; overflow-y: auto; background: var(--ex-surface-2); border: 1px solid var(--ex-line); border-radius: var(--ex-radius); padding: 0.75rem; }
 .version-cot-summary { cursor: pointer; }
+
 .submission-view-img { max-height: 400px; object-fit: contain; }
 .submission-view-transcript { max-height: 420px; overflow-y: auto; }
 .submission-view-criteria { max-height: 420px; overflow-y: auto; }
 .submission-view-progress { height: 4px; }
+
+/* Cifra grande de puntaje/nota (consola de auditoría, retroalimentación) */
+.app-score {
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ex-ink-900);
+}
+
+.app-score-lg {
+  font-size: 2.75rem;
+}
+
+.app-num {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* ==========================================================================
+   13. Pantalla de login (columna de marca + formulario)
+   ========================================================================== */
+
+.app-login-aside {
+  width: 46%;
+  max-width: 620px;
+  color: rgba(255, 255, 255, 0.86);
+  background:
+    radial-gradient(620px 420px at 18% 6%, rgba(129, 140, 248, 0.4) 0%, transparent 62%),
+    radial-gradient(520px 380px at 88% 92%, rgba(14, 116, 144, 0.32) 0%, transparent 58%),
+    linear-gradient(155deg, var(--ex-brand-700) 0%, var(--ex-brand-900) 58%, #0b1020 100%);
+}
+
+.app-brand-invert,
+.app-brand-invert:hover {
+  color: #fff;
+}
+
+.app-brand-mark-invert {
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+.app-login-headline {
+  font-size: 1.9rem;
+  font-weight: 680;
+  line-height: 1.2;
+  letter-spacing: -0.026em;
+  color: #fff;
+  margin: 0 0 0.75rem;
+}
+
+.app-login-lede {
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  color: rgba(255, 255, 255, 0.72);
+  margin: 0 0 2rem;
+}
+
+.app-login-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
+.app-login-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.app-login-list-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+
+.app-login-list li > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.app-login-list strong {
+  font-size: 0.875rem;
+  font-weight: 620;
+  color: #fff;
+  letter-spacing: -0.008em;
+}
+
+.app-login-list span {
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.app-login-foot {
+  font-size: 0.75rem;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.app-login-demo {
+  padding: 0.9rem 1rem 1rem;
+  border: 1px dashed var(--ex-line-strong);
+  border-radius: var(--ex-radius);
+  background: var(--ex-surface);
+}

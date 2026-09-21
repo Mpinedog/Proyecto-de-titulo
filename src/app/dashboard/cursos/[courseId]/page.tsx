@@ -29,8 +29,8 @@ type Course = {
     materials: Material[];
 };
 
-type StudentRow = { rut: string; nombre: string };
-type ImportResult = { newUsers: number; newEnrollments: number; alreadyEnrolled: number };
+type StudentRow = { rut: string; nombre: string; email: string };
+type ImportResult = { newUsers: number; newEnrollments: number; alreadyEnrolled: number; errors: Array<{ record: string; error: string }> };
 
 type GradeEntry = { grade: number | null; status: string } | null;
 type AssessmentCol = { id: string; title: string; maxTotalScore: number };
@@ -70,15 +70,44 @@ function formatStudentName(raw: string): string {
         .replace(/(?:^|\s)\S/g, (c) => c.toUpperCase()); // title-case (handles ñ, á, etc.)
 }
 
+const RUT_HEADER = /^rut$/i;
+const NAME_HEADER = /nombre|name|alumno|estudiante/i;
+const EMAIL_HEADER = /correo|email|mail/i;
+
+// 10-sep-2026: el archivo puede traer una columna de correo; si viene, ese es
+// el correo real del alumno. Si no viene, el backend cae al respaldo
+// <rut>@alumnos.examai.cl (ver studentIdentity.ts).
 function parseCSV(text: string): StudentRow[] {
     const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    const start = lines[0]?.toLowerCase().includes("rut") ? 1 : 0;
-    return lines.slice(start).flatMap((line) => {
-        const comma = line.indexOf(",");
-        if (comma === -1) return [];
-        const rut = line.slice(0, comma).trim();
-        const nombre = formatStudentName(line.slice(comma + 1).trim());
-        return rut && nombre ? [{ rut, nombre }] : [];
+    if (lines.length === 0) return [];
+
+    const header = lines[0].split(",").map((h) => h.trim());
+    const hasHeader = header.some((h) => RUT_HEADER.test(h) || NAME_HEADER.test(h) || EMAIL_HEADER.test(h));
+
+    // Sin encabezado se asume el formato viejo: RUT,Nombre (el nombre puede
+    // llevar comas, así que se toma todo lo que sigue a la primera).
+    if (!hasHeader) {
+        return lines.flatMap((line) => {
+            const comma = line.indexOf(",");
+            if (comma === -1) return [];
+            const rut = line.slice(0, comma).trim();
+            const nombre = formatStudentName(line.slice(comma + 1).trim());
+            return rut && nombre ? [{ rut, nombre, email: "" }] : [];
+        });
+    }
+
+    const rutIdx = header.findIndex((h) => RUT_HEADER.test(h));
+    const nameIdx = header.findIndex((h) => NAME_HEADER.test(h));
+    const emailIdx = header.findIndex((h) => EMAIL_HEADER.test(h));
+
+    return lines.slice(1).flatMap((line) => {
+        const cells = line.split(",").map((c) => c.trim());
+        const rut = rutIdx >= 0 ? (cells[rutIdx] ?? "") : "";
+        const nombre = formatStudentName(nameIdx >= 0 ? (cells[nameIdx] ?? "") : "");
+        const email = emailIdx >= 0 ? (cells[emailIdx] ?? "").toLowerCase() : "";
+        if (!nombre) return [];
+        if (!rut && !email) return [];
+        return [{ rut, nombre, email }];
     });
 }
 
@@ -89,12 +118,16 @@ async function parseXLSX(buffer: ArrayBuffer): Promise<StudentRow[]> {
     const rows = XLSX.utils.sheet_to_json<Record<string, string>>(ws, { defval: "" });
     return rows.flatMap((row) => {
         const keys = Object.keys(row);
-        const rutKey = keys.find((k) => /rut/i.test(k));
-        const nameKey = keys.find((k) => /nombre|name|alumno|estudiante/i.test(k));
-        if (!rutKey || !nameKey) return [];
-        const rut = row[rutKey]?.toString().trim();
+        const rutKey = keys.find((k) => RUT_HEADER.test(k.trim()));
+        const nameKey = keys.find((k) => NAME_HEADER.test(k));
+        const emailKey = keys.find((k) => EMAIL_HEADER.test(k));
+        if (!nameKey) return [];
+        const rut = rutKey ? (row[rutKey]?.toString().trim() ?? "") : "";
         const nombre = formatStudentName(row[nameKey]?.toString().trim() ?? "");
-        return rut && nombre ? [{ rut, nombre }] : [];
+        const email = emailKey ? (row[emailKey]?.toString().trim().toLowerCase() ?? "") : "";
+        if (!nombre) return [];
+        if (!rut && !email) return [];
+        return [{ rut, nombre, email }];
     });
 }
 
@@ -114,6 +147,17 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
     const [importResult, setImportResult] = useState<ImportResult | null>(null);
     const [dragOver, setDragOver] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
+
+    // Matrícula manual (10-sep-2026): antes solo se podía inscribir por import
+    // CSV/XLSX, así que un curso nuevo quedaba sin alumnos y no se podía
+    // ingresar ninguna entrega.
+    const [addRut, setAddRut] = useState("");
+    const [addNombre, setAddNombre] = useState("");
+    const [addEmail, setAddEmail] = useState("");
+    const [adding, setAdding] = useState(false);
+    const [addError, setAddError] = useState("");
+    const [addOk, setAddOk] = useState("");
+    const [removingId, setRemovingId] = useState("");
 
     const [gradesLoading, setGradesLoading] = useState(false);
     const [gradesData, setGradesData] = useState<GradesData | null>(null);
@@ -193,9 +237,21 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ students: pendingStudents }),
             });
-            const data = await res.json() as { success: boolean; newUsers?: number; newEnrollments?: number; alreadyEnrolled?: number; error?: string };
+            const data = await res.json() as {
+                success: boolean;
+                newUsers?: number;
+                newEnrollments?: number;
+                alreadyEnrolled?: number;
+                errors?: Array<{ record: string; error: string }>;
+                error?: string;
+            };
             if (data.success) {
-                setImportResult({ newUsers: data.newUsers ?? 0, newEnrollments: data.newEnrollments ?? 0, alreadyEnrolled: data.alreadyEnrolled ?? 0 });
+                setImportResult({
+                    newUsers: data.newUsers ?? 0,
+                    newEnrollments: data.newEnrollments ?? 0,
+                    alreadyEnrolled: data.alreadyEnrolled ?? 0,
+                    errors: data.errors ?? [],
+                });
                 setPendingStudents([]);
                 void loadCourse();
             } else {
@@ -207,6 +263,60 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
             setImporting(false);
         }
     }, [courseId, pendingStudents, loadCourse]);
+
+    const handleAddStudent = useCallback(async () => {
+        const rut = addRut.trim();
+        const nombre = addNombre.trim();
+        const email = addEmail.trim();
+        setAddError("");
+        setAddOk("");
+        if (!nombre || !email) { setAddError("Ingresa nombre y correo."); return; }
+
+        setAdding(true);
+        try {
+            const res = await fetch(`/api/courses/${courseId}/enrollments`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ nombre, email, rut: rut || undefined }),
+            });
+            const data = await res.json() as {
+                success: boolean;
+                enrollment?: { student: { name: string } };
+                createdUser?: boolean;
+                error?: string;
+            };
+            if (!data.success) { setAddError(data.error ?? "No se pudo inscribir al alumno."); return; }
+
+            setAddOk(
+                `${data.enrollment?.student.name ?? nombre} inscrito` +
+                (data.createdUser ? " (cuenta creada)." : " (ya tenía cuenta)."),
+            );
+            setAddRut("");
+            setAddNombre("");
+            setAddEmail("");
+            void loadCourse();
+        } catch {
+            setAddError("Error de red al inscribir.");
+        } finally {
+            setAdding(false);
+        }
+    }, [courseId, addRut, addNombre, addEmail, loadCourse]);
+
+    const handleRemoveStudent = useCallback(async (enrollmentId: string) => {
+        setAddError("");
+        setAddOk("");
+        setRemovingId(enrollmentId);
+        try {
+            const res = await fetch(`/api/courses/${courseId}/enrollments?enrollmentId=${enrollmentId}`, { method: "DELETE" });
+            const data = await res.json() as { success: boolean; error?: string };
+            if (!data.success) { setAddError(data.error ?? "No se pudo quitar al alumno."); return; }
+            void loadCourse();
+        } catch {
+            setAddError("Error de red al quitar al alumno.");
+        } finally {
+            setRemovingId("");
+        }
+    }, [courseId, loadCourse]);
 
     const handleClearAll = useCallback(async () => {
         setClearing(true);
@@ -420,11 +530,78 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                         </div>
                     </div>
 
+                    {/* Matrícula manual — mismo formato de email/nombre que el import */}
+                    <Card className="border-0 mb-3">
+                        <h2 className="h6 fw-semibold mb-1">Inscribir un alumno</h2>
+                        <p className="text-secondary small mb-3">
+                            Si el correo ya tiene cuenta se reutiliza; si no, se crea. Para listas largas usa &quot;Importar alumnos&quot;.
+                        </p>
+                        <div className="row g-2 align-items-end">
+                            <div className="col-12 col-md-4">
+                                <label className="form-label small mb-1" htmlFor="add-nombre">
+                                    Nombre completo <span className="text-danger">*</span>
+                                </label>
+                                <input
+                                    id="add-nombre"
+                                    className="form-control form-control-sm"
+                                    placeholder="Ej: Ana Pérez Soto"
+                                    value={addNombre}
+                                    onChange={(e) => setAddNombre(e.target.value)}
+                                    onKeyDown={(e) => { if (e.key === "Enter") void handleAddStudent(); }}
+                                />
+                            </div>
+                            <div className="col-12 col-md-4">
+                                <label className="form-label small mb-1" htmlFor="add-email">
+                                    Correo <span className="text-danger">*</span>
+                                </label>
+                                <input
+                                    id="add-email"
+                                    type="email"
+                                    className="form-control form-control-sm"
+                                    placeholder="ana.perez@miuandes.cl"
+                                    value={addEmail}
+                                    onChange={(e) => setAddEmail(e.target.value)}
+                                    onKeyDown={(e) => { if (e.key === "Enter") void handleAddStudent(); }}
+                                />
+                            </div>
+                            <div className="col-12 col-md-2">
+                                <label className="form-label small mb-1" htmlFor="add-rut">RUT (opcional)</label>
+                                <input
+                                    id="add-rut"
+                                    className="form-control form-control-sm"
+                                    placeholder="12345678-9"
+                                    value={addRut}
+                                    onChange={(e) => setAddRut(e.target.value)}
+                                    onKeyDown={(e) => { if (e.key === "Enter") void handleAddStudent(); }}
+                                />
+                            </div>
+                            <div className="col-12 col-md-2 d-grid">
+                                <button
+                                    type="button"
+                                    className="btn btn-primary btn-sm d-flex align-items-center justify-content-center gap-1"
+                                    disabled={adding || !addEmail.trim() || !addNombre.trim()}
+                                    onClick={() => void handleAddStudent()}
+                                >
+                                    {adding
+                                        ? <span className="spinner-border spinner-border-sm" role="status" />
+                                        : <Plus size={14} />
+                                    }
+                                    Agregar
+                                </button>
+                            </div>
+                        </div>
+                        {addError && <div className="alert alert-danger py-2 small mb-0 mt-3">{addError}</div>}
+                        {addOk && <div className="alert alert-success py-2 small mb-0 mt-3">{addOk}</div>}
+                    </Card>
+
                     <Card className="border-0">
                         {course.enrollments.length === 0 ? (
                             <div className="text-center py-5">
                                 <Users size={40} className="text-secondary mb-2" />
                                 <p className="text-secondary mb-3">Sin alumnos inscritos en este curso.</p>
+                                <p className="text-secondary small mb-3">
+                                    Agrega uno con el formulario de arriba, o importa la lista completa.
+                                </p>
                                 <Button variant="outlined" size="sm" onClick={() => setImportOpen(true)}>
                                     <Upload size={14} /> Importar desde archivo
                                 </Button>
@@ -437,6 +614,7 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                                             <th>#</th>
                                             <th>Nombre</th>
                                             <th>Correo</th>
+                                            <th><span className="visually-hidden">Acción</span></th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -445,6 +623,21 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                                                 <td className="text-secondary">{i + 1}</td>
                                                 <td className="fw-medium">{e.student.name}</td>
                                                 <td className="text-secondary">{e.student.email}</td>
+                                                <td className="text-end">
+                                                    <button
+                                                        type="button"
+                                                        className="btn btn-sm btn-outline-danger"
+                                                        disabled={removingId === e.id}
+                                                        aria-label={`Quitar a ${e.student.name} del curso`}
+                                                        title="Quitar del curso"
+                                                        onClick={() => void handleRemoveStudent(e.id)}
+                                                    >
+                                                        {removingId === e.id
+                                                            ? <span className="spinner-border spinner-border-sm" role="status" />
+                                                            : <X size={13} />
+                                                        }
+                                                    </button>
+                                                </td>
                                             </tr>
                                         ))}
                                     </tbody>
@@ -735,6 +928,18 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                             {importResult.newUsers > 0 && `, ${importResult.newUsers} cuenta${importResult.newUsers !== 1 ? "s" : ""} nueva${importResult.newUsers !== 1 ? "s" : ""} creada${importResult.newUsers !== 1 ? "s" : ""}`}
                             {importResult.alreadyEnrolled > 0 && `, ${importResult.alreadyEnrolled} ya estaba${importResult.alreadyEnrolled !== 1 ? "n" : ""} inscritos`}.
                         </p>
+                        {importResult.errors.length > 0 && (
+                            <div className="alert alert-warning text-start small py-2">
+                                <div className="fw-semibold mb-1">
+                                    {importResult.errors.length} fila{importResult.errors.length !== 1 ? "s" : ""} sin importar:
+                                </div>
+                                <ul className="mb-0 ps-3">
+                                    {importResult.errors.map((e, i) => (
+                                        <li key={i}>{e.record}: {e.error}</li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
                         <Button variant="secondary" size="sm" onClick={closeImport}>Cerrar</Button>
                     </div>
                 ) : pendingStudents.length > 0 ? (
@@ -747,16 +952,22 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                                 <thead className="sticky-top bg-body">
                                     <tr>
                                         <th>#</th>
-                                        <th>RUT</th>
                                         <th>Nombre</th>
+                                        <th>Correo</th>
+                                        <th>RUT</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {pendingStudents.map((s, i) => (
                                         <tr key={i}>
                                             <td className="text-secondary">{i + 1}</td>
-                                            <td className="font-monospace small">{s.rut}</td>
                                             <td>{s.nombre}</td>
+                                            <td className="small">
+                                                {s.email
+                                                    ? s.email
+                                                    : <span className="text-warning-emphasis">se generará desde el RUT</span>}
+                                            </td>
+                                            <td className="font-monospace small text-secondary">{s.rut || "—"}</td>
                                         </tr>
                                     ))}
                                 </tbody>
@@ -766,7 +977,9 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                 ) : (
                     <div>
                         <p className="text-secondary small mb-3">
-                            Sube un archivo <strong>.csv</strong> o <strong>.xlsx</strong> con columnas <code>RUT</code> y <code>Nombre</code>.
+                            Sube un archivo <strong>.csv</strong> o <strong>.xlsx</strong> con columnas <code>Nombre</code>, <code>Correo</code> y <code>RUT</code>.
+                            El correo es el del alumno; si la columna no viene, se genera uno desde el RUT (<code>&lt;rut&gt;@alumnos.examai.cl</code>),
+                            que sirve para identificarlo pero no para contactarlo.
                             Los alumnos se crearán si no existen y se inscribirán en el curso.
                         </p>
 

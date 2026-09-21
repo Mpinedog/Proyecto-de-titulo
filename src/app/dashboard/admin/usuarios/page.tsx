@@ -63,7 +63,12 @@ export default function UsuariosPage() {
         setLoading(false);
     }
 
-    useEffect(() => { void loadUsers(); }, []);
+    // 21-sep-2026: se difiere la invocación a un microtask (en vez de
+    // `void loadUsers()` directo) para que el primer setState de loadUsers
+    // (setLoading(true)) no corra sincrónicamente dentro del efecto —
+    // eslint react-hooks/set-state-in-effect. Mismo patrón que recomienda
+    // React para fetch-on-mount, sin cambiar el comportamiento observable.
+    useEffect(() => { void Promise.resolve().then(loadUsers); }, []);
 
     function openCreate() {
         setForm(EMPTY_FORM);

@@ -5,7 +5,9 @@ import { GraduationCap, LogOut } from "lucide-react";
 
 export default async function StudentLayout({ children }: { children: React.ReactNode }) {
     const session = await getSession();
-    if (!session || session.role !== "STUDENT") redirect("/login");
+    // 10-sep-2026: el ADMIN también puede entrar al portal del estudiante
+    // (para probar ese flujo con su propia cuenta), no solo un rol STUDENT.
+    if (!session || (session.role !== "STUDENT" && session.role !== "ADMIN")) redirect("/login");
 
     return (
         <div className="app-shell d-flex flex-column min-vh-100">

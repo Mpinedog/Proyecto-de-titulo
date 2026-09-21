@@ -43,18 +43,12 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ success: false, error: "Nombre de curso requerido" }, { status: 400 });
         }
 
-        // Usa el primer profesor disponible si no se especifica
-        let professorId = (body?.professorId ?? "").toString().trim();
-        if (!professorId) {
-            const professor = await prisma.user.findFirst({ where: { role: "PROFESSOR" } });
-            if (!professor) {
-                return NextResponse.json(
-                    { success: false, error: "No hay profesores registrados en el sistema" },
-                    { status: 400 },
-                );
-            }
-            professorId = professor.id;
-        }
+        // 10-sep-2026: si no se especifica professorId, el dueño del curso
+        // es quien lo está creando (session.id) — antes buscaba "el primer
+        // profesor disponible" con role PROFESSOR, lo que rompía la creación
+        // de cursos para un ADMIN en una base limpia sin profesores todavía
+        // (el ADMIN también puede actuar como profesor, ver [[sa-app]]).
+        const professorId = (body?.professorId ?? "").toString().trim() || session.id;
 
         const course = await prisma.course.create({
             data: { name, code, semester, professorId },

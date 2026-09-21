@@ -26,6 +26,10 @@ model User {
   id              String       @id @default(uuid())
   name            String
   email           String       @unique
+  // 10-sep-2026: el RUT vivía disfrazado dentro de un email sintético
+  // (<rut>@alumnos.examai.cl). Ahora `email` es el correo real del alumno y el
+  // RUT tiene su propia columna, opcional (profesores/admin no tienen) y única.
+  rut             String?      @unique
   role            Role
   password        String       @default("demo1234")
   createdAt       DateTime     @default(now()) @map("created_at")

@@ -10,6 +10,7 @@ type Evaluation = {
     id: string;
     title: string;
     course: { id: string; name: string; enrollments: Enrollment[] };
+    rubricFileUrl: string | null;
     rubricCriteria: { id: string }[];
 };
 
@@ -161,7 +162,14 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
     }, [evaluationId]);
 
     const students: Student[] = (evaluation?.course.enrollments ?? []).map((e) => e.student);
-    const hasRubric = (evaluation?.rubricCriteria?.length ?? 0) > 0;
+    // 10-sep-2026: esto miraba `rubricCriteria.length`, que es el DESGLOSE por
+    // pregunta, no la pauta. Con corrección holística el grader solo necesita
+    // `rubricFileUrl` (ver /api/evaluations/[id]/grade, que rechaza con "no
+    // tiene una pauta de corrección subida"); los criterios son opcionales y
+    // sirven para la tabla por pregunta. Si la extracción automática de la
+    // pauta fallaba, la evaluación tenía pauta pero cero criterios y esta
+    // pantalla saltaba la corrección diciendo "sin pauta configurada".
+    const hasPauta = !!evaluation?.rubricFileUrl;
 
     const addFiles = useCallback((incoming: FileList | File[]) => {
         const accepted = Array.from(incoming).filter((f) => {
@@ -195,23 +203,43 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
         setFiles((prev) => prev.map((f) => f.id === id ? { ...f, studentId: studentId || null } : f));
     }
 
-    const uploadOne = useCallback(async (entry: FileEntry): Promise<FileEntry> => {
+    // 10-sep-2026: `res.json()` revienta si el servidor responde algo que no es
+    // JSON (una página de error 500, un 413 por archivo grande). Como esa
+    // excepción salía de uploadOne y de handleUploadAll sin que nadie la
+    // atrapara, la fila se quedaba con el spinner girando para siempre y el
+    // botón bloqueado en "Subiendo...".
+    const readJson = useCallback(async <T,>(res: Response, contexto: string): Promise<T> => {
+        const text = await res.text();
+        try {
+            return JSON.parse(text) as T;
+        } catch {
+            const detalle = text.trim().slice(0, 140) || "(respuesta vacía)";
+            throw new Error(`${contexto}: el servidor respondió ${res.status} y no fue JSON — ${detalle}`);
+        }
+    }, []);
+
+    const uploadOne = useCallback(async (
+        entry: FileEntry,
+        setPhase: (mensaje: string) => void,
+    ): Promise<FileEntry> => {
         if (!entry.studentId) {
             return { ...entry, status: "error", message: "Sin alumno asignado" };
         }
 
         // 1. Upload the actual file to /public/uploads/[evaluationId]/
+        setPhase("Subiendo archivo...");
         const form = new FormData();
         form.append("file", entry.file);
         form.append("evaluationId", evaluationId);
         const uploadRes = await fetch("/api/upload", { method: "POST", body: form });
-        const uploadData = await uploadRes.json() as { success: boolean; url?: string; error?: string };
+        const uploadData = await readJson<{ success: boolean; url?: string; error?: string }>(uploadRes, "Al subir el archivo");
         if (!uploadData.success) {
             return { ...entry, status: "error", message: uploadData.error ?? "Error al subir archivo" };
         }
 
         // 2. Registrar la entrega con el archivo subido. 28-ago-2026: ya no
         // se corre OCR acá — la IA va a leer la foto directamente más abajo.
+        setPhase("Registrando entrega...");
         const res = await fetch("/api/records/batch", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -224,8 +252,23 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                 }],
             }),
         });
-        const data = await res.json() as { success: boolean; error?: string; results?: Array<{ studentId: string; submissionId: string }> };
-        if (!data.success) return { ...entry, status: "error", message: data.error ?? "Error" };
+        const data = await readJson<{
+            success: boolean;
+            error?: string;
+            errors?: Array<{ record: string; error: string }>;
+            results?: Array<{ studentId: string; submissionId: string }>;
+        }>(res, "Al registrar la entrega");
+        if (!data.success) {
+            return { ...entry, status: "error", message: data.error ?? data.errors?.[0]?.error ?? "Error" };
+        }
+
+        // 10-sep-2026: si el batch no devolvió submissionId la entrega NO quedó
+        // registrada — antes esto se marcaba como éxito ("Ingresado — no se
+        // pudo calificar"), escondiendo que no se había guardado nada.
+        const submissionId = data.results?.[0]?.submissionId;
+        if (!submissionId) {
+            return { ...entry, status: "error", message: data.errors?.[0]?.error ?? "No se pudo registrar la entrega" };
+        }
 
         if (!isGradable(entry.file)) {
             return { ...entry, status: "success", message: "Subido — formato no soportado para calificación directa (solo imágenes y PDF)" };
@@ -237,39 +280,63 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
         // El resultado queda en estado AI_GRADED — el profesor lo sigue
         // revisando/editando antes de publicarlo, no se salta el HITL, solo
         // se ahorra el paso manual.
-        if (!hasRubric) {
-            return { ...entry, status: "success", message: "Ingresado — sin pauta configurada, no se calificó" };
+        if (!hasPauta) {
+            return { ...entry, status: "success", message: "Ingresado — sin pauta subida, no se calificó" };
         }
-        const submissionId = data.results?.[0]?.submissionId;
-        if (!submissionId) {
-            return { ...entry, status: "success", message: "Ingresado — no se pudo calificar (sin submissionId)" };
-        }
+        // Esta llamada es la lenta: la IA lee la pauta y el examen completos.
+        // En un PDF escaneado de varias páginas puede tardar bastante, así que
+        // se dice explícitamente en vez de dejar un spinner mudo.
+        setPhase("Corrigiendo con IA... (puede tardar)");
         try {
             const gradeRes = await fetch(`/api/evaluations/${evaluationId}/grade`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ submissionId }),
             });
-            const gradeData = await gradeRes.json() as { success: boolean; nota?: number; error?: string };
+            const gradeData = await readJson<{ success: boolean; nota?: number; error?: string }>(gradeRes, "Al calificar");
             if (gradeData.success) {
                 return { ...entry, status: "success", message: `Corregido — nota ${gradeData.nota}` };
             }
             return { ...entry, status: "success", message: `Ingresado — no se pudo calificar: ${gradeData.error ?? "error desconocido"}` };
-        } catch {
-            return { ...entry, status: "success", message: "Ingresado — no se pudo calificar (error de red)" };
+        } catch (e) {
+            // La entrega YA quedó guardada; solo falló la corrección, así que
+            // esto no es un error de ingreso — se puede reintentar desde la
+            // consola de auditoría con "Calificar con IA".
+            const detalle = e instanceof Error ? e.message : "error de red";
+            return { ...entry, status: "success", message: `Ingresado — no se pudo calificar: ${detalle}` };
         }
-    }, [evaluationId, hasRubric]);
+    }, [evaluationId, hasPauta, readJson]);
 
     async function handleUploadAll() {
         const pending = files.filter((f) => f.status === "pending");
         if (pending.length === 0) return;
         setUploading(true);
-        for (const entry of pending) {
-            setFiles((prev) => prev.map((f) => f.id === entry.id ? { ...f, status: "uploading" } : f));
-            const result = await uploadOne(entry);
-            setFiles((prev) => prev.map((f) => f.id === entry.id ? result : f));
+        try {
+            for (const entry of pending) {
+                setFiles((prev) => prev.map((f) => f.id === entry.id ? { ...f, status: "uploading", message: "Subiendo archivo..." } : f));
+
+                const setPhase = (mensaje: string) => {
+                    setFiles((prev) => prev.map((f) => f.id === entry.id ? { ...f, message: mensaje } : f));
+                };
+
+                // Cada archivo se aísla: si uno explota, los demás siguen y la
+                // fila queda en error en vez de girando indefinidamente.
+                let result: FileEntry;
+                try {
+                    result = await uploadOne(entry, setPhase);
+                } catch (e) {
+                    console.error("[ingresar] fallo al procesar", entry.file.name, e);
+                    result = {
+                        ...entry,
+                        status: "error",
+                        message: e instanceof Error ? e.message : "Error inesperado al procesar el archivo",
+                    };
+                }
+                setFiles((prev) => prev.map((f) => f.id === entry.id ? result : f));
+            }
+        } finally {
+            setUploading(false);
         }
-        setUploading(false);
     }
 
     if (loading) return <div className="d-flex justify-content-center py-5"><div className="spinner-border text-primary" role="status" /></div>;
@@ -294,26 +361,37 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                     </p>
                 </div>
                 {files.length > 0 && pending.length > 0 && (
-                    <button
-                        type="button"
-                        className="btn btn-primary d-flex align-items-center gap-2"
-                        disabled={uploading}
-                        onClick={() => void handleUploadAll()}
-                    >
-                        {uploading
-                            ? <><span className="spinner-border spinner-border-sm" role="status" /> Subiendo...</>
-                            : <><Upload size={15} /> Ingresar {pending.length} examen{pending.length !== 1 ? "es" : ""}</>
-                        }
-                    </button>
+                    <div className="text-md-end">
+                        <button
+                            type="button"
+                            className="btn btn-primary d-flex align-items-center gap-2"
+                            disabled={uploading || unmatched.length > 0}
+                            onClick={() => void handleUploadAll()}
+                        >
+                            {uploading
+                                ? <><span className="spinner-border spinner-border-sm" role="status" /> Subiendo...</>
+                                : <><Upload size={15} /> Ingresar {pending.length} examen{pending.length !== 1 ? "es" : ""}</>
+                            }
+                        </button>
+                        {/* 10-sep-2026: antes el botón quedaba habilitado y cada archivo sin
+                        alumno fallaba en silencio dentro de su fila — se veía como que el
+                        clic no hacía nada. Ahora el motivo está junto al botón. */}
+                        {unmatched.length > 0 && !uploading && (
+                            <div className="text-danger small mt-2 d-flex align-items-center gap-1 justify-content-md-end">
+                                <AlertCircle size={13} />
+                                Asigna alumno a {unmatched.length} archivo{unmatched.length !== 1 ? "s" : ""} para poder ingresar
+                            </div>
+                        )}
+                    </div>
                 )}
             </div>
 
-            {!loading && evaluation && !hasRubric && (
+            {!loading && evaluation && !hasPauta && (
                 <div className="alert alert-warning d-flex align-items-center gap-2 mb-4" role="alert">
                     <AlertCircle size={16} />
                     <span>
-                        Esta evaluación no tiene pauta/rúbrica configurada — los exámenes se van a subir,
-                        pero no se van a calificar automáticamente. Configúrala en la pestaña &quot;Rúbrica&quot; de la evaluación.
+                        Esta evaluación no tiene pauta subida — los exámenes se van a subir,
+                        pero no se van a calificar automáticamente. Súbela en la pestaña &quot;Rúbrica&quot; de la evaluación.
                     </span>
                 </div>
             )}
@@ -484,7 +562,12 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                                                         ? <span className="badge text-bg-secondary">Pendiente</span>
                                                         : <span className="badge text-bg-danger">Sin alumno</span>
                                                 )}
-                                                {entry.status === "uploading" && <span className="spinner-border spinner-border-sm text-primary" role="status" />}
+                                                {entry.status === "uploading" && (
+                                                    <span className="d-flex align-items-center gap-2 small justify-content-center text-primary">
+                                                        <span className="spinner-border spinner-border-sm" role="status" />
+                                                        {entry.message || "Procesando..."}
+                                                    </span>
+                                                )}
                                                 {entry.status === "success" && (
                                                     <span className="d-flex align-items-center gap-1 small justify-content-center text-success">
                                                         <CheckCircle size={14} />

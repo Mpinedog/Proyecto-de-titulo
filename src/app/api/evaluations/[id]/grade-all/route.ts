@@ -25,6 +25,7 @@ export async function POST(
             where: { id },
             include: {
                 course: { select: { name: true, professorId: true } },
+                rubricCriteria: true,
             },
         });
 
@@ -158,6 +159,7 @@ export async function POST(
                         pautaInput,
                         passingPercentage,
                         aiConfig,
+                        criteria: assessment.rubricCriteria.map((c) => ({ id: c.id, name: c.name, maxScore: Number(c.maxScore) })),
                     },
                     routing,
                 );
@@ -184,7 +186,21 @@ export async function POST(
                         },
                     });
 
+                    // 09-sep-2026: desglose por pregunta de la corrección holística
+                    // (result.questionScores, ver grader.ts) — no reemplaza
+                    // aiTotalScore como fuente de la nota, es solo el detalle
+                    // para la tabla de resultados.
                     await tx.gradingDetail.deleteMany({ where: { gradingId: grading.id } });
+                    if (result.questionScores.length > 0) {
+                        await tx.gradingDetail.createMany({
+                            data: result.questionScores.map((qs) => ({
+                                gradingId: grading.id,
+                                rubricCriteriaId: qs.criteriaId,
+                                aiScore: qs.score,
+                                aiFeedback: qs.comment,
+                            })),
+                        });
+                    }
 
                     await tx.evaluationTrace.create({
                         data: {
@@ -228,6 +244,13 @@ export async function POST(
                             promptTokens: result.promptTokens,
                             completionTokens: result.completionTokens,
                             executionTimeMs,
+                            details: result.questionScores.length > 0 ? {
+                                create: result.questionScores.map((qs) => ({
+                                    rubricCriteriaId: qs.criteriaId,
+                                    score: qs.score,
+                                    feedback: qs.comment,
+                                })),
+                            } : undefined,
                         },
                     });
                 });

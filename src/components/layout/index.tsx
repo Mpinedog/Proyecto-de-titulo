@@ -1,22 +1,57 @@
 "use client";
 import Link from "next/link";
-import { LayoutDashboard, FileText, Settings, BarChart3, Plus, Menu, X, BookOpen, LogOut, User, ShieldCheck } from "lucide-react";
+import {
+    LayoutDashboard,
+    FileText,
+    Settings,
+    BarChart3,
+    Plus,
+    Menu,
+    X,
+    BookOpen,
+    LogOut,
+    ShieldCheck,
+    GraduationCap,
+    ScanLine,
+    Sparkles,
+} from "lucide-react";
 import { useState, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, usePathname } from "next/navigation";
 
 type Me = { id: string; name: string; email: string; role: string };
+
+function roleLabel(role: string) {
+    if (role === "PROFESSOR") return "Profesor/a";
+    if (role === "ADMIN") return "Administrador/a";
+    return "Estudiante";
+}
+
+function initials(name?: string | null) {
+    return (
+        (name ?? "")
+            .split(" ")
+            .filter(Boolean)
+            .slice(0, 2)
+            .map((p) => p[0]?.toUpperCase() ?? "")
+            .join("") || "?"
+    );
+}
 
 export function Header() {
     return (
         <header className="app-navbar sticky-top">
-            <div className="container-fluid px-4 py-3 d-flex justify-content-between align-items-center">
-                <Link href="/dashboard" className="text-decoration-none fw-bold fs-4 app-title-gradient">
+            <div className="container-fluid h-100 px-3 px-md-4 d-flex justify-content-between align-items-center">
+                <Link href="/dashboard" className="app-brand">
+                    <span className="app-brand-mark">
+                        <ScanLine size={17} strokeWidth={2.2} />
+                    </span>
                     ExamAI
                 </Link>
-                <div className="d-none d-md-flex align-items-center gap-3 text-secondary">
-                    <span className="small">Escaneo</span>
-                    <span className="small">Transcripción</span>
-                    <span className="small">Evaluación IA</span>
+                <div className="d-none d-md-flex align-items-center gap-2">
+                    <span className="app-topbar-chip">
+                        <Sparkles size={12} />
+                        Corrección asistida por IA
+                    </span>
                 </div>
             </div>
         </header>
@@ -25,6 +60,7 @@ export function Header() {
 
 export function Sidebar() {
     const router = useRouter();
+    const pathname = usePathname();
     const [isOpen, setIsOpen] = useState(false);
     const [me, setMe] = useState<Me | null>(null);
 
@@ -40,58 +76,91 @@ export function Sidebar() {
         router.push("/login");
     }
 
-    const menuItems = [
-        { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-        { href: "/dashboard/cursos", label: "Cursos", icon: BookOpen },
-        { href: "/dashboard/nuevo-escaneo", label: "Nuevo Escaneo", icon: Plus },
-        { href: "/dashboard/mis-examenes", label: "Mis Exámenes", icon: FileText },
-        { href: "/dashboard/resultados", label: "Resultados", icon: BarChart3 },
-        { href: "/dashboard/configuracion", label: "Configuración", icon: Settings },
-        ...(me?.role === "ADMIN"
-            ? [{ href: "/dashboard/admin", label: "Administración", icon: ShieldCheck }]
-            : []),
+    // Los ítems se agrupan para que el sidebar se lea como un índice y no como
+    // una lista plana de siete enlaces.
+    const groups: { label: string | null; items: { href: string; label: string; icon: typeof LayoutDashboard }[] }[] = [
+        {
+            label: null,
+            items: [
+                { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+                { href: "/dashboard/cursos", label: "Cursos", icon: BookOpen },
+            ],
+        },
+        {
+            label: "Corrección",
+            items: [
+                { href: "/dashboard/nuevo-escaneo", label: "Nuevo escaneo", icon: Plus },
+                { href: "/dashboard/mis-examenes", label: "Mis exámenes", icon: FileText },
+                { href: "/dashboard/resultados", label: "Resultados", icon: BarChart3 },
+            ],
+        },
+        {
+            label: "Cuenta",
+            items: [
+                { href: "/dashboard/configuracion", label: "Configuración", icon: Settings },
+                ...(me?.role === "ADMIN"
+                    ? [
+                          { href: "/dashboard/admin", label: "Administración", icon: ShieldCheck },
+                          // 10-sep-2026: el ADMIN también puede entrar al portal del
+                          // estudiante (ver src/app/student/layout.tsx).
+                          { href: "/student", label: "Portal del estudiante", icon: GraduationCap },
+                      ]
+                    : []),
+            ],
+        },
     ];
+
+    function isActive(href: string) {
+        if (href === "/dashboard") return pathname === "/dashboard";
+        return pathname === href || pathname.startsWith(`${href}/`);
+    }
 
     return (
         <>
             <button
                 type="button"
                 onClick={() => setIsOpen(!isOpen)}
-                className="btn btn-outline-primary d-md-none position-fixed sidebar-toggle"
+                className="btn btn-outline-secondary btn-sm d-md-none position-fixed sidebar-toggle"
+                aria-label={isOpen ? "Cerrar menú" : "Abrir menú"}
+                aria-expanded={isOpen}
             >
-                {isOpen ? <X /> : <Menu />}
+                {isOpen ? <X size={18} /> : <Menu size={18} />}
             </button>
 
-            <aside className={`${isOpen ? "d-block" : "d-none"} d-md-block border-end bg-white app-sidebar d-flex flex-column`}>
-                <nav className="p-3 d-flex flex-column gap-2 flex-grow-1">
-                    {menuItems.map(({ href, label, icon: Icon }) => (
-                        <Link
-                            key={href}
-                            href={href}
-                            onClick={() => setIsOpen(false)}
-                            className="sidebar-link text-decoration-none d-flex align-items-center gap-2 px-3 py-2"
-                        >
-                            <Icon size={18} />
-                            <span className="fw-medium">{label}</span>
-                        </Link>
+            <aside className={`${isOpen ? "d-block" : "d-none"} d-md-flex app-sidebar flex-column flex-shrink-0`}>
+                <nav className="app-sidebar-nav flex-grow-1" aria-label="Navegación principal">
+                    {groups.map((group, gi) => (
+                        <div key={group.label ?? `g${gi}`}>
+                            {group.label && <div className="app-nav-group-label">{group.label}</div>}
+                            {group.items.map(({ href, label, icon: Icon }) => (
+                                <Link
+                                    key={href}
+                                    href={href}
+                                    onClick={() => setIsOpen(false)}
+                                    aria-current={isActive(href) ? "page" : undefined}
+                                    className={`sidebar-link ${isActive(href) ? "active" : ""}`}
+                                >
+                                    <Icon size={17} />
+                                    <span>{label}</span>
+                                </Link>
+                            ))}
+                        </div>
                     ))}
                 </nav>
 
                 {me && (
-                    <div className="p-3 border-top">
-                        <div className="d-flex align-items-center gap-2 mb-2">
-                            <div className="rounded-circle bg-primary-subtle text-primary d-flex align-items-center justify-content-center" style={{ width: 32, height: 32, flexShrink: 0 }}>
-                                <User size={14} />
-                            </div>
+                    <div className="app-sidebar-footer">
+                        <div className="app-user-card">
+                            <span className="app-avatar" aria-hidden="true">{initials(me.name)}</span>
                             <div className="overflow-hidden">
-                                <div className="fw-medium small text-truncate">{me.name}</div>
-                                <div className="text-secondary" style={{ fontSize: "0.7rem" }}>{me.role === "PROFESSOR" ? "Profesor/a" : me.role === "ADMIN" ? "Admin" : "Estudiante"}</div>
+                                <div className="app-user-name text-truncate">{me.name}</div>
+                                <div className="app-user-role">{roleLabel(me.role)}</div>
                             </div>
                         </div>
                         <button
                             type="button"
                             onClick={() => void handleLogout()}
-                            className="btn btn-outline-danger btn-sm w-100 d-flex align-items-center justify-content-center gap-2"
+                            className="btn btn-outline-secondary btn-sm w-100 d-flex align-items-center justify-content-center gap-2"
                         >
                             <LogOut size={14} /> Cerrar sesión
                         </button>
@@ -104,9 +173,10 @@ export function Sidebar() {
 
 export function Footer() {
     return (
-        <footer className="mt-4 py-3 border-top bg-white">
-            <div className="container-fluid text-center text-secondary small">
-                <p>© 2026 ExamAI. Todos los derechos reservados.</p>
+        <footer className="py-3 border-top bg-white">
+            <div className="container-fluid px-3 px-md-4 d-flex flex-wrap justify-content-between gap-2 text-secondary small">
+                <span>© 2026 ExamAI</span>
+                <span className="text-muted">Escaneo · Corrección IA · Auditoría docente</span>
             </div>
         </footer>
     );

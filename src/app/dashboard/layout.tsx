@@ -9,9 +9,9 @@ export default function DashboardLayout({
     return (
         <div className="app-shell d-flex flex-column">
             <Header />
-            <div className="d-flex flex-grow-1">
+            <div className="d-flex flex-grow-1 app-shell-body">
                 <Sidebar />
-                <main className="flex-grow-1 p-3 p-md-4">
+                <main className="flex-grow-1 app-main">
                     {children}
                 </main>
             </div>

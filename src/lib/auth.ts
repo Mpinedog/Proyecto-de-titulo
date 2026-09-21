@@ -12,12 +12,29 @@ export type SessionUser = {
 export async function getSession(): Promise<SessionUser | null> {
     const cookieStore = await cookies();
     const cookie = cookieStore.get("examai_session");
-    if (!cookie?.value) return null;
-    const parsed = parseSessionCookie(cookie.value);
-    if (!parsed) return null;
-    const user = await prisma.user.findUnique({
-        where: { id: parsed.id },
-        select: { id: true, name: true, email: true, role: true },
-    });
-    return user as SessionUser | null;
+    if (cookie?.value) {
+        const parsed = parseSessionCookie(cookie.value);
+        if (parsed) {
+            const user = await prisma.user.findUnique({
+                where: { id: parsed.id },
+                select: { id: true, name: true, email: true, role: true },
+            });
+            if (user) return user as SessionUser;
+        }
+    }
+
+    // 10-sep-2026: STAGE=dev — sin cookie de sesión válida, no se exige
+    // login. Se entra automáticamente como el usuario ADMIN (acceso total;
+    // además evita los límites de correcciones/tokens, ver correctionLimit.ts).
+    // No aplica si ya hay una cookie válida de otro rol (permite seguir
+    // probando como profesor/alumno cuando se inicia sesión explícitamente).
+    if (process.env.STAGE === "dev") {
+        const admin = await prisma.user.findFirst({
+            where: { role: "ADMIN" },
+            select: { id: true, name: true, email: true, role: true },
+        });
+        if (admin) return admin as SessionUser;
+    }
+
+    return null;
 }
