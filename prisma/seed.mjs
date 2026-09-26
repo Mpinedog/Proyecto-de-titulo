@@ -41,7 +41,6 @@ async function main() {
         prisma.grading.deleteMany(),
         prisma.submission.deleteMany(),
         prisma.rubricCriteria.deleteMany(),
-        prisma.courseMaterial.deleteMany(),
         prisma.assessment.deleteMany(),
         prisma.enrollment.deleteMany(),
         prisma.course.deleteMany(),

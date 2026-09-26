@@ -377,7 +377,6 @@ export default function NuevoEscaneoPage() {
         const records = uploaded.map((item) => ({
             studentId: item.studentId as string,
             fileName: item.uploadedUrl as string,
-            textoExtraido: "",
         }));
 
         setIsSaving(true);

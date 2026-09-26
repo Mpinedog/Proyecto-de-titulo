@@ -1,7 +1,7 @@
 "use client";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, BookOpen, Plus, Users, FileText, Package, Upload, X, CheckCircle, BarChart2, Trash2, Download } from "lucide-react";
+import { ArrowLeft, BookOpen, Plus, Users, FileText, Upload, X, CheckCircle, BarChart2, Download } from "lucide-react";
 import { Card, Button, Modal } from "@/components/common";
 import { exportGradebookExcel } from "@/lib/excelExport";
 
@@ -17,7 +17,6 @@ type Assessment = {
     _count: { submissions: number; rubricCriteria: number };
     submissions: AssessmentSub[];
 };
-type Material = { id: string; title: string; fileUrl: string };
 type Course = {
     id: string;
     code: string;
@@ -26,7 +25,6 @@ type Course = {
     professor: { id: string; name: string; email: string };
     assessments: Assessment[];
     enrollments: Enrollment[];
-    materials: Material[];
 };
 
 type StudentRow = { rut: string; nombre: string; email: string };
@@ -119,7 +117,7 @@ async function parseXLSX(buffer: ArrayBuffer): Promise<StudentRow[]> {
 
 export default function CursoDetallePage({ params }: { params: Promise<{ courseId: string }> }) {
     const { courseId } = use(params);
-    const [tab, setTab] = useState<"evaluaciones" | "alumnos" | "materiales" | "notas">("evaluaciones");
+    const [tab, setTab] = useState<"evaluaciones" | "alumnos" | "notas">("evaluaciones");
     const [course, setCourse] = useState<Course | null>(null);
     const [loading, setLoading] = useState(true);
 
@@ -147,13 +145,6 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
 
     const [gradesLoading, setGradesLoading] = useState(false);
     const [gradesData, setGradesData] = useState<GradesData | null>(null);
-
-    // Material upload state
-    const [matFile, setMatFile] = useState<File | null>(null);
-    const [matTitle, setMatTitle] = useState("");
-    const [matUploading, setMatUploading] = useState(false);
-    const [matError, setMatError] = useState("");
-    const matInputRef = useRef<HTMLInputElement>(null);
 
     const loadCourse = useCallback(async () => {
         setLoading(true);
@@ -322,39 +313,6 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
         setImportResult(null);
     }, []);
 
-    async function handleUploadMaterial() {
-        if (!matFile || !matTitle.trim()) return;
-        setMatUploading(true);
-        setMatError("");
-        try {
-            const fd = new FormData();
-            fd.append("file", matFile);
-            fd.append("evaluationId", `material-${courseId}`);
-            const upRes = await fetch("/api/upload", { method: "POST", body: fd });
-            const upData = await upRes.json() as { success: boolean; url?: string; error?: string };
-            if (!upData.success || !upData.url) { setMatError(upData.error ?? "Error al subir archivo."); return; }
-
-            const createRes = await fetch(`/api/courses/${courseId}/materials`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ title: matTitle.trim(), fileUrl: upData.url }),
-            });
-            const createData = await createRes.json() as { success: boolean; error?: string };
-            if (!createData.success) { setMatError(createData.error ?? "Error al guardar material."); return; }
-
-            setMatFile(null);
-            setMatTitle("");
-            void loadCourse();
-        } finally {
-            setMatUploading(false);
-        }
-    }
-
-    async function handleDeleteMaterial(materialId: string) {
-        await fetch(`/api/courses/${courseId}/materials/${materialId}`, { method: "DELETE" });
-        void loadCourse();
-    }
-
     if (loading) {
         return <div className="d-flex justify-content-center py-5"><div className="spinner-border text-primary" role="status" /></div>;
     }
@@ -399,12 +357,6 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                     <button type="button" className={`nav-link d-flex align-items-center gap-2 ${tab === "alumnos" ? "active" : ""}`} onClick={() => setTab("alumnos")}>
                         <Users size={15} /> Alumnos
                         <span className="badge text-bg-secondary">{course.enrollments.length}</span>
-                    </button>
-                </li>
-                <li className="nav-item">
-                    <button type="button" className={`nav-link d-flex align-items-center gap-2 ${tab === "materiales" ? "active" : ""}`} onClick={() => setTab("materiales")}>
-                        <Package size={15} /> Material RAG
-                        <span className="badge text-bg-secondary">{course.materials.length}</span>
                     </button>
                 </li>
                 <li className="nav-item">
@@ -631,118 +583,6 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                             </div>
                         )}
                     </Card>
-                </div>
-            )}
-
-            {tab === "materiales" && (
-                <div className="row g-3">
-                    {/* Upload form */}
-                    <div className="col-12 col-lg-4">
-                        <Card className="border-0">
-                            <h2 className="h6 fw-semibold mb-3">Subir material</h2>
-                            <input
-                                ref={matInputRef}
-                                type="file"
-                                accept=".pdf,.doc,.docx"
-                                className="d-none"
-                                aria-label="Seleccionar archivo de material RAG"
-                                onChange={(e) => {
-                                    const f = e.target.files?.[0];
-                                    if (f) { setMatFile(f); if (!matTitle) setMatTitle(f.name.replace(/\.[^.]+$/, "")); }
-                                    e.target.value = "";
-                                }}
-                            />
-                            <div
-                                className={`import-drop-zone border rounded-3 text-center py-4 px-3 mb-3 ${matFile ? "border-success bg-success-subtle" : ""}`}
-                                onClick={() => matInputRef.current?.click()}
-                            >
-                                {matFile ? (
-                                    <>
-                                        <FileText size={28} className="text-success mb-1" />
-                                        <p className="fw-medium small mb-0 text-success">{matFile.name}</p>
-                                        <p className="text-secondary small mb-0">{(matFile.size / 1024).toFixed(0)} KB</p>
-                                    </>
-                                ) : (
-                                    <>
-                                        <Upload size={28} className="text-secondary mb-1" />
-                                        <p className="fw-medium small mb-1">Arrastra o haz clic</p>
-                                        <p className="text-secondary small mb-0">.pdf, .doc, .docx</p>
-                                    </>
-                                )}
-                            </div>
-                            <div className="mb-3">
-                                <label className="form-label small fw-medium">Título del material</label>
-                                <input
-                                    className="form-control"
-                                    placeholder="Ej: Apuntes Unidad 1"
-                                    value={matTitle}
-                                    onChange={(e) => setMatTitle(e.target.value)}
-                                />
-                            </div>
-                            {matError && <div className="alert alert-danger py-2 small mb-3">{matError}</div>}
-                            <button
-                                type="button"
-                                className="btn btn-primary w-100 d-flex align-items-center justify-content-center gap-2"
-                                disabled={!matFile || !matTitle.trim() || matUploading}
-                                onClick={() => void handleUploadMaterial()}
-                            >
-                                {matUploading ? <span className="spinner-border spinner-border-sm" role="status" /> : <Upload size={15} />}
-                                {matUploading ? "Subiendo..." : "Subir material"}
-                            </button>
-                        </Card>
-                    </div>
-
-                    {/* Materials list */}
-                    <div className="col-12 col-lg-8">
-                        <Card className="border-0">
-                            <div className="d-flex justify-content-between align-items-center mb-3">
-                                <h2 className="h6 fw-semibold mb-0">Materiales cargados</h2>
-                                <span className="badge text-bg-secondary">{course.materials.length} archivos</span>
-                            </div>
-                            {course.materials.length === 0 ? (
-                                <div className="text-center py-5">
-                                    <Package size={40} className="text-secondary mb-2" />
-                                    <p className="text-secondary mb-1">Sin materiales de referencia.</p>
-                                    <p className="text-secondary small">Material de referencia del curso (RAG: pendiente de implementar — todavía no se usa en la corrección con IA).</p>
-                                </div>
-                            ) : (
-                                <div className="table-responsive">
-                                    <table className="table align-middle mb-0">
-                                        <thead>
-                                            <tr>
-                                                <th>Título</th>
-                                                <th>Archivo</th>
-                                                <th><span className="visually-hidden">Acciones</span></th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {course.materials.map((m) => (
-                                                <tr key={m.id}>
-                                                    <td className="fw-medium">{m.title}</td>
-                                                    <td>
-                                                        <a href={m.fileUrl} download className="text-secondary small text-decoration-none d-flex align-items-center gap-1">
-                                                            <FileText size={13} />
-                                                            {m.fileUrl.split("/").pop()}
-                                                        </a>
-                                                    </td>
-                                                    <td className="text-end">
-                                                        <button
-                                                            type="button"
-                                                            className="btn btn-sm btn-outline-danger"
-                                                            aria-label={`Eliminar ${m.title}`}
-                                                            onClick={() => void handleDeleteMaterial(m.id)}
-                                                        >
-                                                            <Trash2 size={13} />
-                                                        </button>
-                                                    </td>
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            )}
-                        </Card>
-                    </div>
                 </div>
             )}
 

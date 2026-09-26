@@ -64,7 +64,6 @@ export interface AppSubmission {
     assessmentId: string;
     studentId: string;
     fileUrl: string | null;
-    ocrTranscript: string | null;
     submittedAt: Date;
     student?: Pick<AppUser, "id" | "name" | "email">;
     assessment?: AppAssessment & { course?: Pick<AppCourse, "id" | "name"> };

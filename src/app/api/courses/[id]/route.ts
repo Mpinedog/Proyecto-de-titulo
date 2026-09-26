@@ -33,7 +33,6 @@ export async function GET(
                     include: { student: { select: { id: true, name: true, email: true } } },
                     orderBy: { student: { name: "asc" } },
                 },
-                materials: { orderBy: { title: "asc" } },
             },
         });
         if (!course) {

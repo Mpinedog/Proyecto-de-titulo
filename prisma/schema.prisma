@@ -59,7 +59,6 @@ model Course {
   professor   User             @relation("ProfessorCourses", fields: [professorId], references: [id])
   enrollments Enrollment[]
   assessments Assessment[]
-  materials   CourseMaterial[]
 
   @@map("courses")
 }
@@ -75,7 +74,7 @@ model Enrollment {
   @@map("enrollments")
 }
 
-// ─── Módulo 2: Configuración de Evaluación y RAG ─────────────────────────────
+// ─── Módulo 2: Configuración de Evaluación ──────────────────────────────────
 
 model Assessment {
   id               String           @id @default(uuid())
@@ -98,17 +97,6 @@ model Assessment {
 
   @@index([courseId])
   @@map("assessments")
-}
-
-model CourseMaterial {
-  id            String  @id @default(uuid())
-  courseId      String  @map("course_id")
-  title         String
-  fileUrl       String  @map("file_url")
-  vectorIndexId String? @map("vector_index_id")
-  course        Course  @relation(fields: [courseId], references: [id], onDelete: Cascade)
-
-  @@map("course_materials")
 }
 
 model RubricCriteria {
@@ -134,7 +122,6 @@ model Submission {
   studentId      String     @map("student_id")
   fileUrl        String?    @map("file_url")
   submissionText String?    @map("submission_text")
-  ocrTranscript  String?    @map("ocr_transcript")
   submittedAt    DateTime   @default(now()) @map("submitted_at")
   assessment     Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
   student        User       @relation(fields: [studentId], references: [id])
@@ -274,7 +261,6 @@ model EvaluationTrace {
   agentRole         String         @map("agent_role")
   modelUsed         String         @map("model_used")
   chainOfThought    String?        @map("chain_of_thought")
-  ragReferencesUsed String?        @map("rag_references_used")
   promptTokens      Int            @default(0) @map("prompt_tokens")
   completionTokens  Int            @default(0) @map("completion_tokens")
   executionTimeMs   Int            @default(0) @map("execution_time_ms")

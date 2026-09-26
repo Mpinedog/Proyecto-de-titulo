@@ -50,7 +50,6 @@ type Grading = {
 type Submission = {
     id: string;
     fileUrl: string | null;
-    ocrTranscript: string | null;
     student: { id: string; name: string; email: string };
     assessment: {
         id: string;

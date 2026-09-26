@@ -248,7 +248,6 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                 records: [{
                     studentId: entry.studentId,
                     fileName: uploadData.url,
-                    textoExtraido: "",
                 }],
             }),
         });

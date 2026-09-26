@@ -7,7 +7,6 @@ type BatchRecordInput = {
     apellido?: string;
     nombre?: string;
     fileName: string;
-    textoExtraido: string;
 };
 
 type BatchError = { record: string; error: string };
@@ -126,14 +125,12 @@ export async function POST(request: NextRequest) {
                 where: { assessmentId_studentId: { assessmentId, studentId } },
                 update: {
                     fileUrl: record.fileName,
-                    ocrTranscript: record.textoExtraido,
                     submittedAt: new Date(),
                 },
                 create: {
                     assessmentId,
                     studentId,
                     fileUrl: record.fileName,
-                    ocrTranscript: record.textoExtraido,
                 },
             });
             saved++;
