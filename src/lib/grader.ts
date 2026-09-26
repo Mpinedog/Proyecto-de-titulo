@@ -266,8 +266,8 @@ export async function gradeSubmission(
     // problema (TS no infiere lo que "debería" sin ayuda explícita).
     // 09-sep-2026: cache_control ephemeral en el bloque de la pauta — el
     // mismo archivo se reenvía en cada corrección de la evaluación (una
-    // pauta, muchos alumnos, sobre todo en "Calificar todos"/grade-all, que
-    // reutiliza este mismo pautaInput en un loop). Con el breakpoint de
+    // pauta, muchos alumnos, sobre todo en "Calificar con IA" sobre todo el
+    // lote, que llama a /grade una entrega tras otra). Con el breakpoint de
     // cache, Anthropic cobra a precio reducido (~10%) las veces que ese
     // mismo prefijo se reenvía dentro de la ventana de cache (por defecto
     // 5 min), sin cambiar qué lee el modelo ni la precisión — sigue siendo

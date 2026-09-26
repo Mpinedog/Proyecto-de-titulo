@@ -9,7 +9,7 @@ import { exportEvaluationExcel } from "@/lib/excelExport";
 import { AnalyticsTab } from "./AnalyticsTab";
 
 // 28-ago-2026: sin OCR, "¿se puede calificar?" ahora depende de si el
-// archivo de la entrega es un formato soportado, no de si hay ocrTranscript.
+// archivo de la entrega es un formato soportado.
 // 30-ago-2026: se suma PDF (Claude lo procesa nativo, ver src/lib/grader.ts).
 function isGradableFile(fileUrl: string | null | undefined): boolean {
     return !!fileUrl && /\.(jpe?g|png|webp|gif|pdf)$/i.test(fileUrl);
@@ -92,7 +92,6 @@ type Submission = {
     id: string;
     student: { id: string; name: string };
     fileUrl: string | null;
-    ocrTranscript: string | null;
     submittedAt: string;
     grading: Grading | null;
 };
@@ -167,6 +166,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     const [uploadingRubric, setUploadingRubric] = useState(false);
     const [pautaWarning, setPautaWarning] = useState<string | null>(null);
     const [gradingAll, setGradingAll] = useState(false);
+    const [gradeAllProgress, setGradeAllProgress] = useState<{ done: number; total: number } | null>(null);
     const rubricInputRef = useRef<HTMLInputElement>(null);
 
     // AI config state
@@ -529,28 +529,74 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
         });
     }
 
+    // 26-sep-2026: "Calificar con IA" ya no usa un endpoint aparte que
+    // corregía todo el lote dentro de UNA request HTTP (riesgo de timeout con
+    // cursos grandes, sin progreso visible y ~200 líneas duplicadas de
+    // /grade). Ahora el cliente llama a /grade una vez por entrega, en serie:
+    // mismo camino que "Calificar" en una fila, progreso visible, y un error
+    // en una entrega no detiene las demás. Si se alcanza el límite de
+    // correcciones del profesor (429), se detiene el lote.
     async function gradeAll() {
         if (!assessment?.rubricFileUrl) { alert("Sube la pauta de corrección antes de calificar con IA (pestaña Rúbrica)."); return; }
-        const pendingCount = submissions.filter((s) => !s.grading || s.grading.status === "PENDING").length;
-        if (pendingCount === 0) {
+        const pending = submissions.filter((s) => !s.grading || s.grading.status === "PENDING");
+        let candidates = pending;
+        if (pending.length === 0) {
             if (!confirm("Todas las entregas ya tienen calificación IA. ¿Re-calificar todas de todas formas?")) return;
+            candidates = submissions;
         }
+        const targets = candidates.filter((s) => isGradableFile(s.fileUrl));
+        const skipped = candidates.length - targets.length;
+        if (targets.length === 0) {
+            alert("No hay entregas con un archivo calificable (JPG/PNG/WEBP/GIF o PDF).");
+            return;
+        }
+
+        let graded = 0;
+        const errors: string[] = [];
+        let stoppedByLimit: string | null = null;
         setGradingAll(true);
+        setGradeAllProgress({ done: 0, total: targets.length });
         try {
-            const res = await fetch(`/api/evaluations/${evaluationId}/grade-all`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ onlyPending: pendingCount > 0, passingPercentage: 60 }),
-            });
-            const data = await res.json() as { success: boolean; graded?: number; skipped?: number; errors?: number; error?: string };
-            if (!data.success) { alert(data.error ?? "Error al calificar."); }
-            else {
-                alert(`Calificación completada:\n✓ Calificadas: ${data.graded ?? 0}\n— Omitidas (sin imagen soportada): ${data.skipped ?? 0}\n✗ Errores: ${data.errors ?? 0}`);
-                await loadData();
+            for (const submission of targets) {
+                setGradingRows((prev) => ({ ...prev, [submission.id]: true }));
+                try {
+                    const res = await fetch(`/api/evaluations/${evaluationId}/grade`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            submissionId: submission.id,
+                            passingPercentage: assessment.aiPassingPct ?? 60,
+                        }),
+                    });
+                    const data = await res.json().catch(() => ({ success: false, error: `Respuesta inválida del servidor (HTTP ${res.status})` })) as { success: boolean; error?: string };
+                    if (res.status === 429) {
+                        stoppedByLimit = data.error ?? "Límite de correcciones IA alcanzado.";
+                        break;
+                    }
+                    if (data.success) graded++;
+                    else errors.push(`${submission.student.name}: ${data.error ?? "Error al calificar"}`);
+                } catch (e) {
+                    errors.push(`${submission.student.name}: ${e instanceof Error ? e.message : "Error de red"}`);
+                } finally {
+                    setGradingRows((prev) => ({ ...prev, [submission.id]: false }));
+                    setGradeAllProgress((prev) => prev ? { ...prev, done: prev.done + 1 } : prev);
+                }
             }
         } finally {
             setGradingAll(false);
+            setGradeAllProgress(null);
         }
+
+        const lines = [
+            "Calificación completada:",
+            `✓ Calificadas: ${graded}`,
+            `— Omitidas (sin archivo soportado): ${skipped}`,
+            `✗ Errores: ${errors.length}`,
+        ];
+        if (stoppedByLimit) lines.push("", `Se detuvo el lote: ${stoppedByLimit}`);
+        if (errors.length > 0) lines.push("", ...errors.slice(0, 5), ...(errors.length > 5 ? [`... y ${errors.length - 5} más`] : []));
+        alert(lines.join("\n"));
+        await loadData();
     }
 
     async function removeRubricFile() {
@@ -612,7 +658,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                             title={!hasRubric ? "Define una rúbrica primero" : "Calificar todas las entregas pendientes con IA"}
                         >
                             {gradingAll
-                                ? <><span className="spinner-border spinner-border-sm" role="status" /> Calificando...</>
+                                ? <><span className="spinner-border spinner-border-sm" role="status" /> Calificando{gradeAllProgress ? ` ${gradeAllProgress.done}/${gradeAllProgress.total}` : ""}...</>
                                 : <><Brain size={15} /> Calificar con IA</>}
                         </button>
                         <Link href={`/dashboard/evaluaciones/${evaluationId}/ingresar`} className="btn btn-primary btn-sm d-flex align-items-center gap-2">
