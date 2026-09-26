@@ -1,5 +1,56 @@
 # Estado de la app ExamAI y to-do de desarrollo — PT2
 
+## Plan de cambios vigente (26-sep-2026)
+
+Sale de la revisión de arquitectura del 26-sep-2026 (ver en Notion: "Bitácora de decisiones de diseño" y "Arquitectura — del Hito 2 a la implementación"). **Esta sección manda sobre el resto del documento**, que queda como registro histórico.
+
+### Hecho
+- [x] **S1 — Eliminar OCR:** `/api/ocr` (Google Cloud Vision), dependencia `@google-cloud/vision`, variables `GOOGLE_*` de `.env.example`, columna `Submission.ocrTranscript` y el campo `textoExtraido` de `/api/records/batch`.
+- [x] **S6 — Eliminar RAG:** modelo `CourseMaterial` (con `vectorIndexId`), `EvaluationTrace.ragReferencesUsed`, rutas `api/courses/[id]/materials` y la pestaña "Material RAG" del curso. RAG pasa a trabajo futuro (falta acordarlo con el profesor guía).
+- [x] **S4 — Eliminar `grade-all`:** "Calificar con IA" en la consola de la evaluación llama a `/grade` una vez por entrega desde el cliente, con progreso ("Calificando 3/12...") y se detiene si se alcanza el límite de correcciones (HTTP 429). Se borró `api/evaluations/[id]/grade-all/route.ts` (~280 líneas que duplicaban `/grade`).
+- [x] **S5 — `Model_studie/pipeline.py` solo con métricas:** se eliminó la copia en Python del corrector (prompts, Claude/Gemini/Ollama, `--comparar`); quedan `--generar-plantilla-humano` y `--validar-humano`.
+- Requiere correr `npx prisma db push` (borra la tabla `course_materials` y las columnas `ocr_transcript` y `rag_references_used`).
+
+### Por sacar
+- [ ] **S2 — Clasificación por keywords** (`detectExamType`, `detectExamTypeFromCriteria`, guías math/humanities/general, selector `aiExamType`) — se reemplaza por asignatura + tabla de ruteo.
+- [ ] **S3 — Trazas por criterio** (`EvaluationTrace.gradingDetailId`, `GradingDetail.traces`, `GradingVersionDetail.chainOfThought`) — se eliminan como parte de P0.4.
+
+### P0 — Seguridad, almacenamiento y trazabilidad
+1. [ ] **Guardar las pruebas (PDF) y las pautas en un bucket S3 privado**, en vez de `public/uploads/`:
+   - Bucket privado (sin acceso público), cifrado en reposo, en una región cercana.
+   - Una capa de almacenamiento (`src/lib/storage.ts`) con dos implementaciones: S3 para producción y MinIO (compatible con S3, en `docker-compose.yml`) para desarrollo local.
+   - Las pantallas piden el archivo a una ruta que verifica sesión y permisos, y esa ruta entrega una URL prefirmada de corta duración.
+   - `studentImage.ts` lee el objeto desde el bucket para mandárselo a Claude.
+   - Migrar los archivos que hoy están en `public/uploads/`.
+2. [ ] Firmar la cookie de sesión (HMAC con una clave en `.env`).
+3. [ ] Impedir que `STAGE=dev` quede activo en producción.
+4. [ ] **Extender `EvaluationTrace` para que guarde cada ejecución** (decidido 26-sep-2026: tabla propia en Postgres, no Langfuse — los datos no salen del servidor y los resultados se consultan con SQL). Una fila por llamada a un LLM, **incluidas las que fallan**:
+   - Campos nuevos: `status` (ok / error / json_invalido / timeout), `errorMessage`, `temperature`, `maxTokens`, `extendedThinking`, `routingPolicyId`, `systemPrompt` y `userPrompt` enviados (o referencia a la `GradingVersion`), `rawResponse`, `thinking`, `costUsd`, `assessmentId` y `submissionId` (para poder registrar fallas antes de que exista un `Grading`).
+   - `gradingId` pasa a ser opcional de verdad y se agrega relación a `Submission`; se eliminan `gradingDetailId` y `GradingDetail.traces` (reemplaza S3 — trazas por criterio).
+   - Registrar también la llamada del Agente de pauta (`pautaStructure.ts`), que hoy no deja traza.
+   - Envolver cada llamada al LLM en un helper (`src/lib/llmRun.ts`) que escriba la fila en `finally`, para no depender de que cada ruta se acuerde.
+
+### P1 — Router por asignatura
+5. [ ] Schema: `RoutingPolicy`, `Assessment.subjectCategory` (+ quién la fijó); seed con Álgebra Lineal, Cálculo, EDO y General.
+6. [ ] Agente de pauta clasifica la asignatura en la misma llamada.
+7. [ ] Reescribir el Router para consultar `RoutingPolicy`.
+8. [ ] Grader: guía desde la política y soporte de razonamiento extendido (ojo: `response.content[0]` deja de ser siempre texto).
+9. [ ] Guías de corrección por asignatura.
+10. [ ] Servicio único de corrección (`src/lib/gradingService.ts`) para la interfaz y el benchmark.
+11. [ ] Centralizar modelos y precios en `src/lib/models.ts` y actualizarlos a los vigentes.
+12. [ ] Interfaz: selector de asignatura y ruta elegida visible en la consola de auditoría.
+
+### P2 — Benchmark (OE7)
+13. [ ] Script de benchmark (entregas × configuraciones × repeticiones), guardando en una tabla aparte (`BenchmarkRun`, por confirmar).
+14. [ ] Exportar a CSV e importar notas de ayudantes por pregunta.
+15. [ ] Métricas: QWK, error medio, sesgo, desviación entre repeticiones; separación calibración/evaluación.
+16. [ ] Calibración con ejemplos corregidos (few-shot) por política.
+
+### P3 — Deuda
+17. [ ] Opcional: migraciones versionadas de Prisma en vez de `db push`.
+
+---
+
 Revisión inicial hecha el 21-ago-2026 contra el código real en `SA/sa` (no contra README.md/PROJECT_STRUCTURE.md, que están desactualizados como ya advierte el CLAUDE.md del repo). Re-verificada el 21-sep-2026: varios ítems de deuda técnica listados abajo ya se resolvieron desde entonces — ver nota al pie de cada uno.
 
 **Corrección 21-sep-2026 (segunda pasada, tras revisión más a fondo):** la revisión de arriba subestimó el Router — ya existe como módulo separado (`src/lib/router.ts`) desde el mismo commit `672ad56` del 21-ago, llamado explícitamente desde `grade/route.ts` y `grade-all/route.ts` antes de `gradeSubmission()`, y trazado como agente independiente (`EvaluationTrace` con `agentRole: "Router"`, separado del trace `"Grader"`). Ver el punto 2 corregido más abajo.

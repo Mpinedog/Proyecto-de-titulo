@@ -59,14 +59,12 @@ sa/
 │   │       │       ├── route.ts
 │   │       │       ├── enrollments/route.ts        # Matricular alumnos
 │   │       │       ├── enrollments/import/route.ts # Import masivo de alumnos
-│   │       │       ├── grades/route.ts             # Notas del curso
-│   │       │       └── materials/[materialId]      # Material de curso (insumo futuro de RAG)
+│   │       │       └── grades/route.ts             # Notas del curso
 │   │       ├── evaluations/
 │   │       │   ├── route.ts                   # Listar/crear evaluaciones
 │   │       │   └── [id]/
 │   │       │       ├── route.ts
 │   │       │       ├── grade/route.ts              # Corregir UNA entrega (Router → Grader)
-│   │       │       ├── grade-all/route.ts          # Corregir TODAS las entregas pendientes
 │   │       │       ├── rubric/route.ts             # Rúbrica de la evaluación
 │   │       │       ├── rubric/extract/route.ts     # Extraer criterios desde la pauta (PDF)
 │   │       │       └── submissions/[submissionId]  # Entregas de una evaluación
@@ -77,7 +75,6 @@ sa/
 │   │       │   ├── route.ts
 │   │       │   └── [id]/route.ts
 │   │       ├── records/                       # Registro/notas (route.ts + batch/route.ts)
-│   │       ├── ocr/route.ts                   # (legacy — la corrección actual no depende de OCR separado)
 │   │       └── upload/route.ts                # Subida de archivos (pauta, exámenes)
 │   │
 │   ├── components/
@@ -108,7 +105,7 @@ sa/
 │   └── TODO_DESARROLLO_ExamAI.md              # Lista priorizada de qué falta / qué se resolvió, con fechas
 │
 ├── Model_studie/                              # Script Python de pruebas (fuera del build de la app)
-│   ├── pipeline.py                            # Multi-proveedor (Anthropic/Gemini/Ollama) + harness Kappa/F1 (OE7)
+│   ├── pipeline.py                            # Métricas Kappa/F1 IA vs. humano (OE7)
 │   └── dataset_humano/                        # Dataset humano-vs-IA para OE7 — ignorado por git salvo la plantilla
 │
 ├── public/
@@ -129,7 +126,7 @@ sa/
 Ver `prisma/schema.prisma` para el detalle completo. Módulos:
 
 1. **Gestión académica** — `User` (roles `STUDENT`/`PROFESSOR`/`ADMIN`), `Course`, `Enrollment`.
-2. **Configuración de evaluación y RAG** — `Assessment` (config de IA: `aiExamType`, `aiTemperature`, `aiModel`, etc.), `RubricCriteria`, `CourseMaterial` (`vectorIndexId` reservado para RAG, sin pipeline todavía).
+2. **Configuración de evaluación** — `Assessment` (config de IA: `aiExamType`, `aiTemperature`, `aiModel`, etc.), `RubricCriteria`.
 3. **Ingesta y corrección** — `Submission`, `Grading` (nota IA vs. nota final del profesor), `GradingDetail` (por criterio), `GradingVersion`/`GradingVersionDetail` (historial versionado de cada corrección, con el prompt exacto usado).
 4. **Biblioteca de rúbricas** — `RubricTemplate`, `RubricTemplateCriteria` (rúbricas reutilizables entre evaluaciones).
 5. **Trazabilidad IA** — `EvaluationTrace` (registro de qué agente, qué modelo, cuántos tokens, cuánto tiempo, por cada `Grading`/`GradingDetail`).

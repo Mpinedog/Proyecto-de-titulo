@@ -7,7 +7,7 @@ Proyecto de Título: una aplicación que automatiza el proceso de corrección de
 ## ✨ Estado actual (21-sep-2026)
 
 - **Autenticación y roles** — login con cookie de sesión (`examai_session`) y tres roles: `ADMIN`, `PROFESSOR`, `STUDENT`. Contraseñas hasheadas con `scrypt` (`src/lib/password.ts`); cuentas antiguas en texto plano se migran solas en el próximo login exitoso.
-- **Ingesta** — subida de pauta y exámenes (PDF/imagen) por curso/evaluación; no hay OCR separado: la pauta y el examen se adjuntan como imagen/PDF nativo directamente al modelo de IA.
+- **Ingesta** — subida de pauta y exámenes (PDF/imagen) por curso/evaluación; no hay OCR (se eliminó el 26-sep-2026): la pauta y el examen se adjuntan como imagen/PDF nativo directamente al modelo de IA.
 - **Router** (`src/lib/router.ts`) — antes de corregir, clasifica la evaluación completa como `math` / `humanities` / `general` (por palabras clave del título/descripción, o por clasificación pregunta a pregunta de la pauta cuando hay `RubricCriteria` cargados, con detección de examen `mixed`) y elige modelo/temperatura. Sigue siendo **una sola llamada a la IA por entrega** — el Router decide el enfoque, no reparte preguntas entre múltiples llamadas.
 - **Grader** (`src/lib/grader.ts`) — corrección holística: una llamada al SDK de Anthropic por entrega, con la pauta y el examen del alumno como adjuntos nativos (imagen/PDF), devuelve nota total y feedback general, más desglose por criterio (`questionScores`) cuando la pauta trae criterios estructurados.
 - **Auditoría** — el profesor revisa la corrección de la IA por alumno/criterio y puede sobrescribir notas antes de publicar (`GradingStatus`: `PENDING` → `AI_GRADED` → `HUMAN_AUDITED` → `PUBLISHED`). Cada corrección queda versionada (`GradingVersion`) con el prompt exacto usado.
@@ -18,7 +18,7 @@ Proyecto de Título: una aplicación que automatiza el proceso de corrección de
 ### ⏳ Pendiente (ver `docs/TODO_DESARROLLO_ExamAI.md` para el detalle completo y priorizado)
 
 - Agente **Solver** independiente (hoy el Grader compara directo contra `referenceAnswer` de la rúbrica, sin resolver el problema por su cuenta).
-- **RAG** sobre material de curso (`CourseMaterial.vectorIndexId` existe en el schema, sin pipeline de embeddings todavía).
+- ~~**RAG** sobre material de curso~~ — descartado del alcance el 26-sep-2026 (pasa a trabajo futuro); se eliminó `CourseMaterial` y la pestaña de materiales.
 - Validación con **Kappa de Cohen / F1-Score** (OE7) — harness en construcción en `Model_studie/pipeline.py` (ver más abajo), bloqueado en el dataset anonimizado que va a mandar Raimundo.
 - Cookie de sesión sin firmar (`src/lib/session.ts`) — aceptable para desarrollo/demo, marcado como deuda técnica antes de cualquier uso con datos reales de alumnos.
 
@@ -131,14 +131,11 @@ NEXT_PUBLIC_API_URL=http://localhost:3000
 
 Ver `.env.example` para la lista completa y actualizada.
 
-## 🧪 Model_studie/ — pipeline de pruebas de modelos (Python, dentro de este repo)
+## 🧪 Model_studie/ — métricas de validación IA vs. humano (Python, dentro de este repo)
 
-`Model_studie/pipeline.py` es un script Python independiente para probar distintos proveedores de IA (Anthropic/Gemini/Ollama) fuera de la app Next.js — vive dentro de este repo (movido acá el 21-sep-2026, antes era una carpeta hermana sin versionar) pero no forma parte del build de la app. Hoy sirve para dos cosas:
+`Model_studie/pipeline.py` es un script Python independiente (solo librería estándar, fuera del build de la app) que calcula Kappa de Cohen y F1-Score comparando el puntaje de la IA con el puntaje humano sobre las mismas entregas (OE7): `--generar-plantilla-humano` genera un CSV de ejemplo con el formato esperado y `--validar-humano <ruta.csv>` calcula las métricas.
 
-1. **Comparar modelos entre sí** (`--comparar`) sobre casos de prueba hardcodeados — útil para elegir qué modelo usa el Router/Grader en producción.
-2. **Harness de validación IA vs. humano** (Kappa de Cohen / F1-Score, OE7) — en construcción, ver el propio `pipeline.py` y `docs/TODO_DESARROLLO_ExamAI.md` (ítems 10/11) para el estado y el formato de dataset esperado. Bloqueado en el set de datos anonimizado.
-
-Nota: la lógica de corrección de `pipeline.py` es más antigua que la de `grader.ts`/`router.ts` (por-criterio en vez de holística) — no asumir que se comporta igual que la app.
+26-sep-2026: se eliminó la copia en Python del corrector (prompts, llamadas a Claude/Gemini/Ollama y el modo `--comparar`) — estaba desactualizada respecto a `grader.ts` y comparar modelos ahí mediría un sistema distinto al de la app. El benchmark de modelos se hace con el mismo código de la app (ver `docs/TODO_DESARROLLO_ExamAI.md`, P2).
 
 ## 📖 Documentación
 

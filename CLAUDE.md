@@ -3,7 +3,7 @@
 > Este archivo es específico del repo de código. Para el contexto completo del Proyecto de Título (memoria, hitos, Carta Gantt, objetivos) ver `../CLAUDE.md` (en la raíz de `SA/`). Para el contrato exacto de prompts/JSON del motor de calificación ver `.claude/skills/grading-conventions/SKILL.md` (en este mismo repo) — Claude Code la carga sola al trabajar acá.
 
 ## Stack y comandos
-Next.js 16 (App Router) + React 19 + TypeScript + Tailwind CSS 4 + Prisma 6 + PostgreSQL + Google Cloud Vision API + `@anthropic-ai/sdk` + recharts + xlsx.
+Next.js 16 (App Router) + React 19 + TypeScript + Tailwind CSS 4 + Prisma 6 + PostgreSQL + `@anthropic-ai/sdk` + recharts + xlsx.
 
 ```bash
 npm run dev            # servidor de desarrollo
@@ -36,7 +36,6 @@ npm run lint / lint:fix
 ## Qué falta implementar (resumen — detalle y justificación en la memoria del proyecto de título)
 - Agente Solver independiente (hoy el grader compara directo contra `referenceAnswer` de la rúbrica).
 - Agente Router real con selección dinámica de modelo por pregunta (hoy solo hay detección de tipo de examen completo por keywords).
-- RAG / base de datos vectorial (`CourseMaterial.vectorIndexId` existe en el schema, sin pipeline).
 - Confirmar si `EvaluationTrace` ya se está escribiendo desde el código o sigue siendo solo diseño.
 
 ## Al construir el Solver o el Router
@@ -48,9 +47,9 @@ Seguí el mismo contrato de prompts/JSON que ya usa `grader.ts` (documentado en 
 
 - `Prueba1.pdf` — enunciado escaneado (imagen).
 - `prueba1_pauta (3).pdf` — pauta oficial **con texto extraíble**: de acá sale el `name`/`description`/`referenceAnswer`/`maxScore` de cada `RubricCriteria` para armar un `Assessment` de prueba (curso: Álgebra Lineal → `detectExamType` debería clasificarlo como `"math"`).
-- 8 `CamScanner *.pdf` — un examen completo por alumno (imagen, sin texto embebido → hay que pasarlos por el flujo real de OCR, no por un atajo de texto plano). Cada uno trae nombre y RUT del alumno a mano en el encabezado — **⚠️ no hay autorización para usar estos nombres (confirmado en reunión 21-ago-2026). No usar estos 8 archivos tal cual: anonimizarlos primero (tapar el encabezado) o esperar el set anonimizado que Raimundo va a mandar por Slack (dos cursos distintos). No subir a repos públicos ni pegar en documentación compartida.**
+- 8 `CamScanner *.pdf` — un examen completo por alumno (imagen, sin texto embebido — Claude los lee nativo como PDF; no hay OCR). Cada uno trae nombre y RUT del alumno a mano en el encabezado — **⚠️ no hay autorización para usar estos nombres (confirmado en reunión 21-ago-2026). No usar estos 8 archivos tal cual: anonimizarlos primero (tapar el encabezado) o esperar el set anonimizado que Raimundo va a mandar por Slack (dos cursos distintos). No subir a repos públicos ni pegar en documentación compartida.**
 
-Flujo sugerido para la primera prueba end-to-end (Ingesta/OCR → Grader):
+Flujo sugerido para la primera prueba end-to-end (Ingesta → Router → Grader):
 1. Crear un `Course`/`Assessment` de prueba con la rúbrica extraída de la pauta (a mano o con un script de seed a partir del texto del PDF).
-2. Subir uno de los 8 `CamScanner *.pdf` por `/dashboard/nuevo-escaneo` (o directo contra `/api/ocr` y luego `/api/evaluations/[id]/grade`) para validar que Google Vision transcribe razonablemente la letra manuscrita antes de que el resultado llegue al Grader.
+2. Subir uno de los 8 `CamScanner *.pdf` por `/dashboard/nuevo-escaneo` (o directo contra `/api/upload` + `/api/records/batch` y luego `/api/evaluations/[id]/grade`) para validar que Claude lee razonablemente la letra manuscrita del PDF escaneado.
 3. Repetir con los 8 exámenes para tener una primera muestra con la que comparar nota IA vs. nota que pondría un profesor — insumo directo para el capítulo de Validación (OE7, Kappa de Cohen / F1-Score) más adelante.
