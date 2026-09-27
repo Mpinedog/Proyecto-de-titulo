@@ -22,16 +22,21 @@ El flujo Ingesta → Router → Grader → consola de auditoría funciona de pun
 | 26-sep | Carpetas huérfanas de `public/uploads/` borradas. |
 | 26-sep | **P0.1 — Permisos por recurso** (`src/lib/authz.ts`): todas las rutas verifican que el curso, la evaluación o la entrega sean del profesor (el ADMIN, todo). `GET /api/submissions/[id]` no pedía sesión. Las páginas `mis-examenes` y `resultados` filtran por profesor. Solo el ADMIN crea cursos a nombre de otro. `/api/records/batch` exige que el archivo esté en la carpeta de la evaluación y que el alumno esté matriculado. |
 | 26-sep | **P0.2 — Registro de ejecuciones** (`src/lib/llmRun.ts`): cada llamada a un LLM (Grader y Agente de pauta) queda en `EvaluationTrace`, incluidas las fallidas, con estado, error, parámetros, prompts, respuesta cruda, tokens (con caché) y tiempo, enlazada a la corrección y a la versión. Se eliminaron las trazas por criterio. El panel de admin volvió a mostrar consumo (antes mostraba cero desde la corrección holística). El límite de correcciones cuenta ejecuciones del Grader, no entregas. |
+| 27-sep | **El registro de ejecuciones sobrevive a borrar una evaluación, entrega o corrección** (relaciones con `onDelete: SetNull`) y guarda el profesor (`EvaluationTrace.professorId`), así el costo sigue atribuido y el límite de correcciones no se "devuelve" al borrar. El panel de admin muestra "Evaluación eliminada". |
+| 27-sep | **Alumnos de prueba** (`npm run db:alumnos-prueba`, `prisma/alumnos-prueba.mjs`): 12 alumnos ficticios (correos `@alumnos-prueba.examai.test`, RUT válidos inventados) matriculados en un curso, para probar la corrección de varios alumnos. `-- --borrar` los elimina con sus entregas. |
 | 26-sep | **P0.3 — Almacenamiento privado** (`src/lib/storage.ts`, `/api/files/...`): pruebas y pautas fuera de `public/`, en `storage/uploads/` (excluido de git); las URLs `/uploads/...` pasan por una ruta que verifica sesión y permisos. Borrar una evaluación o un curso borra sus archivos. |
 
 ## Pendiente
 
-### P0 — Seguridad y trazabilidad
+### P0 — Seguridad y trazabilidad ✅ Listo (27-sep-2026)
 
-Hecho el 26-sep (ver arriba). Queda:
+Todo el P0 está hecho y probado en la app:
+- [x] Permisos por recurso (18 operaciones sobre un curso ajeno → 403).
+- [x] Registro de ejecuciones: una corrección real y una re-corrección del 27-sep quedaron registradas y enlazadas a su corrección, versión, entrega y profesor; una corrección fallida queda como "error"; el registro se conserva al borrar la evaluación.
+- [x] Almacenamiento privado en un bucket S3 (subir, leer, borrar; descarga directa → 403).
+- [x] Prompt caching verificado: la segunda corrección leyó la pauta desde caché (8.787 tokens).
 
-- [x] **Implementación S3** de `src/lib/storage.ts` (26-sep-2026): `STORAGE_DRIVER=s3` guarda en un bucket privado de AWS (`us-east-2`, cifrado AES256, acceso público bloqueado) con un usuario IAM limitado al bucket. La app lee el objeto y lo entrega tras verificar permisos (no hay URLs prefirmadas: el bucket nunca se expone). Migración con `scripts/migrate-uploads-to-s3.mjs`. Probado: subir, leer, borrar evaluación (borra sus objetos) y descarga directa del bucket → 403.
-- [ ] Probar una corrección real y confirmar que su ejecución queda enlazada a la corrección y a la versión (requiere una llamada a la API). Ya probado el 26-sep: permisos con un profesor de prueba (18 operaciones ajenas → 403), archivos privados, una corrección fallida queda registrada como error, panel de admin y consola de auditoría.
+Hallazgo de la prueba del 27-sep: en las dos correcciones la IA declaró un total 2–2,5 puntos más alto que la suma de su propio desglose (8,4 vs 5,9 y 7,6 vs 5,6). Con el total declarado ambos exámenes habrían aprobado; con la suma (la nota que se usa) reprueban. Confirma que la nota debe calcularse con la suma por pregunta y es un resultado para la memoria.
 
 ### P1 — Router por asignatura (núcleo de OE4)
 
@@ -65,7 +70,7 @@ Hecho el 26-sep (ver arriba). Queda:
 - **Corridas del benchmark:** ¿tabla aparte (`BenchmarkRun`, recomendado) o como versiones de la corrección?
 - **`RubricTemplate` (biblioteca de rúbricas):** ¿se sigue usando ahora que la pauta se estructura sola?
 - ~~**AWS:** cuenta y región para el bucket S3.~~ Resuelto el 26-sep: bucket privado en `us-east-2` (Ohio). Los exámenes quedan almacenados en EE.UU. (igual que al enviarlos a la API de Anthropic); mencionarlo en la memoria.
-- **Registro de ejecuciones al borrar una evaluación:** hoy se borra en cascada con su costo histórico. ¿Conservarlo?
+- ~~**Registro de ejecuciones al borrar una evaluación.**~~ Resuelto el 27-sep: se conserva (ver "Hecho").
 
 ## Fuera del código
 
