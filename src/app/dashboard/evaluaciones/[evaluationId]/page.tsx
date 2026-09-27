@@ -66,7 +66,6 @@ type GradingVersionDetail = {
     id: string;
     score: number;
     feedback: string;
-    chainOfThought: string | null;
     rubricCriteria: { id: string; name: string; maxScore: number };
 };
 
@@ -85,6 +84,10 @@ type GradingVersion = {
     completionTokens: number;
     executionTimeMs: number;
     createdAt: string;
+    auditedTotalScore: number | string | null;
+    auditedGrade: number | string | null;
+    auditedStatus: string | null;
+    traces: { chainOfThought: string | null }[];
     details: GradingVersionDetail[];
 };
 
@@ -1491,6 +1494,16 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                     <span className="text-secondary small">Tiempo: <strong>{(v.executionTimeMs / 1000).toFixed(1)}s</strong></span>
                                                 </div>
 
+                                                {v.auditedStatus && v.auditedGrade != null && (
+                                                    <div className="small mb-3">
+                                                        <span className="app-soft-badge bg-info-subtle text-info me-2">
+                                                            {v.auditedStatus === "PUBLISHED" ? "Publicada por el profesor" : "Auditada por el profesor"}
+                                                        </span>
+                                                        Nota del profesor: <strong>{Number(v.auditedGrade).toFixed(1)}</strong>
+                                                        {v.auditedTotalScore != null && <span className="text-secondary"> · {Number(v.auditedTotalScore).toFixed(1)} pts</span>}
+                                                    </div>
+                                                )}
+
                                                 {/* Feedback */}
                                                 <div className="bg-light rounded-3 p-3 mb-3 small">{v.generalFeedback}</div>
 
@@ -1520,17 +1533,12 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                     </div>
                                                 )}
 
-                                                {/* Chain of thought — collapsible */}
-                                                {v.details.some((d) => d.chainOfThought) && (
+                                                {/* Chain of thought — collapsible (26-sep-2026: desde el registro de ejecuciones) */}
+                                                {v.traces[0]?.chainOfThought && (
                                                     <details className="mt-2">
                                                         <summary className="text-secondary small version-cot-summary">Razonamiento del modelo</summary>
                                                         <div className="mt-2 font-monospace p-2 bg-light rounded-3 version-cot">
-                                                            {v.details.filter((d) => d.chainOfThought).map((d) => (
-                                                                <div key={d.id} className="mb-2">
-                                                                    <strong className="d-block">{d.rubricCriteria.name}</strong>
-                                                                    <span className="text-secondary">{d.chainOfThought}</span>
-                                                                </div>
-                                                            ))}
+                                                            <span className="text-secondary" style={{ whiteSpace: "pre-wrap" }}>{v.traces[0].chainOfThought}</span>
                                                         </div>
                                                     </details>
                                                 )}

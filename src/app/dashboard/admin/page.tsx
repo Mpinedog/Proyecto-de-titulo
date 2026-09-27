@@ -43,12 +43,13 @@ function modelBadgeClass(model: string): string {
     return "bg-primary-subtle text-primary";
 }
 
-function statusLabel(status: string): string {
+function executionStatusLabel(status: string): string {
     const m: Record<string, string> = {
-        PENDING: "Pendiente",
-        AI_GRADED: "Calificado IA",
-        HUMAN_AUDITED: "Auditado",
-        PUBLISHED: "Publicado",
+        ok: "OK",
+        error: "Error de la API",
+        json_invalido: "JSON inválido",
+        sin_resultado: "Sin resultado",
+        truncado: "Respuesta cortada",
     };
     return m[status] ?? status;
 }
@@ -58,6 +59,13 @@ export default async function AdminPage() {
     if (!session || session.role !== "ADMIN") redirect("/dashboard");
 
     // ── Professors with full stats ────────────────────────────────────────────
+    // 26-sep-2026: el consumo sale del registro de ejecuciones (EvaluationTrace,
+    // ver src/lib/llmRun.ts). Antes se calculaba uniendo las trazas con
+    // grading_details, pero desde la corrección holística (30-ago-2026) las
+    // trazas ya no colgaban de ahí y este panel mostraba consumo cero.
+    // "Correcciones" = ejecuciones del Grader que terminaron bien; los tokens y
+    // el costo incluyen todas las llamadas a un LLM (Grader y Agente de pauta),
+    // también las que fallaron, porque igual se pagan.
     const professors = await prisma.user.findMany({
         where: { role: "PROFESSOR" },
         orderBy: { name: "asc" },
@@ -67,48 +75,27 @@ export default async function AdminPage() {
             email: true,
             correctionLimit: true,
             maxTokensPerCorrection: true,
-            courses: {
-                select: {
-                    assessments: {
-                        select: {
-                            submissions: {
-                                select: {
-                                    grading: {
-                                        select: {
-                                            id: true,
-                                            status: true,
-                                            gradingDetails: {
-                                                select: {
-                                                    traces: {
-                                                        select: {
-                                                            promptTokens: true,
-                                                            completionTokens: true,
-                                                            modelUsed: true,
-                                                        },
-                                                    },
-                                                },
-                                            },
-                                        },
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-            },
+        },
+    });
+
+    const llmTraces = await prisma.evaluationTrace.findMany({
+        where: { agentRole: { not: "Router" } },
+        select: {
+            agentRole: true,
+            status: true,
+            modelUsed: true,
+            promptTokens: true,
+            completionTokens: true,
+            assessment: { select: { course: { select: { professorId: true } } } },
         },
     });
 
     const professorStats = professors.map((prof) => {
-        const allGradings = prof.courses.flatMap((c) =>
-            c.assessments.flatMap((a) => a.submissions.flatMap((s) => (s.grading ? [s.grading] : []))),
-        );
-        const allTraces = allGradings.flatMap((g) => g.gradingDetails.flatMap((d) => d.traces));
-
-        const totalCorrections = allGradings.length;
-        const totalPromptTokens = allTraces.reduce((sum, t) => sum + t.promptTokens, 0);
-        const totalCompletionTokens = allTraces.reduce((sum, t) => sum + t.completionTokens, 0);
-        const estimatedCost = allTraces.reduce(
+        const traces = llmTraces.filter((t) => t.assessment?.course.professorId === prof.id);
+        const totalCorrections = traces.filter((t) => t.agentRole === "Grader" && t.status === "ok").length;
+        const totalPromptTokens = traces.reduce((sum, t) => sum + t.promptTokens, 0);
+        const totalCompletionTokens = traces.reduce((sum, t) => sum + t.completionTokens, 0);
+        const estimatedCost = traces.reduce(
             (sum, t) => sum + estimateCost(t.modelUsed, t.promptTokens, t.completionTokens),
             0,
         );
@@ -127,10 +114,12 @@ export default async function AdminPage() {
     });
 
     // ── Global totals ──────────────────────────────────────────────────────────
-    const globalCorrections = professorStats.reduce((s, p) => s + p.totalCorrections, 0);
-    const globalPromptTokens = professorStats.reduce((s, p) => s + p.totalPromptTokens, 0);
-    const globalCompletionTokens = professorStats.reduce((s, p) => s + p.totalCompletionTokens, 0);
-    const globalCost = professorStats.reduce((s, p) => s + p.estimatedCost, 0);
+    // Sobre todas las ejecuciones, no solo las de usuarios PROFESSOR: un ADMIN
+    // también dicta cursos y corrige (antes esos quedaban fuera del total).
+    const globalCorrections = llmTraces.filter((t) => t.agentRole === "Grader" && t.status === "ok").length;
+    const globalPromptTokens = llmTraces.reduce((s, t) => s + t.promptTokens, 0);
+    const globalCompletionTokens = llmTraces.reduce((s, t) => s + t.completionTokens, 0);
+    const globalCost = llmTraces.reduce((s, t) => s + estimateCost(t.modelUsed, t.promptTokens, t.completionTokens), 0);
     const avgCost = globalCorrections > 0 ? globalCost / globalCorrections : 0;
 
     // ── Time-series chart data ─────────────────────────────────────────────────
@@ -153,35 +142,32 @@ export default async function AdminPage() {
     const [weeklyRaw, monthlyRaw, annualRaw] = await Promise.all([
         prisma.$queryRawUnsafe<RawPoint[]>(`
             SELECT date_trunc('day', et.created_at) AS period,
-                   COUNT(DISTINCT gd.grading_id)::bigint AS corrections,
+                   COUNT(*) FILTER (WHERE et.agent_role = 'Grader' AND et.status = 'ok')::bigint AS corrections,
                    COALESCE(SUM(et.prompt_tokens), 0)::bigint AS prompt_tokens,
                    COALESCE(SUM(et.completion_tokens), 0)::bigint AS completion_tokens,
                    (COALESCE(SUM(${COST_CASE}), 0) / 1000000.0)::text AS cost_usd
             FROM evaluation_traces et
-            JOIN grading_details gd ON et.grading_detail_id = gd.id
-            WHERE et.created_at >= NOW() - INTERVAL '7 days'
+            WHERE et.agent_role <> 'Router' AND et.created_at >= NOW() - INTERVAL '7 days'
             GROUP BY period ORDER BY period ASC
         `),
         prisma.$queryRawUnsafe<RawPoint[]>(`
             SELECT date_trunc('day', et.created_at) AS period,
-                   COUNT(DISTINCT gd.grading_id)::bigint AS corrections,
+                   COUNT(*) FILTER (WHERE et.agent_role = 'Grader' AND et.status = 'ok')::bigint AS corrections,
                    COALESCE(SUM(et.prompt_tokens), 0)::bigint AS prompt_tokens,
                    COALESCE(SUM(et.completion_tokens), 0)::bigint AS completion_tokens,
                    (COALESCE(SUM(${COST_CASE}), 0) / 1000000.0)::text AS cost_usd
             FROM evaluation_traces et
-            JOIN grading_details gd ON et.grading_detail_id = gd.id
-            WHERE et.created_at >= NOW() - INTERVAL '30 days'
+            WHERE et.agent_role <> 'Router' AND et.created_at >= NOW() - INTERVAL '30 days'
             GROUP BY period ORDER BY period ASC
         `),
         prisma.$queryRawUnsafe<RawPoint[]>(`
             SELECT date_trunc('month', et.created_at) AS period,
-                   COUNT(DISTINCT gd.grading_id)::bigint AS corrections,
+                   COUNT(*) FILTER (WHERE et.agent_role = 'Grader' AND et.status = 'ok')::bigint AS corrections,
                    COALESCE(SUM(et.prompt_tokens), 0)::bigint AS prompt_tokens,
                    COALESCE(SUM(et.completion_tokens), 0)::bigint AS completion_tokens,
                    (COALESCE(SUM(${COST_CASE}), 0) / 1000000.0)::text AS cost_usd
             FROM evaluation_traces et
-            JOIN grading_details gd ON et.grading_detail_id = gd.id
-            WHERE et.created_at >= NOW() - INTERVAL '12 months'
+            WHERE et.agent_role <> 'Router' AND et.created_at >= NOW() - INTERVAL '12 months'
             GROUP BY period ORDER BY period ASC
         `),
     ]);
@@ -210,46 +196,29 @@ export default async function AdminPage() {
     const chartAnnual = toChartPoints(annualRaw, "month");
 
     // ── Recent trace log ───────────────────────────────────────────────────────
-    // Solo traces del Grader: los del Router (agentRole "Router") no cuelgan de
-    // un GradingDetail —no hay costo/tokens por criterio que mostrar acá— y ya
-    // se resumen en el gráfico de arriba vía el join a grading_details.
+    // 26-sep-2026: todas las llamadas a un LLM (Grader y Agente de pauta),
+    // incluidas las fallidas, desde el registro de ejecuciones.
     const recentTraces = await prisma.evaluationTrace.findMany({
-        where: { agentRole: "Grader" },
+        where: { agentRole: { not: "Router" } },
         orderBy: { createdAt: "desc" },
         take: 150,
         select: {
             id: true,
+            agentRole: true,
+            status: true,
+            errorMessage: true,
             modelUsed: true,
             promptTokens: true,
             completionTokens: true,
             executionTimeMs: true,
             createdAt: true,
-            gradingDetail: {
+            assessment: {
                 select: {
-                    grading: {
-                        select: {
-                            status: true,
-                            submission: {
-                                select: {
-                                    submittedAt: true,
-                                    student: { select: { name: true } },
-                                    assessment: {
-                                        select: {
-                                            title: true,
-                                            course: {
-                                                select: {
-                                                    name: true,
-                                                    professor: { select: { name: true } },
-                                                },
-                                            },
-                                        },
-                                    },
-                                },
-                            },
-                        },
-                    },
+                    title: true,
+                    course: { select: { name: true, professor: { select: { name: true } } } },
                 },
             },
+            submission: { select: { student: { select: { name: true } } } },
         },
     });
 
@@ -439,7 +408,7 @@ export default async function AdminPage() {
             <div className="d-flex justify-content-between align-items-center mb-3">
                 <h2 className="h5 fw-semibold mb-0 d-flex align-items-center gap-2">
                     <Clock size={18} />
-                    Registro de Correcciones IA
+                    Registro de ejecuciones IA
                     <span className="badge text-bg-secondary">últimas 150</span>
                 </h2>
             </div>
@@ -452,7 +421,7 @@ export default async function AdminPage() {
                                 <th>Fecha</th>
                                 <th>Profesor</th>
                                 <th>Evaluación / Curso</th>
-                                <th>Estudiante</th>
+                                <th>Agente / estudiante</th>
                                 <th>Modelo</th>
                                 <th>Tokens E</th>
                                 <th>Tokens S</th>
@@ -465,12 +434,11 @@ export default async function AdminPage() {
                             {recentTraces.length === 0 && (
                                 <tr>
                                     <td colSpan={10} className="text-center text-secondary py-4">
-                                        No hay correcciones registradas.
+                                        No hay ejecuciones registradas.
                                     </td>
                                 </tr>
                             )}
                             {recentTraces.map((trace) => {
-                                const submission = trace.gradingDetail?.grading?.submission;
                                 const cost = estimateCost(trace.modelUsed, trace.promptTokens, trace.completionTokens);
                                 const fecha = trace.createdAt
                                     ? new Date(trace.createdAt).toLocaleString("es-CL", {
@@ -485,15 +453,18 @@ export default async function AdminPage() {
                                     <tr key={trace.id}>
                                         <td className="text-secondary text-nowrap">{fecha}</td>
                                         <td className="fw-medium">
-                                            {submission?.assessment.course.professor.name ?? "—"}
+                                            {trace.assessment?.course.professor.name ?? "—"}
                                         </td>
                                         <td>
-                                            <div>{submission?.assessment.title ?? "—"}</div>
+                                            <div>{trace.assessment?.title ?? "—"}</div>
                                             <div className="text-secondary small">
-                                                {submission?.assessment.course.name ?? "—"}
+                                                {trace.assessment?.course.name ?? "—"}
                                             </div>
                                         </td>
-                                        <td>{submission?.student.name ?? "—"}</td>
+                                        <td>
+                                            <div className="text-secondary small">{trace.agentRole === "Pauta" ? "Agente de pauta" : "Grader"}</div>
+                                            <div>{trace.submission?.student.name ?? "—"}</div>
+                                        </td>
                                         <td>
                                             <span
                                                 className={`app-soft-badge ${modelBadgeClass(trace.modelUsed)}`}
@@ -511,14 +482,13 @@ export default async function AdminPage() {
                                                 : "—"}
                                         </td>
                                         <td>
-                                            {trace.gradingDetail?.grading && (
-                                                <span
-                                                    className="app-soft-badge bg-secondary-subtle text-secondary"
-                                                    style={{ fontSize: "0.75rem" }}
-                                                >
-                                                    {statusLabel(trace.gradingDetail.grading.status)}
-                                                </span>
-                                            )}
+                                            <span
+                                                className={`app-soft-badge ${trace.status === "ok" ? "bg-success-subtle text-success" : "bg-danger-subtle text-danger"}`}
+                                                style={{ fontSize: "0.75rem" }}
+                                                title={trace.errorMessage ?? undefined}
+                                            >
+                                                {executionStatusLabel(trace.status)}
+                                            </span>
                                         </td>
                                     </tr>
                                 );

@@ -37,12 +37,23 @@ export async function GET(
                             completionTokens: true,
                             executionTimeMs: true,
                             createdAt: true,
+                            // 26-sep-2026: nota del profesor archivada en esta
+                            // versión (ver src/lib/gradingReset.ts) y el
+                            // razonamiento del Grader desde el registro de
+                            // ejecuciones (src/lib/llmRun.ts).
+                            auditedTotalScore: true,
+                            auditedGrade: true,
+                            auditedStatus: true,
+                            traces: {
+                                where: { agentRole: "Grader" },
+                                select: { chainOfThought: true },
+                                take: 1,
+                            },
                             details: {
                                 select: {
                                     id: true,
                                     score: true,
                                     feedback: true,
-                                    chainOfThought: true,
                                     rubricCriteria: { select: { id: true, name: true, maxScore: true } },
                                 },
                             },

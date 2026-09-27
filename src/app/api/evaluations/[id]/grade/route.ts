@@ -6,6 +6,7 @@ import { checkCorrectionLimit } from "@/lib/correctionLimit";
 import { getSession } from "@/lib/auth";
 import { loadStudentInput } from "@/lib/studentImage";
 import { archiveHumanAudit } from "@/lib/gradingReset";
+import { linkTrace } from "@/lib/llmRun";
 
 export async function POST(
     request: NextRequest,
@@ -145,6 +146,8 @@ export async function POST(
                 passingPercentage,
                 aiConfig,
                 criteria: assessment.rubricCriteria.map((c) => ({ id: c.id, name: c.name, maxScore: Number(c.maxScore) })),
+                assessmentId: assessment.id,
+                submissionId: submission.id,
             },
             routing,
         );
@@ -208,32 +211,19 @@ export async function POST(
                 await tx.evaluationTrace.create({
                     data: {
                         gradingId: grading.id,
+                        submissionId: submission.id,
+                        assessmentId: assessment.id,
                         agentRole: "Router",
                         modelUsed: routing.selectedModel,
                         chainOfThought: routing.reasoning,
+                        temperature: routing.temperature,
                         executionTimeMs: routingExecutionTimeMs,
-                    },
-                });
-
-                // Trace del Grader: 30-ago-2026, cuelga directo del Grading
-                // (ya no de un GradingDetail por criterio) porque la
-                // corrección es holística — un solo puntaje, un solo
-                // chain-of-thought para toda la entrega.
-                await tx.evaluationTrace.create({
-                    data: {
-                        gradingId: grading.id,
-                        agentRole: "Grader",
-                        modelUsed: result.modelUsed,
-                        chainOfThought: result.chainOfThought,
-                        promptTokens: result.promptTokens,
-                        completionTokens: result.completionTokens,
-                        executionTimeMs,
                     },
                 });
 
                 // Create an immutable version snapshot
                 const versionCount = await tx.gradingVersion.count({ where: { gradingId: grading.id } });
-                await tx.gradingVersion.create({
+                const version = await tx.gradingVersion.create({
                     data: {
                         gradingId: grading.id,
                         versionNumber: versionCount + 1,
@@ -266,6 +256,15 @@ export async function POST(
                             })),
                         } : undefined,
                     },
+                });
+
+                // 26-sep-2026: la ejecución del Grader ya quedó registrada al
+                // momento de la llamada (src/lib/llmRun.ts); acá se enlaza con
+                // la corrección y la versión que produjo.
+                await linkTrace(tx, result.traceId, {
+                    gradingId: grading.id,
+                    gradingVersionId: version.id,
+                    chainOfThought: result.chainOfThought,
                 });
             });
         }

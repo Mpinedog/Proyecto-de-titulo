@@ -14,7 +14,6 @@ type GradingDetail = {
     aiFeedback: string;
     finalScore: string | number | null;
     rubricCriteria: RubricCriteria;
-    traces?: { chainOfThought: string | null; modelUsed: string; agentRole: string }[];
 };
 type EvaluationTraceItem = {
     id: string;
@@ -138,7 +137,6 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
 
     // UI state
     const [showCot, setShowCot] = useState(false);
-    const [expandedCriterion, setExpandedCriterion] = useState<string | null>(null);
     const [showPromptUsed, setShowPromptUsed] = useState(false);
 
     // Prompt editable antes de (re)corregir — se guarda a nivel de evaluación
@@ -495,9 +493,7 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
                             <div className="d-flex flex-column gap-2">
                                 {details.map((detail) => {
                                     const maxScore = num(detail.rubricCriteria.maxScore);
-                                    const isExpanded = expandedCriterion === detail.id;
                                     const currentScore = criteriaScores[detail.id] ?? num(detail.aiScore);
-                                    const cotText = detail.traces?.[0]?.chainOfThought;
 
                                     return (
                                         <div key={detail.id} className="border rounded-3 p-3">
@@ -529,23 +525,6 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
 
                                             <p className="text-secondary small mt-2 mb-1">{detail.aiFeedback}</p>
 
-                                            {cotText && (
-                                                <>
-                                                    <button
-                                                        type="button"
-                                                        className="btn btn-link btn-sm text-decoration-none p-0 d-flex align-items-center gap-1 text-secondary small"
-                                                        onClick={() => setExpandedCriterion((prev) => prev === detail.id ? null : detail.id)}
-                                                    >
-                                                        {isExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                                                        {isExpanded ? "Ocultar razonamiento IA" : "Ver razonamiento IA"}
-                                                    </button>
-                                                    {isExpanded && (
-                                                        <div className="bg-light rounded-2 p-2 mt-1">
-                                                            <pre className="mb-0 text-secondary" style={{ fontSize: "0.7rem", whiteSpace: "pre-wrap", fontFamily: "inherit" }}>{cotText}</pre>
-                                                        </div>
-                                                    )}
-                                                </>
-                                            )}
                                         </div>
                                     );
                                 })}

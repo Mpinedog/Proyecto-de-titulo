@@ -25,11 +25,14 @@ export async function checkCorrectionLimit(professorId: string): Promise<{
         return { allowed: true, used: 0, limit: null, remaining: null, maxTokensPerCorrection };
     }
 
-    const used = await prisma.grading.count({
+    // 26-sep-2026: cuenta cada corrección con IA que se completó (registro de
+    // ejecuciones, ver src/lib/llmRun.ts). Antes contaba entregas con
+    // corrección, así que recalificar la misma entrega no gastaba cupo.
+    const used = await prisma.evaluationTrace.count({
         where: {
-            submission: {
-                assessment: { course: { professorId } },
-            },
+            agentRole: "Grader",
+            status: "ok",
+            assessment: { course: { professorId } },
         },
     });
 

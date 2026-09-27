@@ -94,6 +94,7 @@ model Assessment {
   course           Course           @relation(fields: [courseId], references: [id], onDelete: Cascade)
   rubricCriteria   RubricCriteria[]
   submissions      Submission[]
+  traces           EvaluationTrace[]
 
   @@index([courseId])
   @@map("assessments")
@@ -126,6 +127,7 @@ model Submission {
   assessment     Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
   student        User       @relation(fields: [studentId], references: [id])
   grading        Grading?
+  traces         EvaluationTrace[]
 
   @@unique([assessmentId, studentId])
   @@index([assessmentId])
@@ -162,7 +164,6 @@ model GradingDetail {
   finalScore       Decimal?       @map("final_score")
   grading          Grading        @relation(fields: [gradingId], references: [id], onDelete: Cascade)
   rubricCriteria   RubricCriteria @relation(fields: [rubricCriteriaId], references: [id])
-  traces           EvaluationTrace[]
 
   @@map("grading_details")
 }
@@ -211,6 +212,7 @@ model GradingVersion {
   createdAt        DateTime               @default(now()) @map("created_at")
   grading          Grading                @relation(fields: [gradingId], references: [id], onDelete: Cascade)
   details          GradingVersionDetail[]
+  traces           EvaluationTrace[]
 
   @@unique([gradingId, versionNumber])
   @@index([gradingId])
@@ -223,7 +225,6 @@ model GradingVersionDetail {
   rubricCriteriaId String         @map("rubric_criteria_id")
   score            Decimal
   feedback         String
-  chainOfThought   String?        @map("chain_of_thought")
   version          GradingVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
   rubricCriteria   RubricCriteria @relation(fields: [rubricCriteriaId], references: [id])
 
@@ -262,27 +263,45 @@ model RubricTemplateCriteria {
 
 // ─── Módulo 5: Trazabilidad IA ────────────────────────────────────────────────
 
-// Un trace puede colgar de un GradingDetail (agentes que evalúan un criterio
-// puntual, p.ej. "Grader") o directamente de un Grading (agentes que deciden
-// algo a nivel de la entrega completa antes de que existan GradingDetail,
-// p.ej. "Router" eligiendo examType/modelo/temperature). Exactamente uno de
-// gradingId / gradingDetailId debe estar seteado — no lo impone un CHECK a
-// nivel de DB todavía, respetarlo al escribir.
+// 26-sep-2026: registro de ejecuciones. Una fila por cada llamada a un LLM
+// (Agente de pauta "Pauta", "Grader"), incluidas las que fallan, más la
+// decisión del "Router" (código, sin LLM). Se escribe en el momento de la
+// llamada (src/lib/llmRun.ts), antes de que exista el Grading: por eso guarda
+// también la entrega y la evaluación, y después se enlaza al Grading y a la
+// GradingVersion que produjo. status: "ok" | "error" (falló la API) |
+// "json_invalido" | "sin_resultado" | "truncado" (se acabaron los tokens).
+// Reemplaza las trazas por criterio (gradingDetailId), que nadie escribía
+// desde la corrección holística.
 model EvaluationTrace {
-  id                String         @id @default(uuid())
-  gradingId         String?        @map("grading_id")
-  gradingDetailId   String?        @map("grading_detail_id")
-  agentRole         String         @map("agent_role")
-  modelUsed         String         @map("model_used")
-  chainOfThought    String?        @map("chain_of_thought")
-  promptTokens      Int            @default(0) @map("prompt_tokens")
-  completionTokens  Int            @default(0) @map("completion_tokens")
-  executionTimeMs   Int            @default(0) @map("execution_time_ms")
-  createdAt         DateTime       @default(now()) @map("created_at")
-  grading           Grading?       @relation(fields: [gradingId], references: [id], onDelete: Cascade)
-  gradingDetail     GradingDetail? @relation(fields: [gradingDetailId], references: [id], onDelete: Cascade)
+  id                  String          @id @default(uuid())
+  gradingId           String?         @map("grading_id")
+  submissionId        String?         @map("submission_id")
+  assessmentId        String?         @map("assessment_id")
+  gradingVersionId    String?         @map("grading_version_id")
+  agentRole           String          @map("agent_role")
+  modelUsed           String          @map("model_used")
+  status              String          @default("ok")
+  errorMessage        String?         @map("error_message")
+  temperature         Float?
+  maxTokens           Int?            @map("max_tokens")
+  systemPrompt        String?         @map("system_prompt")
+  userPrompt          String?         @map("user_prompt")
+  rawResponse         String?         @map("raw_response")
+  chainOfThought      String?         @map("chain_of_thought")
+  promptTokens        Int             @default(0) @map("prompt_tokens")
+  completionTokens    Int             @default(0) @map("completion_tokens")
+  cacheCreationTokens Int             @default(0) @map("cache_creation_tokens")
+  cacheReadTokens     Int             @default(0) @map("cache_read_tokens")
+  executionTimeMs     Int             @default(0) @map("execution_time_ms")
+  createdAt           DateTime        @default(now()) @map("created_at")
+  grading             Grading?        @relation(fields: [gradingId], references: [id], onDelete: Cascade)
+  submission          Submission?     @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  assessment          Assessment?     @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  gradingVersion      GradingVersion? @relation(fields: [gradingVersionId], references: [id], onDelete: SetNull)
 
   @@index([gradingId])
-  @@index([gradingDetailId])
+  @@index([submissionId])
+  @@index([assessmentId])
+  @@index([createdAt])
   @@map("evaluation_traces")
 }

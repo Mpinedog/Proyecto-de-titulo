@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { PautaInput } from "@/lib/grader";
+import { markTraceFailed, runLlm } from "@/lib/llmRun";
 
 // Estructura de la pauta (09-sep-2026): a diferencia del extractor viejo
 // (pautaExtractor.ts, eliminado — trabajaba sobre texto ya extraído con
@@ -70,9 +71,7 @@ interface ClaudeExtractionResponse {
  * de la pauta o solo mostrarse como advertencia (la pauta igual sirve para
  * calificar aunque esta extracción falle, ver rubric/extract/route.ts).
  */
-export async function extractRubricStructureFromPauta(pautaInput: PautaInput): Promise<ExtractedCriterion[]> {
-    const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-
+export async function extractRubricStructureFromPauta(pautaInput: PautaInput, assessmentId: string): Promise<ExtractedCriterion[]> {
     const pautaBlock: Anthropic.ContentBlockParam =
         pautaInput.kind === "image"
             ? {
@@ -84,19 +83,20 @@ export async function extractRubricStructureFromPauta(pautaInput: PautaInput): P
                   source: { type: "base64", media_type: "application/pdf", data: pautaInput.data },
               };
 
-    const response = await client.messages.create({
+    // 26-sep-2026: la llamada queda registrada en EvaluationTrace como
+    // agente "Pauta" (antes no dejaba ningún rastro).
+    const userPrompt = buildUserPrompt();
+    const run = await runLlm({
+        agentRole: "Pauta",
         model: DEFAULT_MODEL,
-        max_tokens: 4096,
         temperature: 0,
+        maxTokens: 4096,
         system: buildSystemPrompt(),
-        messages: [{
-            role: "user",
-            content: [pautaBlock, { type: "text", text: buildUserPrompt() }],
-        }],
+        userPrompt,
+        content: [pautaBlock, { type: "text", text: userPrompt }],
+        assessmentId,
     });
-
-    const rawText =
-        response.content[0]?.type === "text" ? response.content[0].text : "";
+    const rawText = run.text;
 
     // Mismo fallback en cascada que usa grader.ts para extraer el bloque JSON.
     const jsonMatch = rawText.match(/```json\s*([\s\S]*?)```/) ??
@@ -107,11 +107,15 @@ export async function extractRubricStructureFromPauta(pautaInput: PautaInput): P
     try {
         parsed = JSON.parse(jsonText) as ClaudeExtractionResponse;
     } catch {
-        throw new Error(`No se pudo interpretar la respuesta de la IA al leer la pauta: ${rawText.slice(0, 200)}`);
+        const message = `No se pudo interpretar la respuesta de la IA al leer la pauta: ${rawText.slice(0, 200)}`;
+        await markTraceFailed(run.traceId, "json_invalido", message);
+        throw new Error(message);
     }
 
     if (!Array.isArray(parsed.criterios) || parsed.criterios.length === 0) {
-        throw new Error("La IA no encontró preguntas con puntaje en esta pauta.");
+        const message = "La IA no encontró preguntas con puntaje en esta pauta.";
+        await markTraceFailed(run.traceId, "sin_resultado", message);
+        throw new Error(message);
     }
 
     return parsed.criterios

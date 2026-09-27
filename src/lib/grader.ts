@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { percentageToGrade } from "@/lib/grading";
+import { markTraceFailed, runLlm } from "@/lib/llmRun";
 import type { ExamType, AIConfig, RoutingResult } from "@/lib/router";
 
 // examType/modelo/temperature ya no se deciden acá — los decide el Agente
@@ -43,6 +44,11 @@ export interface GradingContext {
     pautaInput: PautaInput;
     passingPercentage?: number;
     aiConfig?: AIConfig | null;
+    // 26-sep-2026: para el registro de ejecuciones (EvaluationTrace, ver
+    // src/lib/llmRun.ts) — permite registrar la llamada aunque falle antes de
+    // que exista un Grading.
+    assessmentId?: string;
+    submissionId?: string;
     // 09-sep-2026: lista canónica de preguntas (código + puntaje máximo),
     // generada una sola vez al subir la pauta (ver src/lib/pautaStructure.ts
     // y rubric/extract/route.ts) y editable por el profesor. No cambia CÓMO
@@ -93,6 +99,9 @@ export interface GradingResult {
     // El puntaje_total que declaró la IA, guardado aparte para poder medir
     // cuánto difiere de la suma por pregunta.
     holisticTotalScore: number;
+    // 26-sep-2026: registro de la llamada en EvaluationTrace, para enlazarlo
+    // con el Grading y la GradingVersion que se crean después.
+    traceId: string | null;
 }
 
 const MATH_MODE_GUIDANCE = `MODO: Evaluación matemática/científica
@@ -253,8 +262,6 @@ export async function gradeSubmission(
     const { examType, selectedModel: model, temperature, mixed } = routing;
     const passingPercentage = cfg?.passingPct ?? ctx.passingPercentage ?? 60;
 
-    const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-
     // Use custom system prompt if set, otherwise use built-in strategy
     // (si el profesor fija un system prompt propio, tiene prioridad y se
     // ignora `mixed` — es su prompt, se asume que ya cubre lo que necesita).
@@ -326,19 +333,20 @@ export async function gradeSubmission(
                   },
               };
 
-    const response = await client.messages.create({
+    // 26-sep-2026: la llamada pasa por runLlm(), que la deja registrada en
+    // EvaluationTrace (también si falla).
+    const run = await runLlm({
+        agentRole: "Grader",
         model,
-        max_tokens: cfg?.maxTokens ?? 4096,
         temperature,
+        maxTokens: cfg?.maxTokens ?? 4096,
         system: systemPrompt,
-        messages: [{
-            role: "user",
-            content: [pautaBlock, examBlock, { type: "text", text: finalUserPrompt }],
-        }],
+        userPrompt: finalUserPrompt,
+        content: [pautaBlock, examBlock, { type: "text", text: finalUserPrompt }],
+        assessmentId: ctx.assessmentId,
+        submissionId: ctx.submissionId,
     });
-
-    const rawText =
-        response.content[0]?.type === "text" ? response.content[0].text : "";
+    const rawText = run.text;
 
     // Extract JSON from the response (may be wrapped in markdown code block)
     const jsonMatch = rawText.match(/```json\s*([\s\S]*?)```/) ??
@@ -349,7 +357,9 @@ export async function gradeSubmission(
     try {
         parsed = JSON.parse(jsonText) as ClaudeGradingResponse;
     } catch {
-        throw new Error(`Claude returned invalid JSON: ${rawText.slice(0, 200)}`);
+        const message = `Claude returned invalid JSON: ${rawText.slice(0, 200)}`;
+        await markTraceFailed(run.traceId, "json_invalido", message);
+        throw new Error(message);
     }
 
     const maxScore = ctx.maxTotalScore;
@@ -399,13 +409,14 @@ export async function gradeSubmission(
         confidenceScore: Math.max(0, Math.min(1, parsed.confianza ?? 0.8)),
         examType,
         modelUsed: model,
-        promptTokens: response.usage.input_tokens,
-        completionTokens: response.usage.output_tokens,
+        promptTokens: run.promptTokens,
+        completionTokens: run.completionTokens,
         executionTimeMs,
         systemPromptUsed: systemPrompt,
         userPromptUsed: finalUserPrompt,
         questionScores,
         totalSource,
         holisticTotalScore,
+        traceId: run.traceId,
     };
 }
