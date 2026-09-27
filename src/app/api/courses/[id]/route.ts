@@ -1,18 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getSession } from "@/lib/auth";
+import { requireCourseAccess } from "@/lib/authz";
+import { deleteUploadFolders, pautaFolder, submissionsFolder } from "@/lib/storage";
 
 export async function GET(
     _request: NextRequest,
     context: { params: Promise<{ id: string }> },
 ) {
-    const session = await getSession();
-    if (!session || session.role === "STUDENT") {
-        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-    }
+    const { id } = await context.params;
+    const auth = await requireCourseAccess(id);
+    if (!auth.ok) return auth.response;
 
     try {
-        const { id } = await context.params;
         const course = await prisma.course.findUnique({
             where: { id },
             include: {
@@ -48,23 +47,16 @@ export async function PUT(
     request: NextRequest,
     context: { params: Promise<{ id: string }> },
 ) {
-    const session = await getSession();
-    if (!session || session.role === "STUDENT") {
-        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-    }
+    const { id } = await context.params;
+    const auth = await requireCourseAccess(id);
+    if (!auth.ok) return auth.response;
 
     try {
-        const { id } = await context.params;
         const body = await request.json();
         const name = (body?.name ?? "").toString().trim();
 
         if (!name) {
             return NextResponse.json({ success: false, error: "Nombre de curso requerido" }, { status: 400 });
-        }
-
-        const existing = await prisma.course.findUnique({ where: { id } });
-        if (!existing) {
-            return NextResponse.json({ success: false, error: "Curso no encontrado" }, { status: 404 });
         }
 
         const data: { name: string; code?: string; semester?: string } = { name };
@@ -82,20 +74,16 @@ export async function DELETE(
     _request: NextRequest,
     context: { params: Promise<{ id: string }> },
 ) {
-    const session = await getSession();
-    if (!session || session.role === "STUDENT") {
-        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-    }
+    const { id } = await context.params;
+    const auth = await requireCourseAccess(id);
+    if (!auth.ok) return auth.response;
 
     try {
-        const { id } = await context.params;
-
-        const existing = await prisma.course.findUnique({ where: { id } });
-        if (!existing) {
-            return NextResponse.json({ success: false, error: "Curso no encontrado" }, { status: 404 });
-        }
-
+        // 26-sep-2026: se borran también los archivos (pruebas y pautas) de
+        // sus evaluaciones; antes quedaban huérfanos en el servidor.
+        const assessments = await prisma.assessment.findMany({ where: { courseId: id }, select: { id: true } });
         await prisma.course.delete({ where: { id } });
+        await deleteUploadFolders(assessments.flatMap((a) => [submissionsFolder(a.id), pautaFolder(a.id)]));
         return NextResponse.json({ success: true });
     } catch {
         return NextResponse.json({ success: false, error: "Error al eliminar curso" }, { status: 500 });

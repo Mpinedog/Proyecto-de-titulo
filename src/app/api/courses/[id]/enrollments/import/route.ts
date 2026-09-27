@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getSession } from "@/lib/auth";
+import { requireCourseAccess } from "@/lib/authz";
 import {
     rutToEmail,
     normalizeRut,
@@ -16,22 +16,15 @@ export async function POST(
     request: NextRequest,
     context: { params: Promise<{ id: string }> },
 ) {
-    const session = await getSession();
-    if (!session || session.role === "STUDENT") {
-        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-    }
+    const { id: courseId } = await context.params;
+    const auth = await requireCourseAccess(courseId);
+    if (!auth.ok) return auth.response;
 
     try {
-        const { id: courseId } = await context.params;
         const { students }: { students: StudentInput[] } = await request.json();
 
         if (!Array.isArray(students) || students.length === 0) {
             return NextResponse.json({ success: false, error: "Sin alumnos para importar" }, { status: 400 });
-        }
-
-        const course = await prisma.course.findUnique({ where: { id: courseId } });
-        if (!course) {
-            return NextResponse.json({ success: false, error: "Curso no encontrado" }, { status: 404 });
         }
 
         let newUsers = 0;

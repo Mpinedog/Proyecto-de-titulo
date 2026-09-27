@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getSession } from "@/lib/auth";
+import { requireAssessmentAccess, requireStaff } from "@/lib/authz";
+import { parseUploadUrl, submissionsFolder } from "@/lib/storage";
 import { resetGradingForNewFile } from "@/lib/gradingReset";
 
 type BatchRecordInput = {
@@ -65,10 +66,8 @@ async function findEnrolledStudent(
 }
 
 export async function POST(request: NextRequest) {
-    const session = await getSession();
-    if (!session || session.role === "STUDENT") {
-        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-    }
+    const staff = await requireStaff();
+    if (!staff.ok) return staff.response;
 
     try {
         const body = await request.json();
@@ -83,10 +82,9 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        const assessment = await prisma.assessment.findUnique({ where: { id: assessmentId } });
-        if (!assessment) {
-            return NextResponse.json({ success: false, error: "Evaluación no encontrada" }, { status: 404 });
-        }
+        const auth = await requireAssessmentAccess(assessmentId);
+        if (!auth.ok) return auth.response;
+        const assessment = auth.assessment;
 
         let saved = 0;
         // Cada resultado lleva el submissionId creado/actualizado — lo necesita
@@ -102,10 +100,24 @@ export async function POST(request: NextRequest) {
             const label = record.fileName || `${record.nombre ?? ""} ${record.apellido ?? ""}`.trim() || "registro sin nombre";
             let studentId: string;
 
+            // 26-sep-2026: el archivo tiene que haberse subido a la carpeta de
+            // ESTA evaluación (/api/upload). Antes se aceptaba cualquier ruta
+            // del cliente, y studentImage.ts la leía del disco tal cual.
+            const upload = parseUploadUrl(record.fileName ?? "");
+            if (!upload || upload.folder !== submissionsFolder(assessmentId)) {
+                errors.push({ record: label, error: "Archivo inválido: súbelo de nuevo desde esta evaluación." });
+                continue;
+            }
+
             if (record.studentId) {
-                const student = await prisma.user.findUnique({ where: { id: record.studentId } });
-                if (!student) {
-                    errors.push({ record: label, error: "El alumno asignado ya no existe" });
+                // 26-sep-2026: el alumno tiene que estar matriculado en el curso
+                // de la evaluación (antes bastaba con que existiera el usuario).
+                const enrolled = await prisma.enrollment.findUnique({
+                    where: { studentId_courseId: { studentId: record.studentId, courseId: assessment.courseId } },
+                    select: { id: true },
+                });
+                if (!enrolled) {
+                    errors.push({ record: label, error: "El alumno asignado no está matriculado en este curso" });
                     continue;
                 }
                 studentId = record.studentId;

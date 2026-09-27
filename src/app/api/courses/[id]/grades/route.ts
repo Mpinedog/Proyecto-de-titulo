@@ -1,18 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getSession } from "@/lib/auth";
+import { requireCourseAccess } from "@/lib/authz";
 
 export async function GET(
     _request: NextRequest,
     context: { params: Promise<{ id: string }> },
 ) {
-    const session = await getSession();
-    if (!session || session.role === "STUDENT") {
-        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-    }
+    const { id: courseId } = await context.params;
+    const auth = await requireCourseAccess(courseId);
+    if (!auth.ok) return auth.response;
 
     try {
-        const { id: courseId } = await context.params;
 
         const [assessments, enrollments] = await Promise.all([
             prisma.assessment.findMany({

@@ -1,15 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getSession } from "@/lib/auth";
+import { requireStaff, ownCoursesWhere, isAdmin } from "@/lib/authz";
 
 export async function GET() {
-    const session = await getSession();
-    if (!session || session.role === "STUDENT") {
-        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-    }
+    const auth = await requireStaff();
+    if (!auth.ok) return auth.response;
 
     try {
+        // 26-sep-2026: un profesor solo ve sus cursos; el ADMIN, todos.
         const courses = await prisma.course.findMany({
+            where: ownCoursesWhere(auth.session),
             include: {
                 professor: { select: { id: true, name: true } },
                 _count: {
@@ -28,10 +28,9 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-    const session = await getSession();
-    if (!session || session.role === "STUDENT") {
-        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-    }
+    const auth = await requireStaff();
+    if (!auth.ok) return auth.response;
+    const session = auth.session;
 
     try {
         const body = await request.json();
@@ -49,6 +48,10 @@ export async function POST(request: NextRequest) {
         // de cursos para un ADMIN en una base limpia sin profesores todavía
         // (el ADMIN también puede actuar como profesor, ver [[sa-app]]).
         const professorId = (body?.professorId ?? "").toString().trim() || session.id;
+        // 26-sep-2026: solo el ADMIN puede crear un curso a nombre de otro.
+        if (professorId !== session.id && !isAdmin(session)) {
+            return NextResponse.json({ success: false, error: "No autorizado" }, { status: 403 });
+        }
 
         const course = await prisma.course.create({
             data: { name, code, semester, professorId },

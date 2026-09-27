@@ -45,6 +45,8 @@ next-env.d.ts
 
 # uploaded exam images (stored locally, not committed)
 /public/uploads/
+# 26-sep-2026: almacenamiento privado de pruebas y pautas (src/lib/storage.ts)
+/storage/
 
 # Model_studie/ (script Python de pruebas, OE7) — 21-sep-2026: dataset_humano/
 # va a contener notas humano-vs-IA sobre entregas reales de alumnos (aunque

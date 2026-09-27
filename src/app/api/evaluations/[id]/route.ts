@@ -1,18 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getSession } from "@/lib/auth";
+import { requireAssessmentAccess } from "@/lib/authz";
+import { deleteUploadFolders, pautaFolder, submissionsFolder } from "@/lib/storage";
 
 export async function GET(
     _request: NextRequest,
     context: { params: Promise<{ id: string }> },
 ) {
-    const session = await getSession();
-    if (!session || session.role === "STUDENT") {
-        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-    }
+    const { id } = await context.params;
+    const auth = await requireAssessmentAccess(id);
+    if (!auth.ok) return auth.response;
 
     try {
-        const { id } = await context.params;
         const assessment = await prisma.assessment.findUnique({
             where: { id },
             include: {
@@ -50,13 +49,11 @@ export async function PUT(
     request: NextRequest,
     context: { params: Promise<{ id: string }> },
 ) {
-    const session = await getSession();
-    if (!session || session.role === "STUDENT") {
-        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-    }
+    const { id } = await context.params;
+    const auth = await requireAssessmentAccess(id);
+    if (!auth.ok) return auth.response;
 
     try {
-        const { id } = await context.params;
         const body = await request.json();
         const title = (body?.title ?? body?.name ?? "").toString().trim();
 
@@ -64,15 +61,13 @@ export async function PUT(
             return NextResponse.json({ success: false, error: "Título de evaluación requerido" }, { status: 400 });
         }
 
-        const existing = await prisma.assessment.findUnique({ where: { id } });
-        if (!existing) {
-            return NextResponse.json({ success: false, error: "Evaluación no encontrada" }, { status: 404 });
-        }
-
         const data: Record<string, unknown> = { title };
         if (body?.description !== undefined) data.description = body.description || null;
         if (body?.maxTotalScore != null) data.maxTotalScore = Number(body.maxTotalScore);
-        if (body?.rubricFileUrl !== undefined) data.rubricFileUrl = body.rubricFileUrl ?? null;
+        // 26-sep-2026: la pauta solo se cambia subiéndola (rubric/extract); por
+        // acá solo se permite quitarla. Antes aceptaba cualquier ruta del
+        // cliente como archivo de pauta.
+        if (body?.rubricFileUrl === null) data.rubricFileUrl = null;
         // AI config fields
         if (body?.aiExamType !== undefined) data.aiExamType = body.aiExamType || null;
         if (body?.aiTemperature !== undefined) data.aiTemperature = body.aiTemperature != null ? Number(body.aiTemperature) : null;
@@ -92,20 +87,14 @@ export async function DELETE(
     _request: NextRequest,
     context: { params: Promise<{ id: string }> },
 ) {
-    const session = await getSession();
-    if (!session || session.role === "STUDENT") {
-        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-    }
+    const { id } = await context.params;
+    const auth = await requireAssessmentAccess(id);
+    if (!auth.ok) return auth.response;
 
     try {
-        const { id } = await context.params;
-
-        const existing = await prisma.assessment.findUnique({ where: { id } });
-        if (!existing) {
-            return NextResponse.json({ success: false, error: "Evaluación no encontrada" }, { status: 404 });
-        }
-
         await prisma.assessment.delete({ where: { id } });
+        // 26-sep-2026: también sus archivos; antes quedaban huérfanos.
+        await deleteUploadFolders([submissionsFolder(id), pautaFolder(id)]);
         return NextResponse.json({ success: true });
     } catch {
         return NextResponse.json({ success: false, error: "Error al eliminar evaluación" }, { status: 500 });

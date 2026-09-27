@@ -1,19 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getSession } from "@/lib/auth";
+import { requireStaff, ownCoursesWhere } from "@/lib/authz";
 
 export async function GET(request: NextRequest) {
-    const session = await getSession();
-    if (!session || session.role === "STUDENT") {
-        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-    }
+    const auth = await requireStaff();
+    if (!auth.ok) return auth.response;
 
     try {
         const assessmentId = request.nextUrl.searchParams.get("assessmentId")
             ?? request.nextUrl.searchParams.get("evaluationId");
 
         const submissions = await prisma.submission.findMany({
-            where: assessmentId ? { assessmentId } : undefined,
+            // 26-sep-2026: solo entregas de los cursos del profesor.
+            where: { ...(assessmentId ? { assessmentId } : {}), assessment: { course: ownCoursesWhere(auth.session) } },
             include: {
                 student: { select: { id: true, name: true, email: true } },
                 grading: {

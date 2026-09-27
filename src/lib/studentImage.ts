@@ -1,5 +1,4 @@
-import { readFile } from "fs/promises";
-import { join } from "path";
+import { readUpload } from "@/lib/storage";
 import type { StudentInput, StudentImageMediaType } from "@/lib/grader";
 
 // 28-ago-2026: se saca el OCR de todos los flujos de corrección — la IA
@@ -28,18 +27,18 @@ export function isGradableFileUrl(fileUrl: string | null | undefined): boolean {
 }
 
 /**
- * Lee el archivo de una entrega desde public/uploads/... y lo devuelve
+ * Lee el archivo de una entrega (o la pauta) desde el almacenamiento privado
+ * (src/lib/storage.ts; hasta el 26-sep-2026 era public/uploads/) y lo devuelve
  * codificado en base64, listo para el bloque "image" o "document" de la API
  * de Claude (según el formato). Lanza un Error legible (para mostrar directo
  * al profesor) si el formato no está soportado o el archivo no se puede leer.
  */
 export async function loadStudentInput(fileUrl: string): Promise<StudentInput> {
     const ext = fileUrl.split(".").pop()?.toLowerCase() ?? "";
-    const absolutePath = join(process.cwd(), "public", fileUrl);
 
     if (ext === "pdf") {
         try {
-            const bytes = await readFile(absolutePath);
+            const bytes = await readUpload(fileUrl);
             return { kind: "document", data: bytes.toString("base64") };
         } catch {
             throw new Error("No se pudo leer el archivo PDF de la entrega en el servidor.");
@@ -54,7 +53,7 @@ export async function loadStudentInput(fileUrl: string): Promise<StudentInput> {
     }
 
     try {
-        const bytes = await readFile(absolutePath);
+        const bytes = await readUpload(fileUrl);
         return { kind: "image", mediaType, data: bytes.toString("base64") };
     } catch {
         throw new Error("No se pudo leer el archivo de la entrega en el servidor.");

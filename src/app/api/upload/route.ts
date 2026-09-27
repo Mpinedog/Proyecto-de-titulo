@@ -1,40 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
-import { writeFile, mkdir } from "fs/promises";
-import { join } from "path";
-import { randomUUID } from "crypto";
-import { getSession } from "@/lib/auth";
+import { requireAssessmentAccess } from "@/lib/authz";
+import { saveUpload, submissionsFolder } from "@/lib/storage";
 
+// Sube el archivo de una entrega (prueba escaneada) a la carpeta de su
+// evaluación. 26-sep-2026: se exige que la evaluación sea del profesor y el
+// archivo se guarda en almacenamiento privado (src/lib/storage.ts), ya no en
+// public/uploads/. El nombre lleva un prefijo único para que dos archivos con
+// el mismo nombre (p. ej. dos "Documento.pdf") no se sobrescriban.
 export async function POST(request: NextRequest) {
-    const session = await getSession();
-    if (!session || session.role === "STUDENT") {
-        return NextResponse.json({ success: false, error: "No autorizado" }, { status: 401 });
-    }
-
     try {
         const formData = await request.formData();
         const file = formData.get("file") as File | null;
-        const evaluationId = formData.get("evaluationId")?.toString().replace(/[^a-zA-Z0-9\-_]/g, "") || "general";
+        const evaluationId = formData.get("evaluationId")?.toString() ?? "";
+
+        if (!evaluationId) {
+            return NextResponse.json({ success: false, error: "Falta la evaluación de destino" }, { status: 400 });
+        }
+        const auth = await requireAssessmentAccess(evaluationId);
+        if (!auth.ok) return auth.response;
 
         if (!file || file.size === 0) {
             return NextResponse.json({ success: false, error: "Archivo vacío o ausente" }, { status: 400 });
         }
 
-        const uploadDir = join(process.cwd(), "public", "uploads", evaluationId);
-        await mkdir(uploadDir, { recursive: true });
-
-        // Keep original name but strip characters that are unsafe in paths.
-        // 27-sep-2026: con un prefijo único. Antes dos archivos con el mismo
-        // nombre (p. ej. dos escaneos "Documento.pdf") se sobrescribían: la
-        // entrega del primer alumno quedaba apuntando al examen del segundo, y
-        // el historial de correcciones apuntaba a un archivo que ya no era el
-        // corregido.
-        const safeName = `${Date.now()}-${randomUUID().slice(0, 8)}-${file.name.replace(/[^a-zA-Z0-9.\-_]/g, "_")}`;
-        const filePath = join(uploadDir, safeName);
-
-        const bytes = await file.arrayBuffer();
-        await writeFile(filePath, Buffer.from(bytes));
-
-        return NextResponse.json({ success: true, url: `/uploads/${evaluationId}/${safeName}` });
+        const url = await saveUpload(submissionsFolder(evaluationId), file.name, Buffer.from(await file.arrayBuffer()));
+        return NextResponse.json({ success: true, url });
     } catch (e) {
         console.error("Upload error:", e);
         return NextResponse.json({ success: false, error: "Error al guardar el archivo" }, { status: 500 });

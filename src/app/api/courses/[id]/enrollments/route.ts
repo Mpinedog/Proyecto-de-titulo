@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getSession } from "@/lib/auth";
+import { requireCourseAccess } from "@/lib/authz";
 import { normalizeRut, normalizeEmail, isValidEmail, formatStudentName } from "@/lib/studentIdentity";
 import { hashPassword } from "@/lib/password";
 import { isDevStage } from "@/lib/stage";
@@ -35,13 +35,11 @@ export async function POST(
     request: NextRequest,
     context: { params: Promise<{ id: string }> },
 ) {
-    const session = await getSession();
-    if (!session || session.role === "STUDENT") {
-        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-    }
+    const { id: courseId } = await context.params;
+    const auth = await requireCourseAccess(courseId);
+    if (!auth.ok) return auth.response;
 
     try {
-        const { id: courseId } = await context.params;
         const body = await request.json();
         const nombre = (body?.nombre ?? body?.name ?? "").toString().trim();
         const emailRaw = (body?.email ?? "").toString().trim();
@@ -58,11 +56,6 @@ export async function POST(
                 { success: false, error: `"${emailRaw}" no parece un correo válido.` },
                 { status: 400 },
             );
-        }
-
-        const course = await prisma.course.findUnique({ where: { id: courseId } });
-        if (!course) {
-            return NextResponse.json({ success: false, error: "Curso no encontrado" }, { status: 404 });
         }
 
         const email = normalizeEmail(emailRaw);
@@ -154,19 +147,11 @@ export async function DELETE(
     request: NextRequest,
     context: { params: Promise<{ id: string }> },
 ) {
-    const session = await getSession();
-    if (!session || session.role === "STUDENT") {
-        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-    }
+    const { id: courseId } = await context.params;
+    const auth = await requireCourseAccess(courseId);
+    if (!auth.ok) return auth.response;
 
     try {
-        const { id: courseId } = await context.params;
-
-        const course = await prisma.course.findUnique({ where: { id: courseId } });
-        if (!course) {
-            return NextResponse.json({ success: false, error: "Curso no encontrado" }, { status: 404 });
-        }
-
         const enrollmentId = request.nextUrl.searchParams.get("enrollmentId");
 
         if (enrollmentId) {

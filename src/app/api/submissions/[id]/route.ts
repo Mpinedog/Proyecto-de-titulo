@@ -1,13 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getSession } from "@/lib/auth";
+import { requireSubmissionAccess } from "@/lib/authz";
 
 export async function GET(
     _request: NextRequest,
     context: { params: Promise<{ id: string }> },
 ) {
+    // 26-sep-2026: antes esta ruta no pedía sesión: cualquiera con el id de
+    // una entrega veía la nota, el feedback y los datos del alumno.
+    const { id } = await context.params;
+    const auth = await requireSubmissionAccess(id);
+    if (!auth.ok) return auth.response;
+
     try {
-        const { id } = await context.params;
         const submission = await prisma.submission.findUnique({
             where: { id },
             include: {
@@ -23,10 +28,7 @@ export async function GET(
                 grading: {
                     include: {
                         gradingDetails: {
-                            include: {
-                                rubricCriteria: true,
-                                traces: { orderBy: { id: "asc" }, take: 1 },
-                            },
+                            include: { rubricCriteria: true },
                         },
                         // 30-ago-2026: corrección holística — el prompt/pauta
                         // usados y el chain-of-thought del Grader ya no cuelgan
@@ -55,13 +57,12 @@ export async function PATCH(
     request: NextRequest,
     context: { params: Promise<{ id: string }> },
 ) {
-    try {
-        const session = await getSession();
-        if (!session || (session.role !== "PROFESSOR" && session.role !== "ADMIN")) {
-            return NextResponse.json({ success: false, error: "No autorizado" }, { status: 403 });
-        }
+    const { id } = await context.params;
+    const auth = await requireSubmissionAccess(id);
+    if (!auth.ok) return auth.response;
+    const session = auth.session;
 
-        const { id } = await context.params;
+    try {
         const body = await request.json() as {
             action: "approve" | "publish";
             finalTotalScore: number;

@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { writeFile, mkdir } from "fs/promises";
-import { join } from "path";
-import { randomUUID } from "crypto";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { loadStudentInput } from "@/lib/studentImage";
 import { extractRubricStructureFromPauta } from "@/lib/pautaStructure";
+import { pautaFolder, saveUpload } from "@/lib/storage";
 
 // 30-ago-2026: corrección holística — este endpoint solo sube/reemplaza el
 // archivo de la pauta y lo deja como `rubricFileUrl` de la evaluación — la
@@ -58,15 +56,10 @@ export async function POST(
             return NextResponse.json({ success: false, error: "Archivo vacío o ausente" }, { status: 400 });
         }
 
-        const uploadDir = join(process.cwd(), "public", "uploads", `rubric-${id}`);
-        await mkdir(uploadDir, { recursive: true });
-        // 27-sep-2026: prefijo único para no sobrescribir una pauta anterior que
-        // el historial (GradingVersion.pautaFileUrlUsed) todavía referencia.
-        const safeName = `${Date.now()}-${randomUUID().slice(0, 8)}-${file.name.replace(/[^a-zA-Z0-9.\-_]/g, "_")}`;
-        const filePath = join(uploadDir, safeName);
-        const bytes = Buffer.from(await file.arrayBuffer());
-        await writeFile(filePath, bytes);
-        const rubricFileUrl = `/uploads/rubric-${id}/${safeName}`;
+        // 26-sep-2026: almacenamiento privado (src/lib/storage.ts), con nombre
+        // único para no sobrescribir una pauta anterior que el historial
+        // (GradingVersion.pautaFileUrlUsed) todavía referencia.
+        const rubricFileUrl = await saveUpload(pautaFolder(id), file.name, Buffer.from(await file.arrayBuffer()));
 
         await prisma.assessment.update({ where: { id }, data: { rubricFileUrl } });
 
@@ -75,7 +68,7 @@ export async function POST(
         let structureWarning: string | null = null;
         try {
             const pautaInput = await loadStudentInput(rubricFileUrl);
-            const extracted = await extractRubricStructureFromPauta(pautaInput);
+            const extracted = await extractRubricStructureFromPauta(pautaInput, id);
             // El puntaje máximo de la evaluación se deriva de la pauta: suma de
             // los puntajes de cada pregunta extraída. Ya no se pide a mano al
             // crear la evaluación (ver dashboard/.../evaluaciones/nueva).

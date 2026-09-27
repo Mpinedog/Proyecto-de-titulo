@@ -1,18 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getSession } from "@/lib/auth";
+import { requireStaff, requireCourseAccess, ownCoursesWhere } from "@/lib/authz";
 
 export async function GET(request: NextRequest) {
-    const session = await getSession();
-    if (!session || session.role === "STUDENT") {
-        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-    }
+    const auth = await requireStaff();
+    if (!auth.ok) return auth.response;
 
     try {
         const courseId = request.nextUrl.searchParams.get("courseId");
 
+        // 26-sep-2026: solo evaluaciones de los cursos del profesor.
         const assessments = await prisma.assessment.findMany({
-            where: courseId ? { courseId } : undefined,
+            where: { ...(courseId ? { courseId } : {}), course: ownCoursesWhere(auth.session) },
             include: {
                 _count: {
                     select: { submissions: true, rubricCriteria: true },
@@ -28,10 +27,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-    const session = await getSession();
-    if (!session || session.role === "STUDENT") {
-        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-    }
+    const staff = await requireStaff();
+    if (!staff.ok) return staff.response;
 
     try {
         const body = await request.json();
@@ -46,6 +43,9 @@ export async function POST(request: NextRequest) {
                 { status: 400 },
             );
         }
+
+        const courseAccess = await requireCourseAccess(courseId);
+        if (!courseAccess.ok) return courseAccess.response;
 
         const assessment = await prisma.assessment.create({
             data: { courseId, title, description, maxTotalScore },

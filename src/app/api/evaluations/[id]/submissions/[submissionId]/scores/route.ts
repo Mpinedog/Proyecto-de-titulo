@@ -1,19 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { percentageToGrade } from "@/lib/grading";
-import { getSession } from "@/lib/auth";
+import { requireAssessmentAccess } from "@/lib/authz";
 
 export async function PATCH(
     request: NextRequest,
     context: { params: Promise<{ id: string; submissionId: string }> },
 ) {
-    const session = await getSession();
-    if (!session || session.role === "STUDENT") {
-        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-    }
+    const { id: assessmentId, submissionId } = await context.params;
+    const auth = await requireAssessmentAccess(assessmentId);
+    if (!auth.ok) return auth.response;
 
     try {
-        const { id: assessmentId, submissionId } = await context.params;
         const body = await request.json() as {
             scores: { rubricCriteriaId: string; score: number }[];
             status?: "AI_GRADED" | "HUMAN_AUDITED" | "PUBLISHED";

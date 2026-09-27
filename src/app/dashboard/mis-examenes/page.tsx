@@ -2,7 +2,10 @@ export const dynamic = "force-dynamic";
 
 import Link from "next/link";
 import { Eye } from "lucide-react";
+import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
+import { getSession } from "@/lib/auth";
+import { ownCoursesWhere } from "@/lib/authz";
 import { Card, Button } from "@/components/common";
 import { formatDate, formatStudentName, getExamStatus, parseNote, type DashboardRecord } from "@/lib/dashboard-data";
 
@@ -11,7 +14,12 @@ function statusClass(status: string) {
 }
 
 export default async function MisExamenesPage() {
+    const session = await getSession();
+    if (!session || session.role === "STUDENT") redirect("/login");
+
+    // 26-sep-2026: solo entregas de los cursos del profesor (el ADMIN ve todas).
     const submissions = await prisma.submission.findMany({
+        where: { assessment: { course: ownCoursesWhere(session) } },
         include: {
             student: { select: { id: true, name: true, email: true } },
             assessment: {

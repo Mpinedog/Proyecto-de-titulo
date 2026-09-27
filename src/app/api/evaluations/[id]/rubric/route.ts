@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getSession } from "@/lib/auth";
+import { requireAssessmentAccess } from "@/lib/authz";
 
 type CriteriaInput = {
     name: string;
@@ -13,19 +13,11 @@ export async function PUT(
     request: NextRequest,
     context: { params: Promise<{ id: string }> },
 ) {
-    const session = await getSession();
-    if (!session || session.role === "STUDENT") {
-        return NextResponse.json({ error: "No autorizado" }, { status: 401 });
-    }
+    const { id } = await context.params;
+    const auth = await requireAssessmentAccess(id);
+    if (!auth.ok) return auth.response;
 
     try {
-        const { id } = await context.params;
-
-        const assessment = await prisma.assessment.findUnique({ where: { id } });
-        if (!assessment) {
-            return NextResponse.json({ success: false, error: "Evaluación no encontrada" }, { status: 404 });
-        }
-
         const body = await request.json();
         const criterios: CriteriaInput[] = Array.isArray(body?.criterios) ? body.criterios : [];
 

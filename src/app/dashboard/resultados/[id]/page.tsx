@@ -2,9 +2,11 @@ export const dynamic = "force-dynamic";
 
 import Link from "next/link";
 import Image from "next/image";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, Download, Flag, FileText } from "lucide-react";
 import { prisma } from "@/lib/prisma";
+import { getSession } from "@/lib/auth";
+import { ownCoursesWhere } from "@/lib/authz";
 import { Card, Button } from "@/components/common";
 import {
     formatStudentName,
@@ -33,9 +35,12 @@ function gradingStatusLabel(status: string) {
 
 export default async function ResultadoDetallePage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = await params;
+    const session = await getSession();
+    if (!session || session.role === "STUDENT") redirect("/login");
 
-    const submission = await prisma.submission.findUnique({
-        where: { id },
+    // 26-sep-2026: una entrega de otro profesor se trata como inexistente.
+    const submission = await prisma.submission.findFirst({
+        where: { id, assessment: { course: ownCoursesWhere(session) } },
         include: {
             student: { select: { id: true, name: true, email: true } },
             assessment: { include: { course: { select: { id: true, name: true } } } },
