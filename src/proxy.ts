@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { parseSessionCookie } from "./lib/session";
+import { parseSessionCookie, SESSION_COOKIE_NAME } from "./lib/session";
 
-export function proxy(req: NextRequest) {
+export async function proxy(req: NextRequest) {
     const { pathname } = req.nextUrl;
-    const cookie = req.cookies.get("examai_session");
-    const session = cookie?.value ? parseSessionCookie(cookie.value) : null;
+    const cookie = req.cookies.get(SESSION_COOKIE_NAME);
+    const session = cookie?.value ? await parseSessionCookie(cookie.value) : null;
 
     if (pathname.startsWith("/dashboard")) {
         if (!session || (session.role !== "PROFESSOR" && session.role !== "ADMIN")) {

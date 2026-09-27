@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { normalizeRut, normalizeEmail, isValidEmail, formatStudentName } from "@/lib/studentIdentity";
 import { hashPassword } from "@/lib/password";
+import { isDevStage } from "@/lib/stage";
 
 // 10-sep-2026: los `catch {}` de estas rutas devolvían un mensaje genérico y se
 // tragaban la causa real (p.ej. "Unknown argument `rut`" cuando falta correr
@@ -15,7 +16,7 @@ function errorResponse(context: string, e: unknown, status = 500) {
     return NextResponse.json(
         {
             success: false,
-            error: process.env.STAGE === "dev" ? `${context}: ${detail}` : context,
+            error: isDevStage() ? `${context}: ${detail}` : context,
         },
         { status },
     );

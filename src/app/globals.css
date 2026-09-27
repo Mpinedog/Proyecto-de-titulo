@@ -1664,10 +1664,3 @@ textarea.form-control {
   font-size: 0.75rem;
   color: rgba(255, 255, 255, 0.5);
 }
-
-.app-login-demo {
-  padding: 0.9rem 1rem 1rem;
-  border: 1px dashed var(--ex-line-strong);
-  border-radius: var(--ex-radius);
-  background: var(--ex-surface);
-}

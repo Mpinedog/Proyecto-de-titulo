@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { buildSessionCookie } from "@/lib/session";
+import { buildSessionCookie, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS } from "@/lib/session";
 import { hashPassword, isHashedPassword, verifyHashedPassword } from "@/lib/password";
 
 export async function POST(request: NextRequest) {
@@ -40,7 +40,7 @@ export async function POST(request: NextRequest) {
             await prisma.user.update({ where: { id: user.id }, data: { password: hashPassword(password) } });
         }
 
-        const cookieValue = buildSessionCookie(user.id, user.role, user.name);
+        const cookieValue = await buildSessionCookie(user.id, user.role, user.name);
         const redirectTo = user.role === "STUDENT" ? "/student" : "/dashboard";
 
         const response = NextResponse.json({
@@ -49,15 +49,17 @@ export async function POST(request: NextRequest) {
             redirectTo,
         });
 
-        response.cookies.set("examai_session", cookieValue, {
+        response.cookies.set(SESSION_COOKIE_NAME, cookieValue, {
             httpOnly: true,
             sameSite: "lax",
+            secure: process.env.NODE_ENV === "production",
             path: "/",
-            maxAge: 60 * 60 * 24 * 7,
+            maxAge: SESSION_MAX_AGE_SECONDS,
         });
 
         return response;
-    } catch {
+    } catch (e) {
+        console.error("[auth/login]", e);
         return NextResponse.json({ success: false, error: "Error del servidor" }, { status: 500 });
     }
 }

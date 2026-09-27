@@ -1,4 +1,5 @@
 import { prisma } from "./prisma";
+import { isDevStage } from "./stage";
 
 export async function checkCorrectionLimit(professorId: string): Promise<{
     allowed: boolean;
@@ -9,7 +10,7 @@ export async function checkCorrectionLimit(professorId: string): Promise<{
 }> {
     // 10-sep-2026: STAGE=dev — sin límite de correcciones IA ni de tokens
     // por corrección, sin importar el rol de quien esté corrigiendo.
-    if (process.env.STAGE === "dev") {
+    if (isDevStage()) {
         return { allowed: true, used: 0, limit: null, remaining: null, maxTokensPerCorrection: null };
     }
 

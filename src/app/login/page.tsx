@@ -34,11 +34,6 @@ export default function LoginPage() {
         }
     }
 
-    const demos = [
-        { label: "Profesor", email: "m.gonzalez@examai.cl", role: "PROFESSOR" },
-        { label: "Estudiante", email: "juan.garcia@alumnos.examai.cl", role: "STUDENT" },
-    ];
-
     const highlights = [
         { icon: ScanLine, title: "Escanea y sube", text: "Fotos o PDF de las pruebas, junto con la pauta del profesor." },
         { icon: Sparkles, title: "Corrección con IA", text: "El modelo lee la prueba manuscrita y propone puntaje por pregunta." },
@@ -153,26 +148,6 @@ export default function LoginPage() {
                             {loading ? "Ingresando..." : "Ingresar"}
                         </button>
                     </form>
-
-                    <div className="app-login-demo mt-4">
-                        <p className="app-eyebrow mb-2">Cuentas de demostración</p>
-                        <div className="d-flex flex-column gap-1">
-                            {demos.map((d) => (
-                                <button
-                                    key={d.email}
-                                    type="button"
-                                    className="btn btn-outline-secondary btn-sm text-start d-flex align-items-center gap-2"
-                                    onClick={() => { setEmail(d.email); setPassword("demo1234"); }}
-                                >
-                                    <span className="fw-semibold">{d.label}</span>
-                                    <span className="text-secondary text-truncate">{d.email}</span>
-                                </button>
-                            ))}
-                        </div>
-                        <p className="text-muted small mb-0 mt-2">
-                            Contraseña: <code>demo1234</code>
-                        </p>
-                    </div>
                 </div>
             </main>
         </div>
