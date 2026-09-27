@@ -102,7 +102,8 @@ sa/
 │   └── seed.mjs                                # Seed inicial (admin demo con password hasheada)
 │
 ├── docs/
-│   └── TODO_DESARROLLO_ExamAI.md              # Lista priorizada de qué falta / qué se resolvió, con fechas
+│   ├── TODO_DESARROLLO_ExamAI.md              # Plan vigente: qué falta, por prioridad, y qué se resolvió
+│   └── historial/                             # TODOs anteriores archivados (estado que ya no existe)
 │
 ├── Model_studie/                              # Script Python de pruebas (fuera del build de la app)
 │   ├── pipeline.py                            # Métricas Kappa/F1 IA vs. humano (OE7)
