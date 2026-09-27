@@ -15,8 +15,10 @@ Proyecto de Título: una aplicación que automatiza la corrección de pruebas un
 - **Agente Grader** (`src/lib/grader.ts`) — una llamada holística por entrega con la pauta y el examen adjuntos; la nota es la suma de los puntajes por pregunta, en escala chilena 1,0–7,0.
 - **Multimodelo** (`src/lib/models.ts`, `src/lib/llmRun.ts`) — catálogo de modelos de Anthropic (Claude), OpenAI (GPT-6, API Responses) y Google (Gemini 3), con precios y los parámetros que acepta cada uno.
 - **Trazabilidad** — cada llamada a un LLM queda en el registro de ejecuciones (`EvaluationTrace`), también las fallidas, con prompts, respuesta, tokens, costo y tiempo; cada corrección queda versionada (`GradingVersion`) con la ruta y el prompt exacto usados.
-- **Auditoría (HITL)** — el profesor revisa la propuesta de la IA, la ruta y el razonamiento, ajusta y publica (`PENDING` → `AI_GRADED` → `HUMAN_AUDITED` → `PUBLISHED`).
-- **Panel de administración** — usuarios, límites de uso de IA por profesor, consumo y costo por período, registro de ejecuciones.
+- **Revisión docente (HITL)** — en `/evaluaciones/[id]/revisar/[entrega]` el profesor ve el examen y la pauta lado a lado, revisa la propuesta de la IA, la ruta y el razonamiento, ajusta y guarda: "Guardar revisión" (el alumno aún no la ve) o "Guardar y publicar" (`PENDING` → `AI_GRADED` → `HUMAN_AUDITED` → `PUBLISHED`). La pauta y el prompt se editan solo en la evaluación.
+- **Entregas** (`/entregas`) — todas las entregas de los cursos del profesor, con indicadores y filtros; muestra la nota del profesor si la corrección fue revisada.
+- **Configuración** (`/configuracion`) — nombre y cambio de contraseña.
+- **Panel de administración** (`/admin`) — pestañas Resumen (consumo y costo por período, límites por profesor), Ejecuciones (registro completo con filtros, detalle por ejecución y exportación a CSV) y Usuarios.
 - **Vista de alumno** — cada estudiante ve solo sus evaluaciones publicadas.
 - **Exportación** — resultados a Excel.
 
@@ -60,9 +62,9 @@ Nueva evaluación → Sube la pauta → Agente de pauta: preguntas, puntajes y a
         ↓
 Ingresa los exámenes (bucket S3 privado)
         ↓
-Calificar con IA → Router elige el agente de la asignatura → Grader corrige
+Calificar todo → Router elige el agente de la asignatura → Grader corrige
         ↓                                (se registra cada ejecución y versión)
-Profesor audita / ajusta → Publica → El alumno ve su nota
+Profesor revisa / ajusta → Publica → El alumno ve su nota
 ```
 
 ## 🛠️ Stack Tecnológico

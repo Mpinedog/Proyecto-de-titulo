@@ -72,7 +72,7 @@ Reglas de mapeo:
 - `puntaje_total` se clampa siempre a `[0, maxTotalScore de la evaluación]` — nunca confiar en que el modelo respetó el máximo. Desde el 27-sep-2026 solo es la fuente de la nota cuando no hay desglose completo por pregunta (ver §10, "la nota es la suma por pregunta"); siempre se guarda en `GradingVersion.holisticTotalScore`.
 - `razonamiento` es el chain-of-thought de **toda la corrección** (ya no uno por criterio) — mapea a `GradingResult.chainOfThought` y se guarda en `EvaluationTrace.chainOfThought` de la ejecución del Grader (registro de ejecuciones, `src/lib/llmRun.ts`, enlazado a la `Grading` y a la `GradingVersion`).
 - Si la ruta usó razonamiento extendido, el resumen que devuelve el modelo (bloques `thinking`) se guarda aparte en `EvaluationTrace.thinking`; no forma parte del JSON.
-- `confianza` se clampa a `[0, 1]`; default `0.8` si el modelo no la entrega.
+- `confianza` se clampa a `[0, 1]`; default `0.8` si el modelo no la entrega. Es autodeclarada por el modelo (no calibrada): desde el 27-sep-2026 no se muestra en la interfaz, solo se guarda (`Grading.confidenceScore`) para analizar en el benchmark si se relaciona con los errores.
 
 **09-sep-2026 — `puntajes_por_pregunta` (solo si `GradingContext.criteria` no venía vacío, ver §3):**
 ```json
