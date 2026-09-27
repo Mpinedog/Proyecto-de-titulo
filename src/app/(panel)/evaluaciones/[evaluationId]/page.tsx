@@ -715,7 +715,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     return (
         <div className="container-fluid px-0">
             <Link
-                href={`/dashboard/cursos/${assessment.courseId}`}
+                href={`/cursos/${assessment.courseId}`}
                 className="text-decoration-none small text-secondary d-inline-flex align-items-center gap-1 mb-3"
             >
                 <ArrowLeft size={14} /> {assessment.course.name}
@@ -745,7 +745,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                 ? <><span className="spinner-border spinner-border-sm" role="status" /> Calificando{gradeAllProgress ? ` ${gradeAllProgress.done}/${gradeAllProgress.total}` : ""}...</>
                                 : <><Brain size={15} /> Calificar todo</>}
                         </button>
-                        <Link href={`/dashboard/evaluaciones/${evaluationId}/ingresar`} className="btn btn-primary btn-sm d-flex align-items-center gap-2">
+                        <Link href={`/evaluaciones/${evaluationId}/ingresar`} className="btn btn-primary btn-sm d-flex align-items-center gap-2">
                             <Upload size={15} /> Ingresar exámenes
                         </Link>
                     </>
@@ -843,7 +843,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                     return (
                                         <tr key={submission.id} className={isEditing ? "table-active" : ""}>
                                             <td>
-                                                <Link href={`/dashboard/resultados/${submission.id}`} className="text-decoration-none fw-medium">
+                                                <Link href={`/entregas/${submission.id}`} className="text-decoration-none fw-medium">
                                                     {submission.student.name}
                                                 </Link>
                                             </td>
@@ -961,7 +961,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                         ) : submission.grading && isGradableFile(submission.fileUrl) ? (
                                                             <>
                                                                 {submission.grading.status === "AI_GRADED" && (
-                                                                    <Link href={`/dashboard/evaluaciones/${evaluationId}/auditar/${submission.id}`} className="btn btn-warning btn-sm">Revisar</Link>
+                                                                    <Link href={`/evaluaciones/${evaluationId}/revisar/${submission.id}`} className="btn btn-warning btn-sm">Revisar</Link>
                                                                 )}
                                                                 <button type="button" className="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" onClick={() => setViewSub(submission)} title="Ver prueba y feedback" aria-label="Ver prueba y feedback">
                                                                     <Eye size={13} /> Ver

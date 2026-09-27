@@ -415,7 +415,7 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
 
     return (
         <div className="container-fluid px-0">
-            <Link href={`/dashboard/evaluaciones/${evaluationId}`} className="btn btn-link text-decoration-none ps-0 mb-2 d-inline-flex align-items-center gap-2">
+            <Link href={`/evaluaciones/${evaluationId}`} className="btn btn-link text-decoration-none ps-0 mb-2 d-inline-flex align-items-center gap-2">
                 <ArrowLeft size={16} /> {evaluation?.title ?? "Evaluación"}
             </Link>
 
@@ -548,7 +548,7 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                                     {succeeded.filter((f) => f.message.startsWith("Ingresado — no se pudo calificar") || f.message.startsWith("Ingresado — sin pauta")).length} se subieron pero no se pudieron calificar automáticamente.
                                 </p>
                             )}
-                            <Link href={`/dashboard/evaluaciones/${evaluationId}`} className="btn btn-success d-inline-flex align-items-center gap-2">
+                            <Link href={`/evaluaciones/${evaluationId}`} className="btn btn-success d-inline-flex align-items-center gap-2">
                                 <CheckCircle size={16} /> Ver evaluación
                             </Link>
                         </div>

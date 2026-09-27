@@ -31,7 +31,7 @@ function TextBlock({ title, text, open = false }: { title: string; text: string 
 
 export default async function EjecucionDetallePage({ params }: { params: Promise<{ id: string }> }) {
     const session = await getSession();
-    if (!session || session.role !== "ADMIN") redirect("/dashboard");
+    if (!session || session.role !== "ADMIN") redirect("/inicio");
 
     const { id } = await params;
     const t = await prisma.evaluationTrace.findUnique({
@@ -68,7 +68,7 @@ export default async function EjecucionDetallePage({ params }: { params: Promise
             </div>
             <AdminTabs active="ejecuciones" />
 
-            <Link href="/dashboard/admin/ejecuciones" className="btn btn-link text-decoration-none ps-0 mb-2 d-inline-flex align-items-center gap-2">
+            <Link href="/admin/ejecuciones" className="btn btn-link text-decoration-none ps-0 mb-2 d-inline-flex align-items-center gap-2">
                 <ArrowLeft size={16} /> Volver a las ejecuciones
             </Link>
 
@@ -92,13 +92,13 @@ export default async function EjecucionDetallePage({ params }: { params: Promise
                     <Field label="Profesor">{t.professor ? `${t.professor.name}` : null}</Field>
                     <Field label="Evaluación">
                         {t.assessment
-                            ? <Link href={`/dashboard/evaluaciones/${t.assessment.id}`}>{t.assessment.title}</Link>
+                            ? <Link href={`/evaluaciones/${t.assessment.id}`}>{t.assessment.title}</Link>
                             : (t.assessmentId ? "Eliminada" : null)}
                     </Field>
                     <Field label="Curso">{t.assessment?.course.name}</Field>
                     <Field label="Alumno">
                         {t.submission && t.assessment
-                            ? <Link href={`/dashboard/evaluaciones/${t.assessment.id}/auditar/${t.submission.id}`}>{t.submission.student.name}</Link>
+                            ? <Link href={`/evaluaciones/${t.assessment.id}/revisar/${t.submission.id}`}>{t.submission.student.name}</Link>
                             : null}
                     </Field>
                     <Field label="Versión de la corrección">
@@ -205,7 +205,7 @@ export default async function EjecucionDetallePage({ params }: { params: Promise
                     <ul className="list-unstyled mb-0 small">
                         {related.map((r) => (
                             <li key={r.id} className="mb-1">
-                                <Link href={`/dashboard/admin/ejecuciones/${r.id}`}>{agentLabel(r.agentRole)}</Link>
+                                <Link href={`/admin/ejecuciones/${r.id}`}>{agentLabel(r.agentRole)}</Link>
                                 {" · "}{modelLabel(r.modelUsed)}{" · "}{executionStatusLabel(r.status)}{" · "}{formatDateTime(r.createdAt)}
                             </li>
                         ))}

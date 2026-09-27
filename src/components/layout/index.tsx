@@ -39,7 +39,7 @@ export function Header() {
     return (
         <header className="app-navbar sticky-top">
             <div className="container-fluid h-100 px-3 px-md-4 d-flex justify-content-between align-items-center">
-                <Link href="/dashboard" className="app-brand">
+                <Link href="/inicio" className="app-brand">
                     <span className="app-brand-mark">
                         <ScanLine size={17} strokeWidth={2.2} />
                     </span>
@@ -80,8 +80,8 @@ export function Sidebar() {
         {
             label: null,
             items: [
-                { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-                { href: "/dashboard/cursos", label: "Cursos", icon: BookOpen },
+                { href: "/inicio", label: "Inicio", icon: LayoutDashboard },
+                { href: "/cursos", label: "Cursos", icon: BookOpen },
             ],
         },
         {
@@ -90,16 +90,16 @@ export function Sidebar() {
                 // 27-sep-2026: "Nuevo escaneo" y "Mis exámenes" se quitaron: los
                 // exámenes se ingresan desde la evaluación, y las entregas y los
                 // resultados se ven en una sola vista.
-                { href: "/dashboard/resultados", label: "Entregas", icon: FileText },
+                { href: "/entregas", label: "Entregas", icon: FileText },
             ],
         },
         {
             label: "Cuenta",
             items: [
-                { href: "/dashboard/configuracion", label: "Configuración", icon: Settings },
+                { href: "/configuracion", label: "Configuración", icon: Settings },
                 ...(me?.role === "ADMIN"
                     ? [
-                          { href: "/dashboard/admin", label: "Administración", icon: ShieldCheck },
+                          { href: "/admin", label: "Administración", icon: ShieldCheck },
                           // 10-sep-2026: el ADMIN también puede entrar al portal del
                           // estudiante (ver src/app/student/layout.tsx).
                           { href: "/student", label: "Portal del estudiante", icon: GraduationCap },
@@ -110,7 +110,7 @@ export function Sidebar() {
     ];
 
     function isActive(href: string) {
-        if (href === "/dashboard") return pathname === "/dashboard";
+        if (href === "/inicio") return pathname === "/inicio";
         return pathname === href || pathname.startsWith(`${href}/`);
     }
 

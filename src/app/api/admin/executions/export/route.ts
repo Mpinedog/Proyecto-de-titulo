@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireStaff, isAdmin } from "@/lib/authz";
 import { estimateCostUsd, getModel } from "@/lib/models";
-import { buildWhere, parseFilters } from "@/app/dashboard/admin/executions";
+import { buildWhere, parseFilters } from "@/app/(panel)/admin/executions";
 
 // 27-sep-2026: exporta el registro de ejecuciones (con los mismos filtros de
 // la pestaña "Ejecuciones") a CSV, para analizar costos y resultados fuera de

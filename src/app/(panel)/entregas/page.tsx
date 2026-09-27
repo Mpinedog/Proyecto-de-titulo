@@ -155,7 +155,7 @@ export default async function EntregasPage({
                     </div>
                     <div className="col-6 col-md-2 d-flex gap-2">
                         <button type="submit" className="btn btn-primary btn-sm flex-grow-1">Filtrar</button>
-                        {hasFilters && <Link href="/dashboard/resultados" className="btn btn-outline-secondary btn-sm">Limpiar</Link>}
+                        {hasFilters && <Link href="/entregas" className="btn btn-outline-secondary btn-sm">Limpiar</Link>}
                     </div>
                 </form>
             </Card>
@@ -178,7 +178,7 @@ export default async function EntregasPage({
                                 <tr><td colSpan={6} className="text-secondary text-center py-4">{hasFilters ? "No hay entregas con estos filtros." : "Todavía no hay entregas."}</td></tr>
                             )}
                             {rows.map((row) => (
-                                <ClickableRow key={row.id} href={`/dashboard/resultados/${row.id}`}>
+                                <ClickableRow key={row.id} href={`/entregas/${row.id}`}>
                                     <td className="fw-medium">{row.student}</td>
                                     <td>{row.course}</td>
                                     <td>{row.evaluation}</td>

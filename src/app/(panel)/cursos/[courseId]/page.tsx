@@ -325,7 +325,7 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
 
     return (
         <div className="container-fluid px-0">
-            <Link href="/dashboard/cursos" className="btn btn-link text-decoration-none ps-0 mb-2 d-inline-flex align-items-center gap-2">
+            <Link href="/cursos" className="btn btn-link text-decoration-none ps-0 mb-2 d-inline-flex align-items-center gap-2">
                 <ArrowLeft size={16} /> Cursos
             </Link>
 
@@ -340,7 +340,7 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                         Profesor: {course.professor.name} &middot; {course.enrollments.length} estudiantes &middot; {course.assessments.length} evaluaciones
                     </p>
                 </div>
-                <Link href={`/dashboard/cursos/${courseId}/evaluaciones/nueva`} className="text-decoration-none">
+                <Link href={`/cursos/${courseId}/evaluaciones/nueva`} className="text-decoration-none">
                     <Button>
                         <Plus size={16} /> Nueva evaluación
                     </Button>
@@ -373,7 +373,7 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                         <div className="text-center py-5">
                             <FileText size={40} className="text-secondary mb-2" />
                             <p className="text-secondary mb-3">Sin evaluaciones para este curso.</p>
-                            <Link href={`/dashboard/cursos/${courseId}/evaluaciones/nueva`} className="btn btn-primary btn-sm">
+                            <Link href={`/cursos/${courseId}/evaluaciones/nueva`} className="btn btn-primary btn-sm">
                                 Crear primera evaluación
                             </Link>
                         </div>
@@ -396,7 +396,7 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                                         const allGraded = graded === total && total > 0;
                                         const aiGraded = a.submissions.filter((s) => s.grading?.status === "AI_GRADED").length;
                                         return (
-                                            <ClickableRow key={a.id} href={`/dashboard/evaluaciones/${a.id}`}>
+                                            <ClickableRow key={a.id} href={`/evaluaciones/${a.id}`}>
                                                 <td>
                                                     <div className="fw-medium">{a.title}</div>
                                                     {a.description && <div className="text-secondary small">{a.description}</div>}

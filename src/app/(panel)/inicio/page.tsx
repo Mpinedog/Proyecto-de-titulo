@@ -98,7 +98,7 @@ export default async function Dashboard() {
             <SectionHeader
                 title="Mis cursos"
                 action={
-                    <Link href="/dashboard/cursos" className="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-2">
+                    <Link href="/cursos" className="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-2">
                         Ver todos <ArrowRight size={14} />
                     </Link>
                 }
@@ -111,7 +111,7 @@ export default async function Dashboard() {
                         title="Todavía no tienes cursos"
                         description="Crea un curso para matricular estudiantes, cargar pautas y empezar a corregir exámenes con IA."
                         action={
-                            <Link href="/dashboard/cursos" className="btn btn-primary btn-sm">
+                            <Link href="/cursos" className="btn btn-primary btn-sm">
                                 Crear primer curso
                             </Link>
                         }
@@ -121,7 +121,7 @@ export default async function Dashboard() {
                 <div className="row g-3 mb-4">
                     {courses.map((course) => (
                         <div key={course.id} className="col-12 col-md-6 col-xl-4">
-                            <Link href={`/dashboard/cursos/${course.id}`} className="text-decoration-none d-block h-100">
+                            <Link href={`/cursos/${course.id}`} className="text-decoration-none d-block h-100">
                                 <article className="app-card app-card-link h-100 p-4 d-flex flex-column">
                                     <div className="d-flex justify-content-between align-items-start mb-3">
                                         <span className="app-metric-icon">
@@ -178,7 +178,7 @@ export default async function Dashboard() {
                             </thead>
                             <tbody>
                                 {pendingAudits.map((sub) => (
-                                    <ClickableRow key={sub.id} href={`/dashboard/evaluaciones/${sub.assessmentId}/auditar/${sub.id}`}>
+                                    <ClickableRow key={sub.id} href={`/evaluaciones/${sub.assessmentId}/revisar/${sub.id}`}>
                                         <td className="fw-medium text-dark">{sub.student.name}</td>
                                         <td>{sub.assessment.title}</td>
                                         <td className="text-secondary">{sub.assessment.course.name}</td>

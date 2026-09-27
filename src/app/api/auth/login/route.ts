@@ -41,7 +41,7 @@ export async function POST(request: NextRequest) {
         }
 
         const cookieValue = await buildSessionCookie(user.id, user.role, user.name);
-        const redirectTo = user.role === "STUDENT" ? "/student" : "/dashboard";
+        const redirectTo = user.role === "STUDENT" ? "/student" : "/inicio";
 
         const response = NextResponse.json({
             success: true,

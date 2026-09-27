@@ -26,7 +26,7 @@ export default function LoginPage() {
                 setError(data.error ?? "Credenciales inválidas");
                 return;
             }
-            router.push(data.redirectTo ?? "/dashboard");
+            router.push(data.redirectTo ?? "/inicio");
         } catch {
             setError("Error de conexión. Intenta de nuevo.");
         } finally {

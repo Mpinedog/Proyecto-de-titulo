@@ -218,7 +218,7 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
 
     return (
         <div className="container-fluid px-0">
-            <Link href={`/dashboard/evaluaciones/${evaluationId}`} className="btn btn-link text-decoration-none ps-0 mb-2 d-inline-flex align-items-center gap-2">
+            <Link href={`/evaluaciones/${evaluationId}`} className="btn btn-link text-decoration-none ps-0 mb-2 d-inline-flex align-items-center gap-2">
                 <ArrowLeft size={16} /> {submission.assessment.title}
             </Link>
 
@@ -244,7 +244,7 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
                     </div>
                 )}
                 {saved && (
-                    <Link href={`/dashboard/evaluaciones/${evaluationId}`} className="btn btn-success d-flex align-items-center gap-2">
+                    <Link href={`/evaluaciones/${evaluationId}`} className="btn btn-success d-flex align-items-center gap-2">
                         <CheckCircle size={16} /> Guardado — Ver evaluación
                     </Link>
                 )}
@@ -277,7 +277,7 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
                                     </a>
                                 )
                             ) : (
-                                <Link href={`/dashboard/evaluaciones/${evaluationId}?tab=rubrica`} className="btn btn-outline-secondary btn-sm">
+                                <Link href={`/evaluaciones/${evaluationId}?tab=rubrica`} className="btn btn-outline-secondary btn-sm">
                                     Cambiar la pauta en la evaluación
                                 </Link>
                             )}
@@ -523,8 +523,8 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
                     )}
                         <p className="text-secondary small mt-3 mb-0">
                             La pauta, el prompt y el modelo se cambian en la evaluación (pestañas{" "}
-                            <Link href={`/dashboard/evaluaciones/${evaluationId}?tab=rubrica`}>Rúbrica</Link> y{" "}
-                            <Link href={`/dashboard/evaluaciones/${evaluationId}?tab=config`}>Config IA</Link>), porque aplican a todas las entregas.
+                            <Link href={`/evaluaciones/${evaluationId}?tab=rubrica`}>Rúbrica</Link> y{" "}
+                            <Link href={`/evaluaciones/${evaluationId}?tab=config`}>Config IA</Link>), porque aplican a todas las entregas.
                         </p>
                     </Card>
                 </div>

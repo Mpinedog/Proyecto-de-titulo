@@ -34,7 +34,7 @@ export default async function EjecucionesPage({
     searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
     const session = await getSession();
-    if (!session || session.role !== "ADMIN") redirect("/dashboard");
+    if (!session || session.role !== "ADMIN") redirect("/inicio");
 
     const params = await searchParams;
     const filters = parseFilters(params);
@@ -158,11 +158,11 @@ export default async function EjecucionesPage({
                     {filters.evaluacion && <input type="hidden" name="evaluacion" value={filters.evaluacion} />}
                     <div className="col-12 col-md-2 d-flex gap-2">
                         <button type="submit" className="btn btn-primary btn-sm flex-grow-1">Filtrar</button>
-                        {hasFilters && <Link href="/dashboard/admin/ejecuciones" className="btn btn-outline-secondary btn-sm">Limpiar</Link>}
+                        {hasFilters && <Link href="/admin/ejecuciones" className="btn btn-outline-secondary btn-sm">Limpiar</Link>}
                     </div>
                 </form>
                 {filters.evaluacion && (
-                    <p className="small text-secondary mt-2 mb-0">Filtrando por una evaluación. <Link href={`/dashboard/admin/ejecuciones${filtersQuery({ ...filters, evaluacion: undefined })}`}>Quitar</Link></p>
+                    <p className="small text-secondary mt-2 mb-0">Filtrando por una evaluación. <Link href={`/admin/ejecuciones${filtersQuery({ ...filters, evaluacion: undefined })}`}>Quitar</Link></p>
                 )}
             </Card>
 
@@ -212,7 +212,7 @@ export default async function EjecucionesPage({
                                     t.temperature != null ? `temp ${t.temperature}` : null,
                                 ].filter(Boolean).join(" · ");
                                 return (
-                                    <ClickableRow key={t.id} href={`/dashboard/admin/ejecuciones/${t.id}`}>
+                                    <ClickableRow key={t.id} href={`/admin/ejecuciones/${t.id}`}>
                                         <td className="text-secondary text-nowrap">{formatDateTime(t.createdAt)}</td>
                                         <td className="text-nowrap">{agentLabel(t.agentRole)}</td>
                                         <td>
@@ -254,10 +254,10 @@ export default async function EjecucionesPage({
                     <span className="text-secondary">Página {page} de {pages}</span>
                     <div className="d-flex gap-2">
                         {page > 1 && (
-                            <Link href={`/dashboard/admin/ejecuciones${filtersQuery(filters, { pagina: page - 1 })}`} className="btn btn-outline-secondary btn-sm">Anterior</Link>
+                            <Link href={`/admin/ejecuciones${filtersQuery(filters, { pagina: page - 1 })}`} className="btn btn-outline-secondary btn-sm">Anterior</Link>
                         )}
                         {page < pages && (
-                            <Link href={`/dashboard/admin/ejecuciones${filtersQuery(filters, { pagina: page + 1 })}`} className="btn btn-outline-secondary btn-sm">Siguiente</Link>
+                            <Link href={`/admin/ejecuciones${filtersQuery(filters, { pagina: page + 1 })}`} className="btn btn-outline-secondary btn-sm">Siguiente</Link>
                         )}
                     </div>
                 </div>

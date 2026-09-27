@@ -66,7 +66,7 @@ function buildSeries(traces: UsageTrace[], since: Date, mode: "day" | "month"): 
 
 export default async function AdminPage() {
     const session = await getSession();
-    if (!session || session.role !== "ADMIN") redirect("/dashboard");
+    if (!session || session.role !== "ADMIN") redirect("/inicio");
 
     // ── Professors with full stats ────────────────────────────────────────────
     // 26-sep-2026: el consumo sale del registro de ejecuciones (EvaluationTrace,
@@ -353,7 +353,7 @@ export default async function AdminPage() {
                     Registro de ejecuciones IA
                     <span className="badge text-bg-secondary">últimas 20</span>
                 </h2>
-                <Link href="/dashboard/admin/ejecuciones" className="btn btn-outline-primary btn-sm">Ver todas las ejecuciones</Link>
+                <Link href="/admin/ejecuciones" className="btn btn-outline-primary btn-sm">Ver todas las ejecuciones</Link>
             </div>
 
             <Card hover={false} className="border-0">

@@ -157,7 +157,7 @@ export default function CursosPage() {
 
                                     <div className="flex-grow-1 overflow-hidden">
                                         <Link
-                                            href={`/dashboard/cursos/${course.id}`}
+                                            href={`/cursos/${course.id}`}
                                             className="text-decoration-none stretched-link"
                                         >
                                             <h3 className="h6 fw-semibold mb-1 text-dark text-truncate">

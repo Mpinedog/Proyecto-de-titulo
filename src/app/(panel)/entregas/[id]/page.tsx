@@ -69,7 +69,7 @@ export default async function ResultadoDetallePage({ params }: { params: Promise
 
     return (
         <div className="container-fluid px-0">
-            <Link href="/dashboard/resultados" className="btn btn-link text-decoration-none ps-0 mb-2 d-inline-flex align-items-center gap-2">
+            <Link href="/entregas" className="btn btn-link text-decoration-none ps-0 mb-2 d-inline-flex align-items-center gap-2">
                 <ArrowLeft size={16} /> Volver a entregas
             </Link>
 
@@ -85,7 +85,7 @@ export default async function ResultadoDetallePage({ params }: { params: Promise
                         </small>
                     </div>
                     <div className="d-flex gap-2 align-items-start">
-                        <Link href={`/dashboard/evaluaciones/${submission.assessmentId}/auditar/${submission.id}`} className="btn btn-primary d-inline-flex align-items-center gap-2">
+                        <Link href={`/evaluaciones/${submission.assessmentId}/revisar/${submission.id}`} className="btn btn-primary d-inline-flex align-items-center gap-2">
                             <ClipboardCheck size={16} /> {submission.grading?.status === "AI_GRADED" ? "Revisar" : "Abrir la revisión"}
                         </Link>
                         {submission.fileUrl ? (

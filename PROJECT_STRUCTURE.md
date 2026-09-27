@@ -1,6 +1,6 @@
 # 🗂️ Estructura del Proyecto — ExamAI (`sa/`)
 
-> Actualizado 27-sep-2026 (tras el P1: Router por asignatura y modelos de Anthropic, OpenAI y Google). Para lo que hace cada archivo de `src/lib/` ver [CLAUDE.md](./CLAUDE.md); para el estado funcional ver [README.md](./README.md) y `docs/TODO_DESARROLLO_ExamAI.md`.
+> Actualizado 27-sep-2026 (tras el P1 y el cambio de rutas: el panel dejó de estar bajo `/dashboard`; las URLs viejas redirigen, ver `next.config.ts`). Para lo que hace cada archivo de `src/lib/` ver [CLAUDE.md](./CLAUDE.md); para el estado funcional ver [README.md](./README.md) y `docs/TODO_DESARROLLO_ExamAI.md`.
 
 ```
 sa/
@@ -13,14 +13,16 @@ sa/
 │   │   ├── student/                          # Rol STUDENT: solo evaluaciones publicadas
 │   │   │   └── evaluacion/[submissionId]/page.tsx
 │   │   │
-│   │   ├── dashboard/                        # Profesor / admin
+│   │   ├── (panel)/                          # Profesor / admin. Grupo de rutas: "(panel)" no aparece en la URL
+│   │   │   ├── layout.tsx                    # Header + barra lateral
+│   │   │   ├── inicio/                       # /inicio: resumen del profesor
 │   │   │   ├── cursos/[courseId]/            # Curso: alumnos, evaluaciones, nueva evaluación
 │   │   │   ├── evaluaciones/[evaluationId]/
 │   │   │   │   ├── page.tsx                  # Resultados, Rúbrica, Config IA (asignatura, modelo, ruta), Analítica
 │   │   │   │   ├── AnalyticsTab.tsx
 │   │   │   │   ├── ingresar/                 # Ingresar exámenes (con confirmación de re-ingreso)
-│   │   │   │   └── auditar/[submissionId]/   # Consola de auditoría HITL (ruta usada, razonamiento, prompt)
-│   │   │   ├── resultados/                   # "Entregas": todas las entregas con filtros e indicadores; [id] = detalle
+│   │   │   │   └── revisar/[submissionId]/   # Consola de revisión HITL (ruta usada, razonamiento, prompt)
+│   │   │   ├── entregas/                     # Todas las entregas con filtros e indicadores; [id] = detalle
 │   │   │   ├── configuracion/                # Perfil y cambio de contraseña (/api/account)
 │   │   │   └── admin/                        # Solo ADMIN: consumo y costo, registro de ejecuciones, límites
 │   │   │       └── usuarios/page.tsx

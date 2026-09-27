@@ -82,7 +82,7 @@ export default function NuevaEvaluacionPage({ params }: { params: Promise<{ cour
                 return;
             }
 
-            router.push(`/dashboard/evaluaciones/${evalId}`);
+            router.push(`/evaluaciones/${evalId}`);
         } catch {
             setError("Error de conexión.");
         } finally {
@@ -92,7 +92,7 @@ export default function NuevaEvaluacionPage({ params }: { params: Promise<{ cour
 
     return (
         <div className="container-fluid px-0">
-            <Link href={`/dashboard/cursos/${courseId}`} className="btn btn-link text-decoration-none ps-0 mb-2 d-inline-flex align-items-center gap-2">
+            <Link href={`/cursos/${courseId}`} className="btn btn-link text-decoration-none ps-0 mb-2 d-inline-flex align-items-center gap-2">
                 <ArrowLeft size={16} /> Volver al curso
             </Link>
 
@@ -222,7 +222,7 @@ export default function NuevaEvaluacionPage({ params }: { params: Promise<{ cour
                     <div className="d-flex justify-content-between align-items-center gap-2">
                         <button type="button" className="btn btn-outline-secondary" disabled={saving} onClick={() => setStep(2)}><ArrowLeft size={16} /> Anterior</button>
                         {createdId ? (
-                            <Link href={`/dashboard/evaluaciones/${createdId}`} className="btn btn-primary d-flex align-items-center gap-2">
+                            <Link href={`/evaluaciones/${createdId}`} className="btn btn-primary d-flex align-items-center gap-2">
                                 Ir a la evaluación <ArrowRight size={16} />
                             </Link>
                         ) : (
