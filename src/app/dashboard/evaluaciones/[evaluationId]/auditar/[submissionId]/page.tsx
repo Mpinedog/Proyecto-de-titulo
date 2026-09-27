@@ -1,8 +1,8 @@
 "use client";
-import { use, useCallback, useEffect, useRef, useState } from "react";
+import { use, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, CheckCircle, Download, FileText, Upload, Brain, Save } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, CheckCircle, Download, FileText, Brain } from "lucide-react";
 import { Card } from "@/components/common";
 import { percentageToGrade } from "@/lib/grading";
 import { effortLabel, modelLabel, thinkingLabel } from "@/lib/models";
@@ -77,53 +77,25 @@ function num(v: string | number | null | undefined) { return v == null ? 0 : Num
 function isImage(url: string) { return /\.(jpe?g|png|webp|gif)$/i.test(url); }
 function isPdf(url: string) { return /\.pdf$/i.test(url); }
 
-function SubmissionFile({ fileUrl }: { fileUrl: string }) {
-    const filename = fileUrl.split("/").pop() ?? fileUrl;
-    return (
-        <div className="mb-3">
-            {isImage(fileUrl) && (
-                // 21-sep-2026: next/image con `fill` en vez de <img> — ver
-                // .submission-file-frame en globals.css. unoptimized porque
-                // fileUrl es un archivo servido por la propia app (no un
-                // dominio remoto configurado en next.config), no porque no
-                // se pueda optimizar.
-                <div className="submission-file-frame mb-2">
-                    <Image src={fileUrl} alt="Examen del estudiante" fill unoptimized sizes="100vw" className="submission-file-img" />
-                </div>
-            )}
-            {isPdf(fileUrl) && (
-                <iframe src={fileUrl} title="Examen PDF" className="w-100 rounded-3 mb-2 border-0 submission-file-pdf" />
-            )}
-            {!isImage(fileUrl) && !isPdf(fileUrl) && (
-                <div className="d-flex align-items-center gap-2 p-3 bg-light rounded-3 mb-2">
-                    <FileText size={28} className="text-secondary flex-shrink-0" />
-                    <span className="text-secondary small">{filename}</span>
-                </div>
-            )}
-            <a href={fileUrl} download={filename} className="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-2">
-                <Download size={14} /> Descargar prueba
-            </a>
-        </div>
-    );
-}
-
-// Igual que en el resto de la app: la pauta se adjunta a la IA como imagen o
-// PDF (sin OCR), así que puede mostrarse con el mismo tipo de preview.
-function FilePreview({ fileUrl }: { fileUrl: string }) {
+// Visor del examen o de la pauta (imagen o PDF, igual que como los lee la IA).
+// 27-sep-2026: un solo componente para ambos, con la altura de la ventana
+// (.audit-viewer-frame en globals.css) para no tener que bajar a buscarlos.
+// next/image con `fill` y unoptimized: el archivo lo sirve la propia app.
+function DocumentView({ fileUrl, label }: { fileUrl: string; label: string }) {
     const filename = fileUrl.split("/").pop() ?? fileUrl;
     if (isImage(fileUrl)) {
         return (
-            <div className="submission-file-frame mb-2">
-                <Image src={fileUrl} alt="Pauta de corrección" fill unoptimized sizes="100vw" className="submission-file-img" />
+            <div className="audit-viewer-frame position-relative">
+                <Image src={fileUrl} alt={label} fill unoptimized sizes="50vw" className="submission-file-img" />
             </div>
         );
     }
     if (isPdf(fileUrl)) {
-        return <iframe src={fileUrl} title="Pauta PDF" className="w-100 rounded-3 mb-2 border-0 submission-file-pdf" />;
+        return <iframe src={fileUrl} title={label} className="w-100 rounded-3 border-0 audit-viewer-frame" />;
     }
     return (
-        <div className="d-flex align-items-center gap-2 p-2 bg-light rounded-3 mb-2">
-            <FileText size={20} className="text-secondary flex-shrink-0" />
+        <div className="d-flex align-items-center gap-2 p-3 bg-light rounded-3">
+            <FileText size={24} className="text-secondary flex-shrink-0" />
             <span className="text-secondary small">{filename}</span>
         </div>
     );
@@ -148,15 +120,7 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
     const [showCot, setShowCot] = useState(false);
     const [showRoute, setShowRoute] = useState(false);
     const [showPromptUsed, setShowPromptUsed] = useState(false);
-
-    // Prompt editable antes de (re)corregir — se guarda a nivel de evaluación
-    const [editSystemPrompt, setEditSystemPrompt] = useState("");
-    const [editExtraContext, setEditExtraContext] = useState("");
-    const [savingPrompt, setSavingPrompt] = useState(false);
-
-    // Subir/cambiar la pauta usada para corregir (aplica a toda la evaluación)
-    const [uploadingPauta, setUploadingPauta] = useState(false);
-    const pautaInputRef = useRef<HTMLInputElement>(null);
+    const [viewerTab, setViewerTab] = useState<"examen" | "pauta">("examen");
 
     // (Re)correr la IA desde esta vista, con el prompt/pauta ya guardados
     const [running, setRunning] = useState(false);
@@ -174,8 +138,6 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
             setCriteriaScores(scores);
             setGeneralFeedback(data.submission.grading?.aiGeneralFeedback ?? "");
             setTotalScoreInput(num(data.submission.grading?.finalTotalScore ?? data.submission.grading?.aiTotalScore ?? 0));
-            setEditSystemPrompt(data.submission.assessment.aiSystemPrompt ?? "");
-            setEditExtraContext(data.submission.assessment.aiExtraContext ?? "");
         }
         setLoading(false);
     }, [submissionId]);
@@ -226,64 +188,6 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
         setSaving(false);
     }
 
-    async function savePrompt() {
-        if (!submission) return;
-        setSavingPrompt(true);
-        const res = await fetch(`/api/evaluations/${evaluationId}`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                title: submission.assessment.title,
-                aiSystemPrompt: editSystemPrompt.trim() || null,
-                aiExtraContext: editExtraContext.trim() || null,
-            }),
-        });
-        const data = await res.json() as { success: boolean; error?: string };
-        if (!data.success) {
-            alert(data.error ?? "Error al guardar el prompt.");
-        } else {
-            setSubmission((prev) => prev ? {
-                ...prev,
-                assessment: {
-                    ...prev.assessment,
-                    aiSystemPrompt: editSystemPrompt.trim() || null,
-                    aiExtraContext: editExtraContext.trim() || null,
-                },
-            } : prev);
-        }
-        setSavingPrompt(false);
-    }
-
-    // 09-sep-2026: además de subir/reemplazar el archivo, este endpoint ahora
-    // también regenera la lista de preguntas (RubricCriteria) — ver
-    // src/lib/pautaStructure.ts y la pestaña "Rúbrica" de la evaluación
-    // (donde el profesor puede corregirla). Acá solo se refleja el resultado
-    // en el estado local para que el desglose por pregunta de esta vista se
-    // actualice sin recargar; la edición de esa lista se hace desde la
-    // pestaña "Rúbrica", no desde esta consola.
-    async function uploadPauta(file: File) {
-        setUploadingPauta(true);
-        const fd = new FormData();
-        fd.append("file", file);
-        const res = await fetch(`/api/evaluations/${evaluationId}/rubric/extract`, { method: "POST", body: fd });
-        const data = await res.json() as { success: boolean; rubricFileUrl?: string; evaluation?: { rubricFileUrl: string | null; rubricCriteria: RubricCriteria[] }; structureWarning?: string | null; error?: string };
-        if (!data.success) {
-            alert(data.error ?? "Error al subir la pauta.");
-        } else if (data.evaluation) {
-            setSubmission((prev) => prev ? {
-                ...prev,
-                assessment: { ...prev.assessment, rubricFileUrl: data.evaluation!.rubricFileUrl, rubricCriteria: data.evaluation!.rubricCriteria },
-            } : prev);
-            if (data.structureWarning) alert(data.structureWarning);
-        } else if (data.rubricFileUrl) {
-            setSubmission((prev) => prev ? {
-                ...prev,
-                assessment: { ...prev.assessment, rubricFileUrl: data.rubricFileUrl! },
-            } : prev);
-        }
-        setUploadingPauta(false);
-    }
-
     async function runGrade() {
         setRunning(true);
         setError("");
@@ -303,7 +207,8 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
 
     const grading = submission.grading;
     const details = grading?.gradingDetails ?? [];
-    const confColor = (grading?.confidenceScore ?? 0) >= 0.8 ? "text-success" : "text-warning";
+    // 27-sep-2026: la "confianza" que autodeclara el modelo ya no se muestra
+    // (no es una medida calibrada); se sigue guardando para analizarla en el benchmark.
     const graderTrace = grading?.traces.find((t) => t.agentRole === "Grader");
     const latestVersion = grading?.versions[0];
     // 27-sep-2026: ruta del Router con que se corrigió la versión vigente.
@@ -319,27 +224,22 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
 
             <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-start gap-3 mb-4">
                 <div>
-                    <h1 className="h2 fw-bold mb-1">Auditar: {submission.student.name}</h1>
+                    <h1 className="h2 fw-bold mb-1">Revisar: {submission.student.name}</h1>
                     <p className="text-secondary mb-0">
                         {submission.assessment.course.name} — {submission.assessment.title}
                         {" · "}
                         <span className="fw-medium">Escala chilena: notas de 1.0 a 7.0</span>
-                        {grading && (
-                            <span className={`ms-2 small fw-medium ${confColor}`}>
-                                Confianza IA: {Math.round((grading.confidenceScore ?? 0) * 100)}%
-                            </span>
-                        )}
                     </p>
                 </div>
                 {!saved && (
                     <div className="d-flex gap-2">
                         <button type="button" className="btn btn-outline-primary d-flex align-items-center gap-2" disabled={saving || !grading} onClick={() => void handleSave("approve")}>
                             {saving ? <span className="spinner-border spinner-border-sm" role="status" /> : <CheckCircle size={16} />}
-                            Aprobar
+                            Guardar revisión
                         </button>
                         <button type="button" className="btn btn-success d-flex align-items-center gap-2" disabled={saving || !grading} onClick={() => void handleSave("publish")}>
                             {saving ? <span className="spinner-border spinner-border-sm" role="status" /> : <ArrowRight size={16} />}
-                            Aprobar y Publicar
+                            Guardar y publicar
                         </button>
                     </div>
                 )}
@@ -353,152 +253,80 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
             {error && <div className="alert alert-danger py-2 small mb-3">{error}</div>}
 
             <div className="row g-3">
-                {/* Left panel: exam image/file (28-ago-2026: la IA corrige mirando esta imagen directamente, ya no hay transcripción OCR) */}
-                <div className="col-12 col-lg-5">
-                    <Card className="border-0 mb-3">
-                        <div className="mb-3">
-                            <h2 className="h6 fw-semibold mb-0">Respuesta del estudiante</h2>
+                {/* 27-sep-2026: visor único a la izquierda (examen o pauta, con
+                    pestañas) que acompaña el scroll en pantallas grandes, y a la
+                    derecha lo que el profesor hace en orden: revisar la propuesta,
+                    escribir la retroalimentación y aprobar. El prompt quedó al
+                    final, plegado. Antes cada tarjeta se estiraba a la altura de
+                    toda su columna (Card con h-100) y la página era muy larga. */}
+                <div className="col-12 col-lg-6">
+                    <Card hover={false} className="border-0 audit-viewer">
+                        <div className="d-flex justify-content-between align-items-center gap-2 mb-3 flex-wrap">
+                            <div className="btn-group btn-group-sm" role="group" aria-label="Documento a mostrar">
+                                <button type="button" className={`btn ${viewerTab === "examen" ? "btn-primary" : "btn-outline-primary"}`} onClick={() => setViewerTab("examen")}>
+                                    Respuesta del estudiante
+                                </button>
+                                <button type="button" className={`btn ${viewerTab === "pauta" ? "btn-primary" : "btn-outline-primary"}`} onClick={() => setViewerTab("pauta")}>
+                                    Pauta de corrección
+                                </button>
+                            </div>
+                            {viewerTab === "examen" ? (
+                                submission.fileUrl && (
+                                    <a href={submission.fileUrl} download={submission.fileUrl.split("/").pop()} className="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-2">
+                                        <Download size={14} /> Descargar
+                                    </a>
+                                )
+                            ) : (
+                                <Link href={`/dashboard/evaluaciones/${evaluationId}?tab=rubrica`} className="btn btn-outline-secondary btn-sm">
+                                    Cambiar la pauta en la evaluación
+                                </Link>
+                            )}
                         </div>
 
-                        {submission.fileUrl && <SubmissionFile fileUrl={submission.fileUrl} />}
-                    </Card>
-
-                    {/* ── Pauta de corrección: subir/cambiar (aplica a toda la evaluación) ── */}
-                    <Card className="border-0 mb-3">
-                        <div className="d-flex justify-content-between align-items-center mb-2">
-                            <h2 className="h6 fw-semibold mb-0">Pauta de corrección</h2>
-                            <input
-                                ref={pautaInputRef}
-                                type="file"
-                                accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.doc,.docx"
-                                className="d-none"
-                                aria-label="Subir pauta de corrección"
-                                onChange={(e) => { const f = e.target.files?.[0]; if (f) { void uploadPauta(f); e.target.value = ""; } }}
-                            />
-                            <button
-                                type="button"
-                                className="btn btn-outline-primary btn-sm d-flex align-items-center gap-2 flex-shrink-0"
-                                disabled={uploadingPauta}
-                                onClick={() => pautaInputRef.current?.click()}
-                            >
-                                {uploadingPauta ? <span className="spinner-border spinner-border-sm" role="status" /> : <Upload size={13} />}
-                                {submission.assessment.rubricFileUrl ? "Reemplazar" : "Subir pauta"}
-                            </button>
+                        {/* Los dos documentos quedan cargados y la pestaña solo
+                            cambia cuál se ve: si se desmontaran, cada cambio de
+                            pestaña volvería a descargar el PDF. El oculto usa
+                            visibility (no display: none) para que el visor de
+                            PDF del navegador mantenga su tamaño y no quede en blanco. */}
+                        <div className="audit-viewer-stack">
+                            <div className={`audit-viewer-layer ${viewerTab === "examen" ? "" : "is-hidden"}`} aria-hidden={viewerTab !== "examen"}>
+                                {submission.fileUrl
+                                    ? <DocumentView fileUrl={submission.fileUrl} label="Examen del estudiante" />
+                                    : <p className="text-secondary small mb-0">Esta entrega no tiene archivo.</p>}
+                            </div>
+                            <div className={`audit-viewer-layer ${viewerTab === "pauta" ? "" : "is-hidden"}`} aria-hidden={viewerTab !== "pauta"}>
+                                {submission.assessment.rubricFileUrl
+                                    ? <DocumentView fileUrl={submission.assessment.rubricFileUrl} label="Pauta de corrección" />
+                                    : <p className="text-secondary small mb-0">Sin pauta subida todavía: no se puede corregir con IA hasta subir una.</p>}
+                            </div>
                         </div>
-                        <p className="text-secondary small mb-2">
-                            Se usa para corregir todas las entregas de esta evaluación, no solo esta.
-                        </p>
-                        {submission.assessment.rubricFileUrl
-                            ? <FilePreview fileUrl={submission.assessment.rubricFileUrl} />
-                            : <p className="text-secondary small mb-0">Sin pauta subida todavía — no se puede corregir con IA hasta subir una.</p>
-                        }
+                        {viewerTab === "pauta" && submission.assessment.rubricFileUrl && (
+                            <p className="text-secondary small mt-2 mb-0">La pauta se usa para corregir todas las entregas de esta evaluación, no solo esta.</p>
+                        )}
                     </Card>
                 </div>
 
-                {/* Right panel: AI Proposal + Editable scores */}
-                <div className="col-12 col-lg-7">
-                    {/* ── Prompt de corrección: editable antes de (re)corregir ─────────── */}
-                    <Card className="border-0 mb-3">
-                        <div className="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
-                            <h2 className="h6 fw-semibold mb-0">Prompt de corrección</h2>
-                            <button
-                                type="button"
-                                className="btn btn-primary btn-sm d-flex align-items-center gap-2"
-                                disabled={running || !submission.assessment.rubricFileUrl}
-                                title={!submission.assessment.rubricFileUrl ? "Sube la pauta primero" : undefined}
-                                onClick={() => void runGrade()}
-                            >
-                                {running ? <span className="spinner-border spinner-border-sm" role="status" /> : <Brain size={14} />}
-                                {grading ? "Re-calificar con IA" : "Corregir con IA"}
-                            </button>
-                        </div>
-                        <p className="text-secondary small mb-2">
-                            Este prompt (y la pauta de arriba) se guardan a nivel de toda la evaluación — se van a usar en esta y en futuras correcciones, hasta que los cambies de nuevo.
-                        </p>
-                        <div className="mb-2">
-                            <label className="form-label small mb-1">Prompt del sistema (vacío = usa el prompt integrado por defecto)</label>
-                            <textarea
-                                className="form-control font-monospace"
-                                rows={4}
-                                style={{ fontSize: "0.8rem" }}
-                                placeholder="Ej: Eres un corrector del ramo Cálculo II. Penaliza fuerte los errores conceptuales..."
-                                value={editSystemPrompt}
-                                onChange={(e) => setEditSystemPrompt(e.target.value)}
-                            />
-                        </div>
-                        <div className="mb-2">
-                            <label className="form-label small mb-1">Contexto/instrucciones adicionales</label>
-                            <textarea
-                                className="form-control"
-                                rows={3}
-                                placeholder="Ej: La pregunta 2 admite dos enfoques válidos, dar puntaje completo a ambos."
-                                value={editExtraContext}
-                                onChange={(e) => setEditExtraContext(e.target.value)}
-                            />
-                        </div>
-                        <button
-                            type="button"
-                            className="btn btn-outline-secondary btn-sm d-flex align-items-center gap-2"
-                            disabled={savingPrompt}
-                            onClick={() => void savePrompt()}
-                        >
-                            {savingPrompt ? <span className="spinner-border spinner-border-sm" role="status" /> : <Save size={13} />}
-                            Guardar prompt
-                        </button>
-
-                        {/* Prompt REALMENTE usado en la última corrección (snapshot inmutable) */}
-                        <div className="mt-3 pt-3 border-top">
-                            <button
-                                type="button"
-                                className="btn btn-link btn-sm text-decoration-none p-0 d-flex align-items-center gap-1 text-secondary"
-                                onClick={() => setShowPromptUsed((v) => !v)}
-                            >
-                                {showPromptUsed ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                                {showPromptUsed ? "Ocultar" : "Ver"} el prompt usado en la última corrección
-                            </button>
-                            {showPromptUsed && (
-                                latestVersion ? (
-                                    <div className="mt-2">
-                                        <div className="d-flex gap-3 flex-wrap mb-2 small text-secondary">
-                                            {routeSubject && <span>Asignatura: <strong>{routeSubject}</strong></span>}
-                                            <span>Modelo: <strong>{modelLabel(latestVersion.modelUsed)}</strong></span>
-                                            {latestVersion.thinkingMode && <span>Razonamiento: <strong>{thinkingLabel(latestVersion.thinkingMode)}</strong></span>}
-                                            {latestVersion.effort && <span>Esfuerzo: <strong>{effortLabel(latestVersion.effort)}</strong></span>}
-                                            {latestVersion.examType && <span>Tipo (Router anterior): <strong>{latestVersion.examType}</strong></span>}
-                                            {latestVersion.temperature != null && <span>Temp: <strong>{latestVersion.temperature}</strong></span>}
-                                        </div>
-                                        {latestVersion.pautaFileUrlUsed && (
-                                            <div className="small text-secondary mb-2">
-                                                Pauta usada: <a href={latestVersion.pautaFileUrlUsed} target="_blank" rel="noreferrer">{latestVersion.pautaFileUrlUsed.split("/").pop()}</a>
-                                                {pautaChanged && <span className="text-warning ms-1">(la pauta actual es distinta — fue reemplazada después de esta corrección)</span>}
-                                            </div>
-                                        )}
-                                        <div className="mb-2">
-                                            <div className="fw-medium small mb-1">Prompt del sistema</div>
-                                            <pre className="bg-light rounded-2 p-2 mb-0 text-secondary" style={{ fontSize: "0.7rem", whiteSpace: "pre-wrap", fontFamily: "inherit" }}>{latestVersion.systemPrompt || "(vacío)"}</pre>
-                                        </div>
-                                        <div>
-                                            <div className="fw-medium small mb-1">Prompt de usuario</div>
-                                            <pre className="bg-light rounded-2 p-2 mb-0 text-secondary" style={{ fontSize: "0.7rem", whiteSpace: "pre-wrap", fontFamily: "inherit" }}>{latestVersion.renderedUserPrompt || "(no disponible — corrección anterior a este registro)"}</pre>
-                                        </div>
-                                    </div>
-                                ) : (
-                                    <p className="text-secondary small mt-2 mb-0">Esta entrega todavía no se ha corregido con IA — no hay un prompt registrado.</p>
-                                )
-                            )}
-                        </div>
-                    </Card>
-
-                    <Card className="border-0 mb-3">
-                        <div className="d-flex justify-content-between align-items-center mb-3">
+                <div className="col-12 col-lg-6">
+                    <Card hover={false} className="border-0 mb-3">
+                        <div className="d-flex justify-content-between align-items-center gap-2 mb-3 flex-wrap">
                             <h2 className="h6 fw-semibold mb-0">Propuesta IA</h2>
                             <div className="d-flex gap-2 align-items-center">
                                 <span className="small text-secondary fw-medium">
                                     Total: <strong className="text-dark">{computedTotal}</strong>/{maxTotal}
                                 </span>
-                                <span className={`app-soft-badge ${computedGrade >= 4 ? "bg-success-subtle text-success" : "bg-danger-subtle text-danger"} ms-1`}>
+                                <span className={`app-soft-badge ${computedGrade >= 4 ? "bg-success-subtle text-success" : "bg-danger-subtle text-danger"}`}>
                                     Nota: {computedGrade.toFixed(1)}
                                 </span>
+                                <button
+                                    type="button"
+                                    className="btn btn-outline-primary btn-sm d-flex align-items-center gap-2"
+                                    disabled={running || !submission.assessment.rubricFileUrl}
+                                    title={!submission.assessment.rubricFileUrl ? "Sube la pauta primero" : undefined}
+                                    onClick={() => void runGrade()}
+                                >
+                                    {running ? <span className="spinner-border spinner-border-sm" role="status" /> : <Brain size={14} />}
+                                    {grading ? "Re-calificar" : "Corregir con IA"}
+                                </button>
                             </div>
                         </div>
 
@@ -539,7 +367,7 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
                         )}
 
                         {!grading ? (
-                            <p className="text-secondary small">Esta entrega no tiene calificación IA aún — usa &quot;Corregir con IA&quot; arriba.</p>
+                            <p className="text-secondary small">Esta entrega no tiene calificación IA aún — usa &quot;Corregir con IA&quot;.</p>
                         ) : hasCriteria ? (
                             // ── Legado: entregas calificadas por criterio antes de la corrección holística ──
                             <div className="d-flex flex-column gap-2">
@@ -622,12 +450,11 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
                         )}
                     </Card>
 
-                    {/* General Feedback */}
-                    <Card className="border-0">
+                    <Card hover={false} className="border-0 mb-3">
                         <label className="form-label fw-medium small">Retroalimentación general</label>
                         <textarea
-                            className="form-control"
-                            rows={3}
+                            className="form-control audit-feedback"
+                            rows={10}
                             placeholder="Retroalimentación para el estudiante..."
                             value={generalFeedback}
                             onChange={(e) => setGeneralFeedback(e.target.value)}
@@ -642,14 +469,63 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
                             {!saved && (
                                 <div className="d-flex gap-2">
                                     <button type="button" className="btn btn-outline-primary btn-sm d-flex align-items-center gap-1" disabled={saving || !grading} onClick={() => void handleSave("approve")}>
-                                        <CheckCircle size={14} /> Aprobar
+                                        <CheckCircle size={14} /> Guardar revisión
                                     </button>
                                     <button type="button" className="btn btn-success btn-sm d-flex align-items-center gap-1" disabled={saving || !grading} onClick={() => void handleSave("publish")}>
-                                        <ArrowRight size={14} /> Aprobar y Publicar
+                                        <ArrowRight size={14} /> Guardar y publicar
                                     </button>
                                 </div>
                             )}
                         </div>
+                    </Card>
+
+                    {/* 27-sep-2026: la pauta, el prompt y la configuración de IA se
+                        editan solo en la evaluación (afectan a todas las entregas);
+                        acá queda en solo lectura lo que se usó en esta corrección. */}
+                    <Card hover={false} className="border-0">
+                    <button
+                        type="button"
+                        className="btn btn-link btn-sm text-decoration-none p-0 d-flex align-items-center gap-1 text-secondary"
+                        onClick={() => setShowPromptUsed((v) => !v)}
+                    >
+                        {showPromptUsed ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                        {showPromptUsed ? "Ocultar" : "Ver"} el prompt y la configuración usados en esta corrección
+                    </button>
+                    {showPromptUsed && (
+                        latestVersion ? (
+                            <div className="mt-2">
+                                <div className="d-flex gap-3 flex-wrap mb-2 small text-secondary">
+                                    {routeSubject && <span>Asignatura: <strong>{routeSubject}</strong></span>}
+                                    <span>Modelo: <strong>{modelLabel(latestVersion.modelUsed)}</strong></span>
+                                    {latestVersion.thinkingMode && <span>Razonamiento: <strong>{thinkingLabel(latestVersion.thinkingMode)}</strong></span>}
+                                    {latestVersion.effort && <span>Esfuerzo: <strong>{effortLabel(latestVersion.effort)}</strong></span>}
+                                    {latestVersion.examType && <span>Tipo (Router anterior): <strong>{latestVersion.examType}</strong></span>}
+                                    {latestVersion.temperature != null && <span>Temp: <strong>{latestVersion.temperature}</strong></span>}
+                                </div>
+                                {latestVersion.pautaFileUrlUsed && (
+                                    <div className="small text-secondary mb-2">
+                                        Pauta usada: <a href={latestVersion.pautaFileUrlUsed} target="_blank" rel="noreferrer">{latestVersion.pautaFileUrlUsed.split("/").pop()}</a>
+                                        {pautaChanged && <span className="text-warning ms-1">(la pauta actual es distinta — fue reemplazada después de esta corrección)</span>}
+                                    </div>
+                                )}
+                                <div className="mb-2">
+                                    <div className="fw-medium small mb-1">Prompt del sistema</div>
+                                    <pre className="bg-light rounded-2 p-2 mb-0 text-secondary" style={{ fontSize: "0.7rem", whiteSpace: "pre-wrap", fontFamily: "inherit" }}>{latestVersion.systemPrompt || "(vacío)"}</pre>
+                                </div>
+                                <div>
+                                    <div className="fw-medium small mb-1">Prompt de usuario</div>
+                                    <pre className="bg-light rounded-2 p-2 mb-0 text-secondary" style={{ fontSize: "0.7rem", whiteSpace: "pre-wrap", fontFamily: "inherit" }}>{latestVersion.renderedUserPrompt || "(no disponible — corrección anterior a este registro)"}</pre>
+                                </div>
+                            </div>
+                        ) : (
+                            <p className="text-secondary small mt-2 mb-0">Esta entrega todavía no se ha corregido con IA — no hay un prompt registrado.</p>
+                        )
+                    )}
+                        <p className="text-secondary small mt-3 mb-0">
+                            La pauta, el prompt y el modelo se cambian en la evaluación (pestañas{" "}
+                            <Link href={`/dashboard/evaluaciones/${evaluationId}?tab=rubrica`}>Rúbrica</Link> y{" "}
+                            <Link href={`/dashboard/evaluaciones/${evaluationId}?tab=config`}>Config IA</Link>), porque aplican a todas las entregas.
+                        </p>
                     </Card>
                 </div>
             </div>

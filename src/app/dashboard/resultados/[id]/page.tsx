@@ -3,14 +3,13 @@ export const dynamic = "force-dynamic";
 import Link from "next/link";
 import Image from "next/image";
 import { notFound, redirect } from "next/navigation";
-import { ArrowLeft, Download, Flag, FileText } from "lucide-react";
+import { ArrowLeft, ClipboardCheck, Download, FileText } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { ownCoursesWhere } from "@/lib/authz";
 import { Card, Button } from "@/components/common";
 import {
     formatStudentName,
-    getExamStatus,
     parseAnswers,
     parseGeneralFeedback,
     parseNote,
@@ -25,9 +24,9 @@ function statusTone(status: string) {
 
 function gradingStatusLabel(status: string) {
     const labels: Record<string, string> = {
-        PENDING: "Pendiente",
-        AI_GRADED: "Calificado IA",
-        HUMAN_AUDITED: "Auditado",
+        PENDING: "Sin corregir",
+        AI_GRADED: "Por revisar",
+        HUMAN_AUDITED: "Revisado",
         PUBLISHED: "Publicado",
     };
     return labels[status] ?? status;
@@ -65,13 +64,13 @@ export default async function ResultadoDetallePage({ params }: { params: Promise
     const note = parseNote(record);
     const answers = parseAnswers(record);
     const feedback = parseGeneralFeedback(record);
-    const status = getExamStatus(record);
+    const status = submission.grading ? gradingStatusLabel(submission.grading.status) : "Sin corregir";
     const maxScore = submission.assessment ? Number(submission.assessment.maxTotalScore) : 100;
 
     return (
         <div className="container-fluid px-0">
-            <Link href="/dashboard/mis-examenes" className="btn btn-link text-decoration-none ps-0 mb-2 d-inline-flex align-items-center gap-2">
-                <ArrowLeft size={16} /> Volver
+            <Link href="/dashboard/resultados" className="btn btn-link text-decoration-none ps-0 mb-2 d-inline-flex align-items-center gap-2">
+                <ArrowLeft size={16} /> Volver a entregas
             </Link>
 
             <Card className="border-0 mb-3">
@@ -82,15 +81,13 @@ export default async function ResultadoDetallePage({ params }: { params: Promise
                             {submission.assessment?.course?.name} — {submission.assessment?.title}
                         </p>
                         <small className="text-secondary">
-                            {submission.grading && (
-                                <span className="app-soft-badge bg-info-subtle text-info me-2">
-                                    {gradingStatusLabel(submission.grading.status)}
-                                </span>
-                            )}
                             ID: {submission.id.slice(0, 8)}
                         </small>
                     </div>
-                    <div className="d-flex gap-2">
+                    <div className="d-flex gap-2 align-items-start">
+                        <Link href={`/dashboard/evaluaciones/${submission.assessmentId}/auditar/${submission.id}`} className="btn btn-primary d-inline-flex align-items-center gap-2">
+                            <ClipboardCheck size={16} /> {submission.grading?.status === "AI_GRADED" ? "Revisar" : "Abrir la revisión"}
+                        </Link>
                         {submission.fileUrl ? (
                             <a href={submission.fileUrl} download={submission.fileUrl.split("/").pop()} className="btn btn-secondary d-inline-flex align-items-center gap-2">
                                 <Download size={16} /> Descargar
@@ -98,27 +95,23 @@ export default async function ResultadoDetallePage({ params }: { params: Promise
                         ) : (
                             <Button variant="secondary" disabled><Download size={16} /> Descargar</Button>
                         )}
-                        <Button variant="outlined"><Flag size={16} /> Reportar</Button>
                     </div>
                 </div>
             </Card>
 
             <div className="row g-3 mb-3">
-                <div className="col-md-3">
+                {/* 27-sep-2026: el porcentaje (puntaje sobre el máximo, con el que se
+                    calcula la nota) va junto al puntaje; antes era otra tarjeta. */}
+                <div className="col-md-4">
                     <Card className="border-0">
                         <div className="small text-secondary">Puntaje</div>
                         <div className="h3 fw-bold mb-0">
                             {score === null ? "—" : `${score}/${maxScore}`}
+                            {percentage !== null && <span className="h6 text-secondary fw-normal ms-2">({percentage}% del máximo)</span>}
                         </div>
                     </Card>
                 </div>
-                <div className="col-md-3">
-                    <Card className="border-0">
-                        <div className="small text-secondary">Porcentaje</div>
-                        <div className="h3 fw-bold mb-0">{percentage === null ? "—" : `${percentage}%`}</div>
-                    </Card>
-                </div>
-                <div className="col-md-3">
+                <div className="col-md-4">
                     <Card className="border-0">
                         <div className="small text-secondary">Nota</div>
                         <div className={`h3 fw-bold mb-0 ${note !== null && note >= 4 ? "text-success" : note !== null ? "text-danger" : ""}`}>
@@ -126,7 +119,7 @@ export default async function ResultadoDetallePage({ params }: { params: Promise
                         </div>
                     </Card>
                 </div>
-                <div className="col-md-3">
+                <div className="col-md-4">
                     <Card className="border-0">
                         <div className="small text-secondary">Estado</div>
                         <div className="h3 fw-bold mb-0">{status}</div>

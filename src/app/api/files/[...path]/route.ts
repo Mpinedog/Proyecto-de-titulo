@@ -54,7 +54,12 @@ export async function GET(
         headers: {
             "Content-Type": contentType,
             "Content-Disposition": `${disposition}; filename="${parsed.name}"`,
-            "Cache-Control": "private, no-store",
+            // 27-sep-2026: antes "no-store", así que cada vista volvía a bajar
+            // el PDF desde S3 (varios MB en un examen escaneado). Cada subida
+            // tiene nombre único (src/lib/storage.ts), así que el contenido de
+            // una URL no cambia: el navegador puede guardarlo un rato.
+            // "private": solo el navegador del usuario, nunca un caché compartido.
+            "Cache-Control": "private, max-age=600",
             "X-Content-Type-Options": "nosniff",
         },
     });

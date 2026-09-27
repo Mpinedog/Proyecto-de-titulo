@@ -2,26 +2,34 @@ import type { DashboardRecord, AppGradingDetail } from "./types";
 
 export type { DashboardRecord };
 
+// 27-sep-2026: si el profesor auditó la corrección, manda su nota/puntaje/
+// retroalimentación (final*); si no, la propuesta de la IA. Antes estas
+// funciones mostraban siempre lo de la IA, aunque el profesor lo hubiera cambiado.
+function finalOrAi(final: number | string | null | undefined, ai: number | string | null | undefined): number | null {
+    if (final != null) return Number(final);
+    if (ai != null) return Number(ai);
+    return null;
+}
+
 export function parseScore(record: DashboardRecord): number | null {
     if (!record.grading || record.grading.status === "PENDING") return null;
-    return Number(record.grading.aiTotalScore);
+    return finalOrAi(record.grading.finalTotalScore, record.grading.aiTotalScore);
 }
 
 export function parsePercentage(record: DashboardRecord): number | null {
-    if (!record.grading || record.grading.status === "PENDING") return null;
-    const score = Number(record.grading.aiTotalScore);
+    const score = parseScore(record);
     const max = record.assessment ? Number(record.assessment.maxTotalScore) : 100;
-    if (!max) return null;
+    if (score === null || !max) return null;
     return Math.round((score / max) * 100);
 }
 
 export function parseNote(record: DashboardRecord): number | null {
-    if (!record.grading?.aiGrade) return null;
-    return Number(record.grading.aiGrade);
+    if (!record.grading || record.grading.status === "PENDING") return null;
+    return finalOrAi(record.grading.finalGrade, record.grading.aiGrade);
 }
 
 export function parseGeneralFeedback(record: DashboardRecord): string {
-    return record.grading?.aiGeneralFeedback ?? "";
+    return record.grading?.finalGeneralFeedback || record.grading?.aiGeneralFeedback || "";
 }
 
 export type ParsedAnswer = {
@@ -69,8 +77,4 @@ export function formatTime(value: Date): string {
 
 export function formatStudentName(record: DashboardRecord): string {
     return record.student?.name ?? "Estudiante desconocido";
-}
-
-export function getExamStatus(record: DashboardRecord): "Completado" | "Procesando" {
-    return record.grading ? "Completado" : "Procesando";
 }

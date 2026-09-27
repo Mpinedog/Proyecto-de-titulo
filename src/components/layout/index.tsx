@@ -4,8 +4,6 @@ import {
     LayoutDashboard,
     FileText,
     Settings,
-    BarChart3,
-    Plus,
     Menu,
     X,
     BookOpen,
@@ -89,9 +87,10 @@ export function Sidebar() {
         {
             label: "Corrección",
             items: [
-                { href: "/dashboard/nuevo-escaneo", label: "Nuevo escaneo", icon: Plus },
-                { href: "/dashboard/mis-examenes", label: "Mis exámenes", icon: FileText },
-                { href: "/dashboard/resultados", label: "Resultados", icon: BarChart3 },
+                // 27-sep-2026: "Nuevo escaneo" y "Mis exámenes" se quitaron: los
+                // exámenes se ingresan desde la evaluación, y las entregas y los
+                // resultados se ven en una sola vista.
+                { href: "/dashboard/resultados", label: "Entregas", icon: FileText },
             ],
         },
         {
@@ -176,7 +175,7 @@ export function Footer() {
         <footer className="py-3 border-top bg-white">
             <div className="container-fluid px-3 px-md-4 d-flex flex-wrap justify-content-between gap-2 text-secondary small">
                 <span>© 2026 ExamAI</span>
-                <span className="text-muted">Escaneo · Corrección IA · Auditoría docente</span>
+                <span className="text-muted">Escaneo · Corrección IA · Revisión docente</span>
             </div>
         </footer>
     );

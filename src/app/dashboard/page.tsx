@@ -1,14 +1,15 @@
 import Link from "next/link";
-import { BookOpen, Clock, Plus, AlertCircle, Users, ClipboardList, CheckCircle2, ArrowRight } from "lucide-react";
+import { BookOpen, Clock, AlertCircle, Users, ClipboardList, CheckCircle2, ArrowRight } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { PageHeader, Panel, StatCard, EmptyState, SectionHeader } from "@/components/common";
+import { ClickableRow } from "@/components/ClickableRow";
 
 function gradingStatusLabel(status: string) {
     const m: Record<string, string> = {
         PENDING: "Pendiente",
-        AI_GRADED: "Listo para auditar",
-        HUMAN_AUDITED: "Auditado",
+        AI_GRADED: "Por revisar",
+        HUMAN_AUDITED: "Revisado",
         PUBLISHED: "Publicado",
     };
     return m[status] ?? status;
@@ -45,7 +46,7 @@ export default async function Dashboard() {
             assessment: {
                 include: { course: { select: { name: true } } },
             },
-            grading: { select: { id: true, status: true, aiGrade: true, confidenceScore: true } },
+            grading: { select: { id: true, status: true, aiGrade: true } },
         },
         orderBy: { submittedAt: "desc" },
         take: 10,
@@ -69,11 +70,6 @@ export default async function Dashboard() {
                 eyebrow="Panel docente"
                 title={`Hola, ${session?.name?.split(" ")[0] ?? "Profesor"}`}
                 subtitle="Gestión académica y corrección asistida por IA."
-                actions={
-                    <Link href="/dashboard/nuevo-escaneo" className="btn btn-primary btn-sm d-inline-flex align-items-center gap-2">
-                        <Plus size={15} /> Nuevo escaneo
-                    </Link>
-                }
             />
 
             {/* Indicadores */}
@@ -89,7 +85,7 @@ export default async function Dashboard() {
                 </div>
                 <div className="col-6 col-xl-3">
                     <StatCard
-                        label="Por auditar"
+                        label="Por revisar"
                         value={pendingAudits.length}
                         hint={publishedCount > 0 ? `${publishedCount} ya publicadas` : undefined}
                         icon={pendingAudits.length > 0 ? <AlertCircle size={18} /> : <CheckCircle2 size={18} />}
@@ -150,12 +146,12 @@ export default async function Dashboard() {
                 </div>
             )}
 
-            {/* Pendientes de auditoría */}
+            {/* Pendientes de revisión */}
             <Panel
                 flush
                 title={
                     <span className="d-inline-flex align-items-center gap-2">
-                        Pendientes de auditoría
+                        Pendientes de revisión
                         {pendingAudits.length > 0 && (
                             <span className="badge text-bg-warning">{pendingAudits.length}</span>
                         )}
@@ -178,13 +174,11 @@ export default async function Dashboard() {
                                     <th>Evaluación</th>
                                     <th>Curso</th>
                                     <th>Estado</th>
-                                    <th>Conf. IA</th>
-                                    <th className="text-end">Acción</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {pendingAudits.map((sub) => (
-                                    <tr key={sub.id}>
+                                    <ClickableRow key={sub.id} href={`/dashboard/evaluaciones/${sub.assessmentId}/auditar/${sub.id}`}>
                                         <td className="fw-medium text-dark">{sub.student.name}</td>
                                         <td>{sub.assessment.title}</td>
                                         <td className="text-secondary">{sub.assessment.course.name}</td>
@@ -194,22 +188,7 @@ export default async function Dashboard() {
                                                 {gradingStatusLabel(sub.grading?.status ?? "")}
                                             </span>
                                         </td>
-                                        <td>
-                                            {sub.grading?.confidenceScore != null ? (
-                                                <span className={`small fw-semibold app-num ${sub.grading.confidenceScore >= 0.8 ? "text-success" : "text-warning"}`}>
-                                                    {Math.round(sub.grading.confidenceScore * 100)}%
-                                                </span>
-                                            ) : <span className="text-muted">—</span>}
-                                        </td>
-                                        <td className="text-end">
-                                            <Link
-                                                href={`/dashboard/evaluaciones/${sub.assessmentId}/auditar/${sub.id}`}
-                                                className="btn btn-outline-primary btn-sm"
-                                            >
-                                                Auditar
-                                            </Link>
-                                        </td>
-                                    </tr>
+                                    </ClickableRow>
                                 ))}
                             </tbody>
                         </table>

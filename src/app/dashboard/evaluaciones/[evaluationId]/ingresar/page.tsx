@@ -24,7 +24,7 @@ type ExistingSubmission = {
 const EXISTING_STATUS_TEXT: Record<string, string> = {
     PENDING: "pendiente de corrección",
     AI_GRADED: "corregida por IA",
-    HUMAN_AUDITED: "auditada",
+    HUMAN_AUDITED: "revisada",
     PUBLISHED: "publicada",
 };
 
@@ -368,7 +368,7 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
             const ok = confirm(
                 `${replacements.length} alumno(s) ya tienen una entrega en esta evaluación:\n\n${lines}\n\n` +
                 `Si continúas, se reemplaza su archivo y la corrección anterior vuelve a "pendiente" ` +
-                `(la nota auditada queda guardada en el historial de versiones). ¿Continuar?`,
+                `(la nota revisada queda guardada en el historial de versiones). ¿Continuar?`,
             );
             if (!ok) return;
         }
@@ -535,7 +535,7 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                             <p className="text-secondary mb-1">{succeeded.length} examen{succeeded.length !== 1 ? "es" : ""} ingresado{succeeded.length !== 1 ? "s" : ""} correctamente.</p>
                             {succeeded.some((f) => f.message.startsWith("Corregido")) && (
                                 <p className="text-success small mb-1">
-                                    {succeeded.filter((f) => f.message.startsWith("Corregido")).length} calificados automáticamente con IA — revísalos en la consola de auditoría antes de publicar.
+                                    {succeeded.filter((f) => f.message.startsWith("Corregido")).length} calificados automáticamente con IA — revísalos antes de publicar.
                                 </p>
                             )}
                             {succeeded.some((f) => f.message.startsWith("Subido")) && (

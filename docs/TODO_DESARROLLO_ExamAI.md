@@ -25,6 +25,9 @@ El flujo Ingesta → Router → Grader → consola de auditoría funciona de pun
 | 27-sep | **El registro de ejecuciones sobrevive a borrar una evaluación, entrega o corrección** (relaciones con `onDelete: SetNull`) y guarda el profesor (`EvaluationTrace.professorId`), así el costo sigue atribuido y el límite de correcciones no se "devuelve" al borrar. El panel de admin muestra "Evaluación eliminada". |
 | 27-sep | **Alumnos de prueba** (`npm run db:alumnos-prueba`, `prisma/alumnos-prueba.mjs`): 12 alumnos ficticios (correos `@alumnos-prueba.examai.test`, RUT válidos inventados) matriculados en un curso, para probar la corrección de varios alumnos. `-- --borrar` los elimina con sus entregas. |
 | 26-sep | **P0.3 — Almacenamiento privado** (`src/lib/storage.ts`, `/api/files/...`): pruebas y pautas fuera de `public/`, en `storage/uploads/` (excluido de git); las URLs `/uploads/...` pasan por una ruta que verifica sesión y permisos. Borrar una evaluación o un curso borra sus archivos. |
+| 27-sep | **Limpieza de vistas.** Se quitaron "Nuevo escaneo" (duplicaba "Ingresar exámenes" de la evaluación) y "Mis exámenes"; queda una sola vista **Entregas** (`/dashboard/resultados`) con indicadores y filtros que funcionan (búsqueda, curso, evaluación, estado). Filas clickeables en todas las tablas de entregas y ejecuciones (`ClickableRow`). Se quitaron los botones que no hacían nada ("Reportar", "Exportar reporte"). La "Confianza IA" ya no se muestra (la autodeclara el modelo; se sigue guardando). Las listas muestran la nota del profesor si la corrección fue auditada (antes siempre la de la IA). **Configuración** real: nombre editable y cambio de contraseña (`/api/account`, `/api/account/password`, exige la contraseña actual). |
+| 27-sep | **Pestaña "Ejecuciones" en el panel de admin** (`dashboard/admin/ejecuciones`): todo el registro de ejecuciones con filtros (agente, estado, modelo, profesor, fechas, evaluación), totales de tokens, costo y tiempo de lo filtrado, paginación y exportación a CSV sin nombres de alumnos (`/api/admin/executions/export`); detalle por ejecución con parámetros, costo por componente (entrada, caché, salida), prompts, respuesta cruda, razonamiento y ejecuciones de la misma corrección. El panel de admin pasa a tener pestañas (Resumen, Ejecuciones, Usuarios). |
+| 27-sep | **Consola de auditoría rehecha:** visor único examen/pauta fijo al hacer scroll, propuesta y retroalimentación primero; las tarjetas ya no se estiran (el `Card` tenía `h-100` por defecto). La pauta y el prompt se editan solo en la evaluación; la consola los muestra en solo lectura. Los PDF se cargan una vez (antes se volvían a descargar de S3 en cada cambio de pestaña; `/api/files` pasa de `no-store` a `private, max-age=600`). |
 | 27-sep | **Modelos de OpenAI y Google en toda la app.** `models.ts` suma GPT-6 Astra, Sol y Luna (API Responses) y Gemini 3.1 Pro (preview) y 3.8 Flash, con precios verificados en la documentación oficial; `llmRun.ts` despacha a cada proveedor, traduce los adjuntos (PDF/imagen) y normaliza la respuesta (texto, resumen del razonamiento, tokens, rechazo, corte). Selector de Config IA agrupado por proveedor, con los modelos sin clave API deshabilitados. SDKs `openai` y `@google/genai`; claves `OPENAI_API_KEY` y `GEMINI_API_KEY`. Probado con un PDF sintético: GPT-6 Luna y Gemini 3.8 Flash leen el PDF y responden el JSON. Hallazgo: Gemini 3.8 Flash rechaza el nivel de razonamiento "minimal" (el mínimo usable es "low"). |
 | 27-sep | **P1 — Router por asignatura.** Servicio único de corrección (`src/lib/gradingService.ts`: preparar → Router → Grader → guardar). Catálogo único de modelos y precios (`src/lib/models.ts`) con los parámetros que acepta cada modelo. Tabla de ruteo `RoutingPolicy` con Álgebra Lineal, Cálculo, EDO y General (`src/lib/routingPolicies.ts`, se crean solas). `Assessment.subjectCategory` (+ origen y justificación), que propone el Agente de pauta en la misma llamada y el profesor puede fijar. Router reescrito (`routeAssessment`); se eliminó la clasificación por keywords y `Assessment.aiExamType`. Grader con guía de la asignatura, razonamiento extendido y esfuerzo. Config IA con asignatura, modelo y temperatura "según la asignatura" y vista previa de la ruta; la consola de auditoría y el historial muestran la ruta y el porqué. Panel de admin con precios vigentes y costo de caché. |
 
@@ -61,6 +64,15 @@ Cambios de comportamiento a tener presentes:
 
 ### P2 — Benchmark (OE7)
 
+**Criterio: gasto mínimo** (decisión del 27-sep). Estimación por corrección con ~12k tokens de entrada y ~3k de salida, sin razonamiento extendido (con razonamiento la salida puede duplicarse o triplicarse): GPT-6 Luna ≈ US$0,003 · Gemini 3.8 Flash ≈ 0,02 · Haiku 4.5 ≈ 0,03 · Sonnet 5 / GPT-6 Sol ≈ 0,05 · Gemini 3.1 Pro ≈ 0,06 · Sonnet 4.6 ≈ 0,07–0,08 (medido) · Opus 5 ≈ 0,14 · GPT-6 Astra ≈ 0,27. La salida cuesta 5× la entrada: el largo del razonamiento que pide el prompt es lo que más pesa.
+- [ ] **API de lotes (Batch) en el benchmark:** 50% de descuento en los tres proveedores, a cambio de esperar el resultado (hasta 24 h). No sirve para la corrección normal de la app, sí para el benchmark.
+- [ ] **Benchmark por etapas:** piloto de 5 pruebas con todos los modelos, sin repeticiones; solo los 2–3 mejores por asignatura pasan a la corrida completa con 3 repeticiones. Opus 5 y GPT-6 Astra entran solo si ningún modelo más barato alcanza la meta.
+- [ ] **Presupuesto antes de correr:** el script estima el costo (entregas × configuraciones × repeticiones × precio) y pide confirmación; se detiene si supera un tope.
+- [ ] **Topes en cada proveedor:** límite de gasto mensual en Anthropic, OpenAI y Google (alertas de facturación), por si algo se descontrola.
+- [ ] Probar un prompt con razonamiento más breve (menos tokens de salida) y ver si cambia la precisión.
+- [ ] Desarrollo y pruebas de integración con modelos baratos (GPT-6 Luna, Gemini 3.8 Flash) y PDFs sintéticos; los exámenes reales, solo en el benchmark.
+- [ ] Si el benchmark muestra que un modelo más barato rinde igual, cambiar el modelo por defecto (Sonnet 5 cuesta un tercio menos que Sonnet 4.6).
+
 12. [ ] Script de benchmark por línea de comandos (entregas × configuraciones × repeticiones), usando el servicio del punto 4. Incluir Sonnet 5 (más nuevo y más barato que Sonnet 4.6: $2/$10 vs $3/$15 por millón de tokens), los GPT-6 y los Gemini, y probar cada modelo con y sin razonamiento extendido (en Gemini 3 y GPT-6 Astra no se puede apagar: comparar niveles de esfuerzo).
     - [ ] **Cargar saldo en la cuenta de OpenAI:** en la prueba del 27-sep una llamada a GPT-6 Sol respondió 429 "no credits remaining".
     - [ ] **Activar la facturación en el proyecto de Gemini** antes de enviar exámenes reales: la API gratuita puede usar lo enviado para mejorar productos de Google.
@@ -71,9 +83,9 @@ Cambios de comportamiento a tener presentes:
 
 ### P3 — Deuda y documentación
 
-16. [ ] Contraseña por defecto `demo1234` para cuentas nuevas (matrícula manual, import CSV, admin) — postergado a pedido.
-17. [ ] Versionar `.env.example`: el `.gitignore` lo ignora con `.env*` y ahora documenta `SESSION_SECRET`.
-18. [ ] Actualizar README, `PROJECT_STRUCTURE.md` y el `CLAUDE.md` de la raíz: `session.ts` firmado, `stage.ts`, `gradingReset.ts`, `authz.ts`, `storage.ts`, `llmRun.ts`, `/api/files`, `SESSION_SECRET`, `STORAGE_DRIVER`/`STORAGE_DIR`/`S3_BUCKET`/`AWS_*`, campos nuevos de `GradingVersion` y `EvaluationTrace`, y el Router por asignatura. (`sa/CLAUDE.md` y la skill de convenciones ya se actualizaron en el P1.)
+16. [ ] Contraseña por defecto `demo1234` para cuentas nuevas (matrícula manual, import CSV, admin) — postergado a pedido. Desde el 27-sep cada usuario puede cambiarla en Configuración; falta obligar a cambiarla en el primer ingreso.
+17. [x] `.env.example` versionado (excepción `!.env.example` en `.gitignore`), sin secretos, con las claves de los tres proveedores. (27-sep)
+18. [x] README, `PROJECT_STRUCTURE.md`, `sa/CLAUDE.md` y el `CLAUDE.md` de la raíz actualizados al estado del 27-sep (sesión firmada, permisos, S3, registro de ejecuciones, Router por asignatura, tres proveedores).
 19. [ ] Probar "Re-calificar con IA" sobre una entrega auditada (requiere una llamada real a la API).
 20. [ ] Opcional: migraciones versionadas de Prisma en vez de `db push`.
 21. [ ] Al actualizar `@anthropic-ai/sdk` (hoy 0.105): pasar el respaldo de Opus 5 a `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`), que Anthropic recomienda porque elige el respaldo según el motivo del rechazo. Hoy va fijo a Opus 4.8 porque el SDK no tipa la forma nueva.
@@ -91,7 +103,7 @@ Hoy la app y la base de datos corren en local (Postgres en Docker); solo los arc
 
 ## Decisiones pendientes
 
-- **"Confianza IA":** la autodeclara el modelo. ¿Sacarla de la consola o dejarla con una etiqueta que lo aclare?
+- ~~**"Confianza IA":**~~ Resuelto el 27-sep: se quitó de la interfaz; se sigue guardando para analizar en el benchmark si se relaciona con los errores.
 - **Corridas del benchmark:** ¿tabla aparte (`BenchmarkRun`, recomendado) o como versiones de la corrección?
 - **`RubricTemplate` (biblioteca de rúbricas):** ¿se sigue usando ahora que la pauta se estructura sola?
 - ~~**AWS:** cuenta y región para el bucket S3.~~ Resuelto el 26-sep: bucket privado en `us-east-2` (Ohio). Los exámenes quedan almacenados en EE.UU. (igual que al enviarlos a la API de Anthropic); mencionarlo en la memoria.

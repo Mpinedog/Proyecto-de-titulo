@@ -37,7 +37,7 @@ export default function LoginPage() {
     const highlights = [
         { icon: ScanLine, title: "Escanea y sube", text: "Fotos o PDF de las pruebas, junto con la pauta del profesor." },
         { icon: Sparkles, title: "Corrección con IA", text: "El modelo lee la prueba manuscrita y propone puntaje por pregunta." },
-        { icon: ShieldCheck, title: "Auditoría docente", text: "Cada nota pasa por tu revisión antes de publicarse." },
+        { icon: ShieldCheck, title: "Revisión docente", text: "Cada nota pasa por tu revisión antes de publicarse." },
         { icon: BarChart3, title: "Resultados y análisis", text: "Distribución de notas, exportación a Excel y trazabilidad del modelo." },
     ];
 

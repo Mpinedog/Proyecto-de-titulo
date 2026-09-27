@@ -4,7 +4,9 @@ import { getSession } from "@/lib/auth";
 import { Card } from "@/components/common";
 import { ProfessorLimitEditor } from "./ProfessorLimitEditor";
 import { ConsumptionCharts, type ChartDataPoint } from "./ConsumptionCharts";
-import { Users, Zap, DollarSign, BarChart2, Clock, TrendingUp, UserCog } from "lucide-react";
+import { AdminTabs } from "./AdminTabs";
+import { agentLabel, executionStatusLabel, formatCost, formatTokens, statusBadgeClass } from "./executions";
+import { Users, Zap, DollarSign, BarChart2, Clock, TrendingUp } from "lucide-react";
 import Link from "next/link";
 import { DEFAULT_MAX_TOKENS, estimateCostUsd, modelBadgeClass, modelLabel } from "@/lib/models";
 
@@ -60,29 +62,6 @@ function buildSeries(traces: UsageTrace[], since: Date, mode: "day" | "month"): 
         point.costUsd += traceCost(t);
     }
     return [...buckets.entries()].sort((a, b) => a[0] - b[0]).map(([, point]) => point);
-}
-
-function formatCost(usd: number): string {
-    if (usd < 0.001) return "< $0.001";
-    return `$${usd.toFixed(4)}`;
-}
-
-function formatTokens(n: number): string {
-    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
-    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-    return String(n);
-}
-
-function executionStatusLabel(status: string): string {
-    const m: Record<string, string> = {
-        ok: "OK",
-        error: "Error de la API",
-        json_invalido: "JSON inválido",
-        sin_resultado: "Sin resultado",
-        truncado: "Respuesta cortada",
-        rechazado: "Rechazada por el modelo",
-    };
-    return m[status] ?? status;
 }
 
 export default async function AdminPage() {
@@ -169,7 +148,7 @@ export default async function AdminPage() {
     const recentTraces = await prisma.evaluationTrace.findMany({
         where: { agentRole: { not: "Router" } },
         orderBy: { createdAt: "desc" },
-        take: 150,
+        take: 20,
         select: {
             id: true,
             agentRole: true,
@@ -192,17 +171,12 @@ export default async function AdminPage() {
 
     return (
         <div className="container-fluid px-0">
-            <div className="mb-4">
+            <div className="mb-3">
                 <h1 className="h2 fw-bold mb-1">Panel de Administración</h1>
                 <p className="text-secondary mb-0">Supervisión de uso IA, costos y límites por profesor.</p>
             </div>
 
-            {/* ── Quick actions ───────────────────────────────────────────────── */}
-            <div className="d-flex gap-2 mb-4">
-                <Link href="/dashboard/admin/usuarios" className="btn btn-outline-primary d-flex align-items-center gap-2">
-                    <UserCog size={16} /> Gestión de Usuarios
-                </Link>
-            </div>
+            <AdminTabs active="resumen" />
 
             {/* ── Global Stats ────────────────────────────────────────────────── */}
             <div className="row g-3 mb-4">
@@ -377,8 +351,9 @@ export default async function AdminPage() {
                 <h2 className="h5 fw-semibold mb-0 d-flex align-items-center gap-2">
                     <Clock size={18} />
                     Registro de ejecuciones IA
-                    <span className="badge text-bg-secondary">últimas 150</span>
+                    <span className="badge text-bg-secondary">últimas 20</span>
                 </h2>
+                <Link href="/dashboard/admin/ejecuciones" className="btn btn-outline-primary btn-sm">Ver todas las ejecuciones</Link>
             </div>
 
             <Card hover={false} className="border-0">
@@ -430,7 +405,7 @@ export default async function AdminPage() {
                                             </div>
                                         </td>
                                         <td>
-                                            <div className="text-secondary small">{trace.agentRole === "Pauta" ? "Agente de pauta" : "Grader"}</div>
+                                            <div className="text-secondary small">{agentLabel(trace.agentRole)}</div>
                                             <div>{trace.submission?.student.name ?? "—"}</div>
                                         </td>
                                         <td>
@@ -458,7 +433,7 @@ export default async function AdminPage() {
                                         </td>
                                         <td>
                                             <span
-                                                className={`app-soft-badge ${trace.status === "ok" ? "bg-success-subtle text-success" : "bg-danger-subtle text-danger"}`}
+                                                className={`app-soft-badge ${statusBadgeClass(trace.status)}`}
                                                 style={{ fontSize: "0.75rem" }}
                                                 title={trace.errorMessage ?? undefined}
                                             >

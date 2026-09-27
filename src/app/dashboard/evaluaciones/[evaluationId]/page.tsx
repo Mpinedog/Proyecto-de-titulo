@@ -166,7 +166,7 @@ function getDetailScore(grading: Grading | null, rubricCriteriaId: string): numb
 
 function statusLabel(status: string) {
     const m: Record<string, string> = {
-        PENDING: "Pendiente", AI_GRADED: "IA lista", HUMAN_AUDITED: "Auditado", PUBLISHED: "Publicado",
+        PENDING: "Pendiente", AI_GRADED: "Por revisar", HUMAN_AUDITED: "Revisado", PUBLISHED: "Publicado",
     };
     return m[status] ?? status;
 }
@@ -182,6 +182,15 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     const { evaluationId } = use(params);
 
     const [tab, setTab] = useState<"resultados" | "rubrica" | "config" | "analitica">("resultados");
+    // 27-sep-2026: ?tab=rubrica|config abre esa pestaña (enlaces desde la
+    // consola de auditoría, donde la pauta y el prompt ya no se editan).
+    // En un efecto y no en el valor inicial, para no desajustar la hidratación.
+    useEffect(() => {
+        const requested = new URLSearchParams(window.location.search).get("tab");
+        if (requested === "rubrica" || requested === "config" || requested === "analitica") {
+            void Promise.resolve().then(() => setTab(requested));
+        }
+    }, []);
     const [assessment, setAssessment] = useState<Assessment | null>(null);
     const [submissions, setSubmissions] = useState<Submission[]>([]);
     const [loading, setLoading] = useState(true);
@@ -554,7 +563,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
         if (!assessment?.rubricFileUrl) { alert("Sube la pauta de corrección antes de calificar con IA (pestaña Rúbrica)."); return; }
         if (!isGradableFile(submission.fileUrl)) { alert("Esta entrega no tiene un archivo calificable (solo JPG/PNG/WEBP/GIF y PDF por ahora). Vuelve a ingresar el examen como foto o PDF."); return; }
         if (submission.grading && submission.grading.status !== "AI_GRADED") {
-            const statusTxt = submission.grading.status === "PUBLISHED" ? "publicada" : "auditada";
+            const statusTxt = submission.grading.status === "PUBLISHED" ? "publicada" : "revisada";
             if (!confirm(`Esta entrega ya fue ${statusTxt}. ¿Re-calificar con IA de todas formas? La versión anterior quedará guardada en el historial.`)) return;
         }
         setGradingRows((prev) => ({ ...prev, [submission.id]: true }));
@@ -596,17 +605,21 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     async function gradeAll() {
         if (!assessment?.rubricFileUrl) { alert("Sube la pauta de corrección antes de calificar con IA (pestaña Rúbrica)."); return; }
         const pending = submissions.filter((s) => !s.grading || s.grading.status === "PENDING");
-        let candidates = pending;
-        if (pending.length === 0) {
-            if (!confirm("Todas las entregas ya tienen calificación IA. ¿Re-calificar todas de todas formas?")) return;
-            candidates = submissions;
-        }
+        const regradeAll = pending.length === 0;
+        const candidates = regradeAll ? submissions : pending;
         const targets = candidates.filter((s) => isGradableFile(s.fileUrl));
         const skipped = candidates.length - targets.length;
         if (targets.length === 0) {
             alert("No hay entregas con un archivo calificable (JPG/PNG/WEBP/GIF o PDF).");
             return;
         }
+        // 27-sep-2026: siempre se pide confirmación: califica todo el lote y
+        // cada corrección usa créditos de la API del proveedor de IA.
+        const aviso = regradeAll
+            ? `Todas las entregas ya tienen calificación. ¿Volver a calificar las ${targets.length} con IA?\n\nLas revisiones del profesor quedan guardadas en el historial de versiones.`
+            : `¿Calificar con IA ${targets.length} entrega${targets.length === 1 ? "" : "s"} sin corregir?`;
+        const omitidas = skipped > 0 ? `\n\nSe omiten ${skipped} sin archivo calificable.` : "";
+        if (!confirm(`${aviso}${omitidas}\n\nCada corrección usa créditos de la API de IA.`)) return;
 
         let graded = 0;
         const errors: string[] = [];
@@ -709,7 +722,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
             </Link>
 
             <PageHeader
-                eyebrow="Consola de auditoría"
+                eyebrow="Evaluación"
                 title={assessment.title}
                 subtitle={
                     <>
@@ -730,7 +743,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                         >
                             {gradingAll
                                 ? <><span className="spinner-border spinner-border-sm" role="status" /> Calificando{gradeAllProgress ? ` ${gradeAllProgress.done}/${gradeAllProgress.total}` : ""}...</>
-                                : <><Brain size={15} /> Calificar con IA</>}
+                                : <><Brain size={15} /> Calificar todo</>}
                         </button>
                         <Link href={`/dashboard/evaluaciones/${evaluationId}/ingresar`} className="btn btn-primary btn-sm d-flex align-items-center gap-2">
                             <Upload size={15} /> Ingresar exámenes
@@ -745,14 +758,14 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                 </div>
                 <div className="col-6 col-xl-3">
                     <StatCard
-                        label="Listas para auditar"
+                        label="Por revisar"
                         value={aiGradedCount}
                         icon={<AlertCircle size={18} />}
                         tone={aiGradedCount > 0 ? "warning" : "neutral"}
                     />
                 </div>
                 <div className="col-6 col-xl-3">
-                    <StatCard label="Auditadas" value={auditedCount} icon={<ClipboardCheck size={18} />} tone="info" />
+                    <StatCard label="Revisadas" value={auditedCount} icon={<ClipboardCheck size={18} />} tone="info" />
                 </div>
                 <div className="col-6 col-xl-3">
                     <StatCard label="Publicadas" value={publishedCount} icon={<Send size={18} />} tone="success" />
@@ -900,7 +913,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                         value={rowStatus}
                                                         onChange={(e) => setRowStatus(e.target.value as "HUMAN_AUDITED" | "PUBLISHED")}
                                                     >
-                                                        <option value="HUMAN_AUDITED">Auditado</option>
+                                                        <option value="HUMAN_AUDITED">Revisado</option>
                                                         <option value="PUBLISHED">Publicado</option>
                                                     </select>
                                                 ) : submission.grading ? (
@@ -948,7 +961,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                         ) : submission.grading && isGradableFile(submission.fileUrl) ? (
                                                             <>
                                                                 {submission.grading.status === "AI_GRADED" && (
-                                                                    <Link href={`/dashboard/evaluaciones/${evaluationId}/auditar/${submission.id}`} className="btn btn-warning btn-sm">Auditar</Link>
+                                                                    <Link href={`/dashboard/evaluaciones/${evaluationId}/auditar/${submission.id}`} className="btn btn-warning btn-sm">Revisar</Link>
                                                                 )}
                                                                 <button type="button" className="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1" onClick={() => setViewSub(submission)} title="Ver prueba y feedback" aria-label="Ver prueba y feedback">
                                                                     <Eye size={13} /> Ver
@@ -1184,7 +1197,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                 <div className="row g-3">
                     {/* Model & grading parameters */}
                     <div className="col-12 col-lg-5">
-                        <Card className="border-0">
+                        <Card hover={false} className="border-0">
                             <h2 className="h5 fw-semibold mb-3 d-flex align-items-center gap-2"><Brain size={18} /> Agente corrector</h2>
 
                             {/* 27-sep-2026: la asignatura decide la ruta del Agente Router
@@ -1330,7 +1343,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
 
                     {/* Prompt customization */}
                     <div className="col-12 col-lg-7">
-                        <Card className="border-0 mb-3">
+                        <Card hover={false} className="border-0 mb-3">
                             <h2 className="h5 fw-semibold mb-1">Prompt del sistema</h2>
                             <p className="text-secondary small mb-2">
                                 Si se deja vacío, se usa el prompt integrado con la guía de corrección de la asignatura. Si lo completas, reemplaza esa guía: úsalo solo si necesitas un criterio de corrección propio del ramo.
@@ -1345,7 +1358,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                             />
                         </Card>
 
-                        <Card className="border-0 mb-3">
+                        <Card hover={false} className="border-0 mb-3">
                             <h2 className="h5 fw-semibold mb-1">Contexto adicional</h2>
                             <p className="text-secondary small mb-2">
                                 Se agrega al final del prompt de evaluación (después de la respuesta del estudiante). Úsalo para instrucciones específicas de esta evaluación.
@@ -1648,7 +1661,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                 {v.auditedStatus && v.auditedGrade != null && (
                                                     <div className="small mb-3">
                                                         <span className="app-soft-badge bg-info-subtle text-info me-2">
-                                                            {v.auditedStatus === "PUBLISHED" ? "Publicada por el profesor" : "Auditada por el profesor"}
+                                                            {v.auditedStatus === "PUBLISHED" ? "Publicada por el profesor" : "Revisada por el profesor"}
                                                         </span>
                                                         Nota del profesor: <strong>{Number(v.auditedGrade).toFixed(1)}</strong>
                                                         {v.auditedTotalScore != null && <span className="text-secondary"> · {Number(v.auditedTotalScore).toFixed(1)} pts</span>}
@@ -1857,7 +1870,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                     value={editStatus}
                                     onChange={(e) => setEditStatus(e.target.value as "HUMAN_AUDITED" | "PUBLISHED")}
                                 >
-                                    <option value="HUMAN_AUDITED">Auditado (no visible al estudiante)</option>
+                                    <option value="HUMAN_AUDITED">Revisado (no visible al estudiante)</option>
                                     <option value="PUBLISHED">Publicado (visible al estudiante)</option>
                                 </select>
                             </div>

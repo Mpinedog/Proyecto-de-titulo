@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Plus, Pencil, Trash2, Search, ChevronLeft, Infinity } from "lucide-react";
-import Link from "next/link";
+import { Plus, Pencil, Trash2, Search, Infinity } from "lucide-react";
+import { AdminTabs } from "../AdminTabs";
 import { DEFAULT_MAX_TOKENS } from "@/lib/models";
 
 type Role = "STUDENT" | "PROFESSOR" | "ADMIN";
@@ -161,12 +161,14 @@ export default function UsuariosPage() {
     return (
         <div className="container-fluid px-0">
             {/* Header */}
+            <div className="mb-3">
+                <h1 className="h2 fw-bold mb-1">Panel de Administración</h1>
+                <p className="text-secondary mb-0">Cuentas de profesores, alumnos y administradores.</p>
+            </div>
+            <AdminTabs active="usuarios" />
             <div className="d-flex align-items-center gap-3 mb-4">
-                <Link href="/dashboard/admin" className="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1">
-                    <ChevronLeft size={14} /> Admin
-                </Link>
                 <div className="flex-grow-1">
-                    <h1 className="h2 fw-bold mb-0">Gestión de Usuarios</h1>
+                    <h2 className="h5 fw-semibold mb-0">Gestión de usuarios</h2>
                 </div>
                 <button type="button" className="btn btn-primary d-flex align-items-center gap-2" onClick={openCreate}>
                     <Plus size={16} /> Nuevo usuario

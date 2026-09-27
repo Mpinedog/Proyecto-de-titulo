@@ -3,6 +3,7 @@ import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, BookOpen, Plus, Users, FileText, Upload, X, CheckCircle, BarChart2, Download } from "lucide-react";
 import { Card, Button, Modal } from "@/components/common";
+import { ClickableRow } from "@/components/ClickableRow";
 import { exportGradebookExcel } from "@/lib/excelExport";
 
 type Student = { id: string; name: string; email: string };
@@ -385,7 +386,7 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                                         <th className="text-center">Entregas</th>
                                         <th className="text-center">Calificados</th>
                                         <th className="text-center">Criterios</th>
-                                        <th className="text-end">Acción</th>
+                                        <th className="text-end">Por revisar</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -395,7 +396,7 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                                         const allGraded = graded === total && total > 0;
                                         const aiGraded = a.submissions.filter((s) => s.grading?.status === "AI_GRADED").length;
                                         return (
-                                            <tr key={a.id}>
+                                            <ClickableRow key={a.id} href={`/dashboard/evaluaciones/${a.id}`}>
                                                 <td>
                                                     <div className="fw-medium">{a.title}</div>
                                                     {a.description && <div className="text-secondary small">{a.description}</div>}
@@ -407,17 +408,12 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                                                     </span>
                                                 </td>
                                                 <td className="text-center">{a._count.rubricCriteria}</td>
-                                                <td className="text-end d-flex gap-1 justify-content-end">
-                                                    {aiGraded > 0 && (
-                                                        <Link href={`/dashboard/evaluaciones/${a.id}`} className="btn btn-warning btn-sm">
-                                                            Auditar ({aiGraded})
-                                                        </Link>
-                                                    )}
-                                                    <Link href={`/dashboard/evaluaciones/${a.id}`} className="btn btn-outline-primary btn-sm">
-                                                        Ver
-                                                    </Link>
+                                                <td className="text-end">
+                                                    {aiGraded > 0
+                                                        ? <span className="app-soft-badge bg-warning-subtle text-warning-emphasis">{aiGraded} por revisar</span>
+                                                        : <span className="text-secondary small">—</span>}
                                                 </td>
-                                            </tr>
+                                            </ClickableRow>
                                         );
                                     })}
                                 </tbody>
@@ -718,8 +714,8 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                                 </table>
                             </div>
                             <div className="mt-3 d-flex gap-3 small text-secondary">
-                                <span><span className="badge bg-warning-subtle text-warning me-1">IA</span> Calificado por IA (no auditado)</span>
-                                <span><span className="badge bg-info-subtle text-info me-1">A</span> Auditado (no publicado)</span>
+                                <span><span className="badge bg-warning-subtle text-warning me-1">IA</span> Calificado por IA (sin revisar)</span>
+                                <span><span className="badge bg-info-subtle text-info me-1">A</span> Revisado (no publicado)</span>
                                 <span><strong className="text-success">X.X</strong> Publicado y definitivo</span>
                             </div>
                         </Card>

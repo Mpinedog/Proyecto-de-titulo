@@ -1,149 +1,133 @@
 # 📚 ExamAI — Escaneo, Corrección y Evaluación Inteligente de Exámenes
 
-Proyecto de Título: una aplicación que automatiza el proceso de corrección de pruebas universitarias (escritas a mano o digitales) usando IA multimodal. El profesor sube la pauta y los exámenes escaneados, un agente **Router** decide cómo abordar la corrección, un agente **Grader** corrige de forma holística contra la pauta, y el profesor audita/ajusta el resultado antes de publicarlo a los alumnos.
+Proyecto de Título: una aplicación que automatiza la corrección de pruebas universitarias (escritas a mano o digitales) con IA multimodal. El profesor sube la pauta y los exámenes escaneados; un **Agente de pauta** estructura la pauta y detecta la asignatura; un **Agente Router** elige el agente corrector de esa asignatura (modelo de Anthropic, OpenAI o Google, con su configuración y guía); un **Agente Grader** corrige de forma holística contra la pauta; y el profesor audita y ajusta el resultado antes de publicarlo a los alumnos (Human-in-the-Loop).
 
-> Para el contexto completo del Proyecto de Título (memoria, objetivos específicos, Carta Gantt) ver `../CLAUDE.md`, un nivel arriba de este repo, en la raíz de `SA/`. Este README describe solo la app (`sa/`).
+> Para el contexto completo del Proyecto de Título (memoria, objetivos específicos, Carta Gantt) ver `../CLAUDE.md`, un nivel arriba de este repo. Este README describe solo la app (`sa/`). Las decisiones de diseño y su justificación están en Notion ("Bitácora de decisiones de diseño").
 
-## ✨ Estado actual (21-sep-2026)
+## ✨ Estado actual (27-sep-2026)
 
-- **Autenticación y roles** — login con cookie de sesión (`examai_session`) y tres roles: `ADMIN`, `PROFESSOR`, `STUDENT`. Contraseñas hasheadas con `scrypt` (`src/lib/password.ts`); cuentas antiguas en texto plano se migran solas en el próximo login exitoso.
-- **Ingesta** — subida de pauta y exámenes (PDF/imagen) por curso/evaluación; no hay OCR (se eliminó el 26-sep-2026): la pauta y el examen se adjuntan como imagen/PDF nativo directamente al modelo de IA.
-- **Router** (`src/lib/router.ts`) — antes de corregir, clasifica la evaluación completa como `math` / `humanities` / `general` (por palabras clave del título/descripción, o por clasificación pregunta a pregunta de la pauta cuando hay `RubricCriteria` cargados, con detección de examen `mixed`) y elige modelo/temperatura. Sigue siendo **una sola llamada a la IA por entrega** — el Router decide el enfoque, no reparte preguntas entre múltiples llamadas.
-- **Grader** (`src/lib/grader.ts`) — corrección holística: una llamada al SDK de Anthropic por entrega, con la pauta y el examen del alumno como adjuntos nativos (imagen/PDF), devuelve nota total y feedback general, más desglose por criterio (`questionScores`) cuando la pauta trae criterios estructurados.
-- **Auditoría** — el profesor revisa la corrección de la IA por alumno/criterio y puede sobrescribir notas antes de publicar (`GradingStatus`: `PENDING` → `AI_GRADED` → `HUMAN_AUDITED` → `PUBLISHED`). Cada corrección queda versionada (`GradingVersion`) con el prompt exacto usado.
-- **Panel de administración** — gestión de usuarios/profesores, límites de uso de IA por profesor (`correctionLimit`, `maxTokensPerCorrection`) y gráficos de consumo.
-- **Vista de alumno** — cada estudiante ve solo sus propias evaluaciones publicadas.
-- **Exportación** — resultados a Excel (`src/lib/excelExport.ts`).
+- **Cuentas y roles** — no hay registro público: el ADMIN crea profesores; el profesor matricula alumnos (a mano o por CSV). Tres roles: `ADMIN`, `PROFESSOR`, `STUDENT`. Contraseñas hasheadas con `scrypt`; cookie de sesión firmada con HMAC (`SESSION_SECRET`).
+- **Permisos por recurso** (`src/lib/authz.ts`) — un profesor solo opera sobre los cursos que dicta; el ADMIN, sobre todos.
+- **Almacenamiento privado** (`src/lib/storage.ts`) — pautas y exámenes en un bucket S3 privado (o en disco local), servidos solo por `/api/files` tras verificar permisos.
+- **Ingesta sin OCR** — la pauta y el examen (PDF o imagen, también escaneados) se envían nativos al modelo.
+- **Agente de pauta** (`src/lib/pautaStructure.ts`) — al subir la pauta extrae las preguntas con su puntaje y clasifica la asignatura (Álgebra Lineal, Cálculo, EDO o General).
+- **Agente Router** (`src/lib/router.ts`) — según la asignatura, toma de la tabla de ruteo (`RoutingPolicy`) el agente corrector: modelo, razonamiento extendido, esfuerzo, temperatura y guía de corrección. Enruta por evaluación.
+- **Agente Grader** (`src/lib/grader.ts`) — una llamada holística por entrega con la pauta y el examen adjuntos; la nota es la suma de los puntajes por pregunta, en escala chilena 1,0–7,0.
+- **Multimodelo** (`src/lib/models.ts`, `src/lib/llmRun.ts`) — catálogo de modelos de Anthropic (Claude), OpenAI (GPT-6, API Responses) y Google (Gemini 3), con precios y los parámetros que acepta cada uno.
+- **Trazabilidad** — cada llamada a un LLM queda en el registro de ejecuciones (`EvaluationTrace`), también las fallidas, con prompts, respuesta, tokens, costo y tiempo; cada corrección queda versionada (`GradingVersion`) con la ruta y el prompt exacto usados.
+- **Auditoría (HITL)** — el profesor revisa la propuesta de la IA, la ruta y el razonamiento, ajusta y publica (`PENDING` → `AI_GRADED` → `HUMAN_AUDITED` → `PUBLISHED`).
+- **Panel de administración** — usuarios, límites de uso de IA por profesor, consumo y costo por período, registro de ejecuciones.
+- **Vista de alumno** — cada estudiante ve solo sus evaluaciones publicadas.
+- **Exportación** — resultados a Excel.
 
-### ⏳ Pendiente (ver `docs/TODO_DESARROLLO_ExamAI.md` para el detalle completo y priorizado)
+### ⏳ Pendiente (detalle y prioridades en `docs/TODO_DESARROLLO_ExamAI.md`)
 
-- Agente **Solver** independiente (hoy el Grader compara directo contra `referenceAnswer` de la rúbrica, sin resolver el problema por su cuenta).
-- ~~**RAG** sobre material de curso~~ — descartado del alcance el 26-sep-2026 (pasa a trabajo futuro); se eliminó `CourseMaterial` y la pestaña de materiales.
-- Validación con **Kappa de Cohen / F1-Score** (OE7) — harness en construcción en `Model_studie/pipeline.py` (ver más abajo), bloqueado en el dataset anonimizado que va a mandar Raimundo.
-- Cookie de sesión sin firmar (`src/lib/session.ts`) — aceptable para desarrollo/demo, marcado como deuda técnica antes de cualquier uso con datos reales de alumnos.
+- **Benchmark (P2, OE7):** comparar los modelos contra notas de ayudantes por asignatura y llenar la tabla de ruteo con el mejor (hoy todas las asignaturas usan Claude Sonnet 4.6).
+- **Despliegue (P4):** hoy la app y la base corren en local; solo los archivos están en la nube (S3).
+- Contraseña por defecto `demo1234` para cuentas nuevas.
+- Fuera de alcance (por acordar con el profesor guía): Solver independiente (redefinido como Agente de pauta) y RAG (trabajo futuro).
 
 ## 🚀 Inicio Rápido
 
 ### Requisitos Previos
-- Node.js 18+
-- npm
-- Docker Desktop en ejecución (para PostgreSQL local vía `docker compose`)
-- Una API key de Anthropic (`ANTHROPIC_API_KEY`) para que el Router/Grader funcionen
+- Node.js 20+ y npm
+- Docker Desktop en ejecución (PostgreSQL local vía `docker compose`)
+- Al menos una clave de API de modelos: `ANTHROPIC_API_KEY` (necesaria para el Agente de pauta) y, opcionalmente, `OPENAI_API_KEY` y `GEMINI_API_KEY`
 
 ### Instalación
 
 ```bash
 cd sa
-
-# Levantar PostgreSQL local con Docker
-npm run db:up
-
-# Instalar dependencias
+npm run db:up          # PostgreSQL local con Docker
 npm install
-
-# Configurar variables de entorno
-cp .env.example .env
-
-# Generar cliente Prisma + aplicar schema + seed inicial
-npm run db:prepare
-
-# Ejecutar en desarrollo
+cp .env.example .env   # completar las variables (ver abajo)
+npm run db:prepare     # prisma generate + db push + seed
 npm run dev
 ```
 
-La aplicación queda disponible en [http://localhost:3000](http://localhost:3000). El seed (`prisma/seed.mjs`) crea un usuario admin con contraseña `demo1234` (ya hasheada al guardarse).
+La app queda en [http://localhost:3000](http://localhost:3000). El seed (`prisma/seed.mjs`) crea un usuario admin con contraseña `demo1234`. Para probar con varios alumnos: `npm run db:alumnos-prueba` (12 alumnos ficticios; `-- --borrar` los elimina).
 
 ### PostgreSQL local con Docker
 
-El archivo [docker-compose.yml](./docker-compose.yml) levanta Postgres con:
-
-- Host: `localhost` · Puerto: `5432` · Usuario: `postgres` · Contraseña: `postgres` · Base de datos: `examai`
-
-La URL en `.env` ya apunta a esa instancia.
-
-## 📁 Estructura del Proyecto
-
-Ver **[PROJECT_STRUCTURE.md](./PROJECT_STRUCTURE.md)** para el detalle completo de carpetas, y **[CLAUDE.md](./CLAUDE.md)** para las convenciones técnicas del código (qué hace cada archivo de `src/lib/`, convenciones de nombres, deuda técnica).
-
-```
-src/
-├── app/
-│   ├── page.tsx                # Landing
-│   ├── login/                  # Login
-│   ├── dashboard/               # Vistas de profesor/admin (protegidas)
-│   ├── student/                 # Vistas de alumno (protegidas)
-│   └── api/                     # Rutas API (cursos, evaluaciones, grading, admin, etc.)
-├── components/                  # Componentes React reutilizables
-└── lib/                         # Router, Grader, auth, tipos, utilidades
-```
+[docker-compose.yml](./docker-compose.yml) levanta Postgres en `localhost:5432`, base `examai`, usuario y contraseña `postgres`. Los cambios de schema se aplican con `npx prisma db push` (no hay migraciones versionadas todavía).
 
 ## 🎯 Flujo Principal
 
 ```
-Login → Dashboard (profesor) → Curso → Nueva evaluación → Subir pauta + exámenes
-                                                                   ↓
-                                          Router elige enfoque → Grader corrige (IA)
-                                                                   ↓
-                                          Profesor audita / ajusta notas → Publica
-                                                                   ↓
-                                          Alumno ve su resultado (vista /student)
+Admin crea profesor → Profesor crea curso y matricula alumnos
+        ↓
+Nueva evaluación → Sube la pauta → Agente de pauta: preguntas, puntajes y asignatura
+        ↓
+Ingresa los exámenes (bucket S3 privado)
+        ↓
+Calificar con IA → Router elige el agente de la asignatura → Grader corrige
+        ↓                                (se registra cada ejecución y versión)
+Profesor audita / ajusta → Publica → El alumno ve su nota
 ```
 
 ## 🛠️ Stack Tecnológico
 
-- **Framework:** Next.js 16 (App Router)
-- **UI:** React 19 + TypeScript + Tailwind CSS 4 + Lucide React
+- **Framework:** Next.js 16 (App Router) + React 19 + TypeScript
+- **UI:** Tailwind CSS 4, Bootstrap, Lucide React
 - **Base de datos:** Prisma 6 + PostgreSQL
-- **IA:** `@anthropic-ai/sdk` (Router + Grader, multimodal)
-- **Otros:** recharts (gráficos de consumo), xlsx (exportación de resultados)
+- **IA:** `@anthropic-ai/sdk`, `openai` (API Responses), `@google/genai`
+- **Archivos:** Amazon S3 (`@aws-sdk/client-s3`)
+- **Otros:** recharts (gráficos de consumo), xlsx (exportación)
 
-## 📋 Scripts Disponibles
+## 📋 Scripts
 
 ```bash
 npm run dev              # Servidor de desarrollo
-npm run build            # Compilar para producción
-npm run start            # Iniciar en producción
-
-npm run db:up            # Levantar PostgreSQL local (Docker)
-npm run db:down          # Detener PostgreSQL local
-npm run db:status        # Ver estado del contenedor
+npm run build / start    # Producción
+npm run db:up / db:down / db:status
 npm run db:prepare       # prisma generate + db push + seed
-npm run prisma:generate  # Generar cliente Prisma
-npm run prisma:migrate   # Ejecutar migraciones
-npm run prisma:studio    # Abrir Prisma Studio
-
-npm run lint             # Verificar estilo de código
-npm run lint:fix         # Corregir estilo automáticamente
+npm run db:alumnos-prueba
+npm run prisma:studio
+npm run lint / lint:fix
 ```
 
 ## 🔐 Variables de Entorno
 
+`.env` nunca se commitea. Nombres (ver `.env.example`):
+
 ```env
-# Anthropic (Router + Grader)
-ANTHROPIC_API_KEY=your_api_key
+# Modelos de IA
+ANTHROPIC_API_KEY=...
+OPENAI_API_KEY=...        # opcional: modelos GPT
+GEMINI_API_KEY=...        # opcional: modelos Gemini (usar un proyecto con facturación con exámenes reales)
 
-# Base de datos
+# Base de datos y sesión
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/examai?schema=public
+SESSION_SECRET=...        # mínimo 32 caracteres
+STAGE=                    # "dev" desactiva login y límites (solo fuera de producción)
 
-# App
-NEXT_PUBLIC_API_URL=http://localhost:3000
+# Archivos
+STORAGE_DRIVER=s3         # o "local" (STORAGE_DIR, por defecto storage/uploads/)
+S3_BUCKET=...
+AWS_REGION=us-east-2
+AWS_ACCESS_KEY_ID=...
+AWS_SECRET_ACCESS_KEY=...
 ```
 
-Ver `.env.example` para la lista completa y actualizada.
+Migrar archivos locales al bucket: `node --env-file=.env scripts/migrate-uploads-to-s3.mjs --subir`.
 
-## 🧪 Model_studie/ — métricas de validación IA vs. humano (Python, dentro de este repo)
+## 🔒 Privacidad
 
-`Model_studie/pipeline.py` es un script Python independiente (solo librería estándar, fuera del build de la app) que calcula Kappa de Cohen y F1-Score comparando el puntaje de la IA con el puntaje humano sobre las mismas entregas (OE7): `--generar-plantilla-humano` genera un CSV de ejemplo con el formato esperado y `--validar-humano <ruta.csv>` calcula las métricas.
+Los exámenes contienen datos personales. Se guardan en un bucket S3 privado en `us-east-2` y se envían al proveedor de IA del modelo elegido (Anthropic, OpenAI o Google). OpenAI se llama con `store: false`; la API gratuita de Gemini puede usar lo enviado para mejorar productos de Google, así que con exámenes reales hay que usar un proyecto con facturación. Los exámenes reales de `../pruebas/` no se usan sin anonimizar.
 
-26-sep-2026: se eliminó la copia en Python del corrector (prompts, llamadas a Claude/Gemini/Ollama y el modo `--comparar`) — estaba desactualizada respecto a `grader.ts` y comparar modelos ahí mediría un sistema distinto al de la app. El benchmark de modelos se hace con el mismo código de la app (ver `docs/TODO_DESARROLLO_ExamAI.md`, P2).
+## 🧪 Model_studie/ — métricas de validación IA vs. humano
+
+`Model_studie/pipeline.py` (Python, solo librería estándar) calcula Kappa de Cohen y F1-Score entre la nota de la IA y la humana a partir de un CSV (OE7): `--generar-plantilla-humano` y `--validar-humano <ruta.csv>`. El benchmark de modelos se hace con el mismo código de la app (`src/lib/gradingService.ts`), no en Python.
 
 ## 📖 Documentación
 
 - [PROJECT_STRUCTURE.md](./PROJECT_STRUCTURE.md) — estructura de carpetas
-- [CLAUDE.md](./CLAUDE.md) — convenciones técnicas del código
-- [DESIGN_GUIDE.md](./DESIGN_GUIDE.md) — guía de diseño y componentes
-- [docs/TODO_DESARROLLO_ExamAI.md](./docs/TODO_DESARROLLO_ExamAI.md) — lista priorizada de qué falta y qué se hizo
-- `../CLAUDE.md` — memoria del Proyecto de Título completo (objetivos, Gantt, hitos)
+- [CLAUDE.md](./CLAUDE.md) — qué hace cada archivo de `src/lib/` y convenciones
+- [docs/grading-conventions-skill/SKILL.md](./docs/grading-conventions-skill/SKILL.md) — contrato de prompts/JSON del Router, Grader y Agente de pauta
+- [docs/TODO_DESARROLLO_ExamAI.md](./docs/TODO_DESARROLLO_ExamAI.md) — plan vigente y lo hecho
+- [docs/diagramas/](./docs/diagramas/) — diagramas de arquitectura
+- [DESIGN_GUIDE.md](./DESIGN_GUIDE.md) — guía de diseño
+- `../CLAUDE.md` — contexto del Proyecto de Título completo
 
 ## 📄 Licencia
 

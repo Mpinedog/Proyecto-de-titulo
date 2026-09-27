@@ -57,5 +57,5 @@ Seguí el mismo contrato de prompts/JSON que ya usa `grader.ts` (documentado en 
 
 Flujo sugerido para la primera prueba end-to-end (Ingesta → Router → Grader):
 1. Crear un `Course`/`Assessment` de prueba con la rúbrica extraída de la pauta (a mano o con un script de seed a partir del texto del PDF).
-2. Subir uno de los 8 `CamScanner *.pdf` por `/dashboard/nuevo-escaneo` (o directo contra `/api/upload` + `/api/records/batch` y luego `/api/evaluations/[id]/grade`) para validar que Claude lee razonablemente la letra manuscrita del PDF escaneado.
+2. Subir uno de los 8 `CamScanner *.pdf` desde la evaluación → "Ingresar exámenes" (o directo contra `/api/upload` + `/api/records/batch` y luego `/api/evaluations/[id]/grade`) para validar que Claude lee razonablemente la letra manuscrita del PDF escaneado.
 3. Repetir con los 8 exámenes para tener una primera muestra con la que comparar nota IA vs. nota que pondría un profesor — insumo directo para el capítulo de Validación (OE7, Kappa de Cohen / F1-Score) más adelante.
