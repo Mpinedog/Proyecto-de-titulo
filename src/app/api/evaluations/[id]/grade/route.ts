@@ -213,6 +213,7 @@ export async function POST(
                         gradingId: grading.id,
                         submissionId: submission.id,
                         assessmentId: assessment.id,
+                        professorId: assessment.course.professorId,
                         agentRole: "Router",
                         modelUsed: routing.selectedModel,
                         chainOfThought: routing.reasoning,

@@ -46,6 +46,7 @@ model User {
   submissions     Submission[]
   auditedGradings Grading[]    @relation("AuditedGradings")
   rubricTemplates RubricTemplate[]
+  traces          EvaluationTrace[] @relation("TraceProfessor")
 
   @@map("users")
 }
@@ -272,12 +273,17 @@ model RubricTemplateCriteria {
 // "json_invalido" | "sin_resultado" | "truncado" (se acabaron los tokens).
 // Reemplaza las trazas por criterio (gradingDetailId), que nadie escribía
 // desde la corrección holística.
+// 27-sep-2026: el registro sobrevive a que se borre la evaluación, la entrega
+// o la corrección (onDelete: SetNull): es el historial de costos y de lo que
+// hizo la IA. Por eso guarda también el profesor dueño del curso, para seguir
+// atribuyendo el costo y contando el límite de correcciones.
 model EvaluationTrace {
   id                  String          @id @default(uuid())
   gradingId           String?         @map("grading_id")
   submissionId        String?         @map("submission_id")
   assessmentId        String?         @map("assessment_id")
   gradingVersionId    String?         @map("grading_version_id")
+  professorId         String?         @map("professor_id")
   agentRole           String          @map("agent_role")
   modelUsed           String          @map("model_used")
   status              String          @default("ok")
@@ -294,14 +300,16 @@ model EvaluationTrace {
   cacheReadTokens     Int             @default(0) @map("cache_read_tokens")
   executionTimeMs     Int             @default(0) @map("execution_time_ms")
   createdAt           DateTime        @default(now()) @map("created_at")
-  grading             Grading?        @relation(fields: [gradingId], references: [id], onDelete: Cascade)
-  submission          Submission?     @relation(fields: [submissionId], references: [id], onDelete: Cascade)
-  assessment          Assessment?     @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  grading             Grading?        @relation(fields: [gradingId], references: [id], onDelete: SetNull)
+  submission          Submission?     @relation(fields: [submissionId], references: [id], onDelete: SetNull)
+  assessment          Assessment?     @relation(fields: [assessmentId], references: [id], onDelete: SetNull)
+  professor           User?           @relation("TraceProfessor", fields: [professorId], references: [id], onDelete: SetNull)
   gradingVersion      GradingVersion? @relation(fields: [gradingVersionId], references: [id], onDelete: SetNull)
 
   @@index([gradingId])
   @@index([submissionId])
   @@index([assessmentId])
+  @@index([professorId])
   @@index([createdAt])
   @@map("evaluation_traces")
 }

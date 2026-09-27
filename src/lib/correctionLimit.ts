@@ -28,12 +28,10 @@ export async function checkCorrectionLimit(professorId: string): Promise<{
     // 26-sep-2026: cuenta cada corrección con IA que se completó (registro de
     // ejecuciones, ver src/lib/llmRun.ts). Antes contaba entregas con
     // corrección, así que recalificar la misma entrega no gastaba cupo.
+    // 27-sep-2026: por EvaluationTrace.professorId, así borrar una evaluación
+    // no devuelve cupo.
     const used = await prisma.evaluationTrace.count({
-        where: {
-            agentRole: "Grader",
-            status: "ok",
-            assessment: { course: { professorId } },
-        },
+        where: { agentRole: "Grader", status: "ok", professorId },
     });
 
     const limit = professor.correctionLimit;

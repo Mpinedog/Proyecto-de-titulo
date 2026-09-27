@@ -49,6 +49,16 @@ function getClient(): Anthropic {
 
 async function writeTrace(data: Prisma.EvaluationTraceUncheckedCreateInput): Promise<string | null> {
     try {
+        // 27-sep-2026: se guarda el profesor dueño del curso para que el
+        // registro siga atribuido (costos, límite de correcciones) aunque
+        // después se borre la evaluación.
+        if (data.assessmentId && !data.professorId) {
+            const assessment = await prisma.assessment.findUnique({
+                where: { id: data.assessmentId },
+                select: { course: { select: { professorId: true } } },
+            });
+            data = { ...data, professorId: assessment?.course.professorId ?? null };
+        }
         const trace = await prisma.evaluationTrace.create({ data, select: { id: true } });
         return trace.id;
     } catch (e) {

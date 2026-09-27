@@ -86,12 +86,12 @@ export default async function AdminPage() {
             modelUsed: true,
             promptTokens: true,
             completionTokens: true,
-            assessment: { select: { course: { select: { professorId: true } } } },
+            professorId: true,
         },
     });
 
     const professorStats = professors.map((prof) => {
-        const traces = llmTraces.filter((t) => t.assessment?.course.professorId === prof.id);
+        const traces = llmTraces.filter((t) => t.professorId === prof.id);
         const totalCorrections = traces.filter((t) => t.agentRole === "Grader" && t.status === "ok").length;
         const totalPromptTokens = traces.reduce((sum, t) => sum + t.promptTokens, 0);
         const totalCompletionTokens = traces.reduce((sum, t) => sum + t.completionTokens, 0);
@@ -212,12 +212,10 @@ export default async function AdminPage() {
             completionTokens: true,
             executionTimeMs: true,
             createdAt: true,
-            assessment: {
-                select: {
-                    title: true,
-                    course: { select: { name: true, professor: { select: { name: true } } } },
-                },
-            },
+            // 27-sep-2026: el registro sobrevive a que se borre la evaluación;
+            // en ese caso assessment/submission vienen null.
+            professor: { select: { name: true } },
+            assessment: { select: { title: true, course: { select: { name: true } } } },
             submission: { select: { student: { select: { name: true } } } },
         },
     });
@@ -453,10 +451,10 @@ export default async function AdminPage() {
                                     <tr key={trace.id}>
                                         <td className="text-secondary text-nowrap">{fecha}</td>
                                         <td className="fw-medium">
-                                            {trace.assessment?.course.professor.name ?? "—"}
+                                            {trace.professor?.name ?? "—"}
                                         </td>
                                         <td>
-                                            <div>{trace.assessment?.title ?? "—"}</div>
+                                            <div>{trace.assessment?.title ?? <span className="text-secondary fst-italic">Evaluación eliminada</span>}</div>
                                             <div className="text-secondary small">
                                                 {trace.assessment?.course.name ?? "—"}
                                             </div>
