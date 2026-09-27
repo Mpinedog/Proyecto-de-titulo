@@ -27,7 +27,13 @@ export async function GET(
                             modelUsed: true,
                             systemPrompt: true,
                             temperature: true,
+                            // 27-sep-2026: ruta del Router con que se corrigió
+                            // (examType queda solo en versiones anteriores).
                             examType: true,
+                            subjectCategory: true,
+                            thinkingMode: true,
+                            effort: true,
+                            routingPolicy: { select: { label: true } },
                             extraContext: true,
                             totalScore: true,
                             grade: true,
@@ -45,9 +51,8 @@ export async function GET(
                             auditedGrade: true,
                             auditedStatus: true,
                             traces: {
-                                where: { agentRole: "Grader" },
-                                select: { chainOfThought: true },
-                                take: 1,
+                                where: { agentRole: { in: ["Grader", "Router"] } },
+                                select: { agentRole: true, chainOfThought: true, thinking: true, notes: true },
                             },
                             details: {
                                 select: {

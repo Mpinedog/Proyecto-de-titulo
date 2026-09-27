@@ -6,17 +6,60 @@ import { ProfessorLimitEditor } from "./ProfessorLimitEditor";
 import { ConsumptionCharts, type ChartDataPoint } from "./ConsumptionCharts";
 import { Users, Zap, DollarSign, BarChart2, Clock, TrendingUp, UserCog } from "lucide-react";
 import Link from "next/link";
+import { DEFAULT_MAX_TOKENS, estimateCostUsd, modelBadgeClass, modelLabel } from "@/lib/models";
 
-const MODEL_PRICING: Record<string, { input: number; output: number }> = {
-    "claude-haiku-4-5-20251001": { input: 0.25, output: 1.25 },
-    "claude-sonnet-4-6": { input: 3.0, output: 15.0 },
-    "claude-opus-4-8": { input: 15.0, output: 75.0 },
+// 27-sep-2026: precios y nombres de modelos desde el catálogo único
+// (src/lib/models.ts). Antes había una tabla propia con precios viejos (Haiku
+// a $0.25/$1.25 y Opus a $15/$75) repetida en SQL, y no contaba la caché.
+type UsageTrace = {
+    createdAt: Date;
+    agentRole: string;
+    status: string;
+    modelUsed: string;
+    promptTokens: number;
+    completionTokens: number;
+    cacheCreationTokens: number;
+    cacheReadTokens: number;
+    professorId: string | null;
 };
 
-function estimateCost(modelUsed: string, promptTokens: number, completionTokens: number): number {
-    const key = Object.keys(MODEL_PRICING).find((k) => modelUsed.includes(k)) ?? "claude-sonnet-4-6";
-    const p = MODEL_PRICING[key];
-    return (promptTokens * p.input + completionTokens * p.output) / 1_000_000;
+// Tokens de entrada incluida la caché (la API los informa por separado).
+function inputTokens(t: UsageTrace): number {
+    return t.promptTokens + t.cacheCreationTokens + t.cacheReadTokens;
+}
+
+// Modelos fuera del catálogo cuentan 0 (en el registro se muestran como "—").
+function traceCost(t: UsageTrace): number {
+    return estimateCostUsd(t.modelUsed, t) ?? 0;
+}
+
+function buildSeries(traces: UsageTrace[], since: Date, mode: "day" | "month"): ChartDataPoint[] {
+    const buckets = new Map<number, ChartDataPoint>();
+    for (const t of traces) {
+        if (t.createdAt < since) continue;
+        const d = t.createdAt;
+        const start = mode === "month"
+            ? new Date(d.getFullYear(), d.getMonth(), 1)
+            : new Date(d.getFullYear(), d.getMonth(), d.getDate());
+        let point = buckets.get(start.getTime());
+        if (!point) {
+            point = {
+                label: mode === "month"
+                    ? start.toLocaleDateString("es-CL", { month: "short", year: "2-digit" })
+                    : start.toLocaleDateString("es-CL", { day: "2-digit", month: "short" }),
+                corrections: 0,
+                promptTokens: 0,
+                completionTokens: 0,
+                costUsd: 0,
+            };
+            buckets.set(start.getTime(), point);
+        }
+        if (t.agentRole === "Grader" && t.status === "ok") point.corrections++;
+        point.promptTokens += inputTokens(t);
+        point.completionTokens += t.completionTokens;
+        point.costUsd += traceCost(t);
+    }
+    return [...buckets.entries()].sort((a, b) => a[0] - b[0]).map(([, point]) => point);
 }
 
 function formatCost(usd: number): string {
@@ -30,19 +73,6 @@ function formatTokens(n: number): string {
     return String(n);
 }
 
-function modelLabel(model: string): string {
-    if (model.includes("haiku")) return "Haiku";
-    if (model.includes("opus")) return "Opus";
-    if (model.includes("sonnet")) return "Sonnet";
-    return model;
-}
-
-function modelBadgeClass(model: string): string {
-    if (model.includes("haiku")) return "bg-success-subtle text-success";
-    if (model.includes("opus")) return "bg-danger-subtle text-danger";
-    return "bg-primary-subtle text-primary";
-}
-
 function executionStatusLabel(status: string): string {
     const m: Record<string, string> = {
         ok: "OK",
@@ -50,6 +80,7 @@ function executionStatusLabel(status: string): string {
         json_invalido: "JSON inválido",
         sin_resultado: "Sin resultado",
         truncado: "Respuesta cortada",
+        rechazado: "Rechazada por el modelo",
     };
     return m[status] ?? status;
 }
@@ -78,14 +109,18 @@ export default async function AdminPage() {
         },
     });
 
-    const llmTraces = await prisma.evaluationTrace.findMany({
+    // El Router no llama a un LLM (su fila guarda el modelo que eligió, sin tokens).
+    const llmTraces: UsageTrace[] = await prisma.evaluationTrace.findMany({
         where: { agentRole: { not: "Router" } },
         select: {
+            createdAt: true,
             agentRole: true,
             status: true,
             modelUsed: true,
             promptTokens: true,
             completionTokens: true,
+            cacheCreationTokens: true,
+            cacheReadTokens: true,
             professorId: true,
         },
     });
@@ -93,12 +128,9 @@ export default async function AdminPage() {
     const professorStats = professors.map((prof) => {
         const traces = llmTraces.filter((t) => t.professorId === prof.id);
         const totalCorrections = traces.filter((t) => t.agentRole === "Grader" && t.status === "ok").length;
-        const totalPromptTokens = traces.reduce((sum, t) => sum + t.promptTokens, 0);
+        const totalPromptTokens = traces.reduce((sum, t) => sum + inputTokens(t), 0);
         const totalCompletionTokens = traces.reduce((sum, t) => sum + t.completionTokens, 0);
-        const estimatedCost = traces.reduce(
-            (sum, t) => sum + estimateCost(t.modelUsed, t.promptTokens, t.completionTokens),
-            0,
-        );
+        const estimatedCost = traces.reduce((sum, t) => sum + traceCost(t), 0);
 
         return {
             id: prof.id,
@@ -117,83 +149,19 @@ export default async function AdminPage() {
     // Sobre todas las ejecuciones, no solo las de usuarios PROFESSOR: un ADMIN
     // también dicta cursos y corrige (antes esos quedaban fuera del total).
     const globalCorrections = llmTraces.filter((t) => t.agentRole === "Grader" && t.status === "ok").length;
-    const globalPromptTokens = llmTraces.reduce((s, t) => s + t.promptTokens, 0);
+    const globalPromptTokens = llmTraces.reduce((s, t) => s + inputTokens(t), 0);
     const globalCompletionTokens = llmTraces.reduce((s, t) => s + t.completionTokens, 0);
-    const globalCost = llmTraces.reduce((s, t) => s + estimateCost(t.modelUsed, t.promptTokens, t.completionTokens), 0);
+    const globalCost = llmTraces.reduce((s, t) => s + traceCost(t), 0);
     const avgCost = globalCorrections > 0 ? globalCost / globalCorrections : 0;
 
     // ── Time-series chart data ─────────────────────────────────────────────────
-    type RawPoint = {
-        period: Date;
-        corrections: bigint;
-        prompt_tokens: bigint;
-        completion_tokens: bigint;
-        cost_usd: string | null;
-    };
-
-    const COST_CASE = `
-      CASE
-        WHEN et.model_used LIKE '%haiku%' THEN et.prompt_tokens * 0.25 + et.completion_tokens * 1.25
-        WHEN et.model_used LIKE '%opus%'  THEN et.prompt_tokens * 15.0 + et.completion_tokens * 75.0
-        ELSE                                   et.prompt_tokens * 3.0  + et.completion_tokens * 15.0
-      END
-    `;
-
-    const [weeklyRaw, monthlyRaw, annualRaw] = await Promise.all([
-        prisma.$queryRawUnsafe<RawPoint[]>(`
-            SELECT date_trunc('day', et.created_at) AS period,
-                   COUNT(*) FILTER (WHERE et.agent_role = 'Grader' AND et.status = 'ok')::bigint AS corrections,
-                   COALESCE(SUM(et.prompt_tokens), 0)::bigint AS prompt_tokens,
-                   COALESCE(SUM(et.completion_tokens), 0)::bigint AS completion_tokens,
-                   (COALESCE(SUM(${COST_CASE}), 0) / 1000000.0)::text AS cost_usd
-            FROM evaluation_traces et
-            WHERE et.agent_role <> 'Router' AND et.created_at >= NOW() - INTERVAL '7 days'
-            GROUP BY period ORDER BY period ASC
-        `),
-        prisma.$queryRawUnsafe<RawPoint[]>(`
-            SELECT date_trunc('day', et.created_at) AS period,
-                   COUNT(*) FILTER (WHERE et.agent_role = 'Grader' AND et.status = 'ok')::bigint AS corrections,
-                   COALESCE(SUM(et.prompt_tokens), 0)::bigint AS prompt_tokens,
-                   COALESCE(SUM(et.completion_tokens), 0)::bigint AS completion_tokens,
-                   (COALESCE(SUM(${COST_CASE}), 0) / 1000000.0)::text AS cost_usd
-            FROM evaluation_traces et
-            WHERE et.agent_role <> 'Router' AND et.created_at >= NOW() - INTERVAL '30 days'
-            GROUP BY period ORDER BY period ASC
-        `),
-        prisma.$queryRawUnsafe<RawPoint[]>(`
-            SELECT date_trunc('month', et.created_at) AS period,
-                   COUNT(*) FILTER (WHERE et.agent_role = 'Grader' AND et.status = 'ok')::bigint AS corrections,
-                   COALESCE(SUM(et.prompt_tokens), 0)::bigint AS prompt_tokens,
-                   COALESCE(SUM(et.completion_tokens), 0)::bigint AS completion_tokens,
-                   (COALESCE(SUM(${COST_CASE}), 0) / 1000000.0)::text AS cost_usd
-            FROM evaluation_traces et
-            WHERE et.agent_role <> 'Router' AND et.created_at >= NOW() - INTERVAL '12 months'
-            GROUP BY period ORDER BY period ASC
-        `),
-    ]);
-
-    function toChartPoints(rows: RawPoint[], mode: "day" | "month"): ChartDataPoint[] {
-        return rows.map((r) => {
-            const d = new Date(r.period);
-            let label: string;
-            if (mode === "month") {
-                label = d.toLocaleDateString("es-CL", { month: "short", year: "2-digit" });
-            } else {
-                label = d.toLocaleDateString("es-CL", { day: "2-digit", month: "short" });
-            }
-            return {
-                label,
-                corrections: Number(r.corrections),
-                promptTokens: Number(r.prompt_tokens),
-                completionTokens: Number(r.completion_tokens),
-                costUsd: parseFloat(r.cost_usd ?? "0"),
-            };
-        });
-    }
-
-    const chartWeekly = toChartPoints(weeklyRaw, "day");
-    const chartMonthly = toChartPoints(monthlyRaw, "day");
-    const chartAnnual = toChartPoints(annualRaw, "month");
+    // 27-sep-2026: se calcula en JS sobre las mismas ejecuciones (antes, tres
+    // consultas SQL con los precios repetidos a mano).
+    const now = new Date();
+    const daysAgo = (n: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - n);
+    const chartWeekly = buildSeries(llmTraces, daysAgo(6), "day");
+    const chartMonthly = buildSeries(llmTraces, daysAgo(29), "day");
+    const chartAnnual = buildSeries(llmTraces, new Date(now.getFullYear(), now.getMonth() - 11, 1), "month");
 
     // ── Recent trace log ───────────────────────────────────────────────────────
     // 26-sep-2026: todas las llamadas a un LLM (Grader y Agente de pauta),
@@ -210,6 +178,8 @@ export default async function AdminPage() {
             modelUsed: true,
             promptTokens: true,
             completionTokens: true,
+            cacheCreationTokens: true,
+            cacheReadTokens: true,
             executionTimeMs: true,
             createdAt: true,
             // 27-sep-2026: el registro sobrevive a que se borre la evaluación;
@@ -378,7 +348,7 @@ export default async function AdminPage() {
                                                 professorId={prof.id}
                                                 field="maxTokensPerCorrection"
                                                 initialValue={prof.maxTokensPerCorrection}
-                                                nullLabel="Default (4096)"
+                                                nullLabel={`Default (${DEFAULT_MAX_TOKENS})`}
                                                 min={256}
                                             />
                                         </td>
@@ -437,7 +407,7 @@ export default async function AdminPage() {
                                 </tr>
                             )}
                             {recentTraces.map((trace) => {
-                                const cost = estimateCost(trace.modelUsed, trace.promptTokens, trace.completionTokens);
+                                const cost = estimateCostUsd(trace.modelUsed, trace);
                                 const fecha = trace.createdAt
                                     ? new Date(trace.createdAt).toLocaleString("es-CL", {
                                           day: "2-digit",
@@ -471,9 +441,16 @@ export default async function AdminPage() {
                                                 {modelLabel(trace.modelUsed)}
                                             </span>
                                         </td>
-                                        <td className="text-secondary">{formatTokens(trace.promptTokens)}</td>
+                                        <td className="text-secondary">
+                                            {formatTokens(trace.promptTokens + trace.cacheCreationTokens + trace.cacheReadTokens)}
+                                            {trace.cacheReadTokens > 0 && (
+                                                <div className="small" title="Tokens leídos de la caché (se cobran al 10%)">
+                                                    caché: {formatTokens(trace.cacheReadTokens)}
+                                                </div>
+                                            )}
+                                        </td>
                                         <td className="text-secondary">{formatTokens(trace.completionTokens)}</td>
-                                        <td className="fw-medium">{formatCost(cost)}</td>
+                                        <td className="fw-medium">{cost != null ? formatCost(cost) : "—"}</td>
                                         <td className="text-secondary">
                                             {trace.executionTimeMs > 0
                                                 ? `${(trace.executionTimeMs / 1000).toFixed(1)}s`

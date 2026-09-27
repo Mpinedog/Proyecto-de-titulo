@@ -1,14 +1,20 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { percentageToGrade } from "@/lib/grading";
 import { markTraceFailed, runLlm } from "@/lib/llmRun";
-import type { ExamType, AIConfig, RoutingResult } from "@/lib/router";
+import type { RoutingDecision } from "@/lib/router";
+import { DEFAULT_MAX_TOKENS, type Effort, type ThinkingMode } from "@/lib/models";
 
-// examType/modelo/temperature ya no se deciden acá — los decide el Agente
-// Router (src/lib/router.ts) antes de llamar a gradeSubmission(). Se
-// re-exportan estos símbolos para no romper a nadie que ya los importaba
-// desde "@/lib/grader".
-export type { ExamType, AIConfig } from "@/lib/router";
-export { detectExamType } from "@/lib/router";
+// El modelo, el razonamiento, el esfuerzo, la temperatura y la guía de
+// corrección los decide el Agente Router (src/lib/router.ts) según la
+// asignatura; este agente solo los usa.
+
+/** Configuración de la evaluación que el profesor puede ajustar (Config IA). */
+export interface GradingOptions {
+    systemPrompt?: string | null;
+    extraContext?: string | null;
+    passingPct?: number | null;
+    maxTokens?: number | null;
+}
 
 // Tipos de imagen que acepta el bloque "image" de la API de mensajes de
 // Anthropic. Si algún día se sube otro formato, agregarlo acá y en
@@ -43,7 +49,7 @@ export interface GradingContext {
     studentInput: StudentInput;
     pautaInput: PautaInput;
     passingPercentage?: number;
-    aiConfig?: AIConfig | null;
+    options?: GradingOptions | null;
     // 26-sep-2026: para el registro de ejecuciones (EvaluationTrace, ver
     // src/lib/llmRun.ts) — permite registrar la llamada aunque falle antes de
     // que exista un Grading.
@@ -77,8 +83,12 @@ export interface GradingResult {
     // es uno solo para toda la corrección, ya que el puntaje también es uno solo.
     chainOfThought: string;
     confidenceScore: number;
-    examType: ExamType;
     modelUsed: string;
+    // 27-sep-2026: ruta del Router y lo que efectivamente se envió al modelo.
+    subject: string;
+    thinkingMode: ThinkingMode;
+    effort: Effort | null;
+    temperature: number | null;
     promptTokens: number;
     completionTokens: number;
     executionTimeMs: number;
@@ -104,65 +114,16 @@ export interface GradingResult {
     traceId: string | null;
 }
 
-const MATH_MODE_GUIDANCE = `MODO: Evaluación matemática/científica
-- Verifica paso a paso los procedimientos matemáticos
-- El proceso importa tanto como el resultado final: asigna puntaje parcial cuando el método es correcto aunque el resultado final sea erróneo
-- Identifica errores aritméticos vs errores conceptuales (los conceptuales penalizan más)
-- Valora la notación correcta, la organización lógica y la justificación de cada paso
-- Para cálculo diferencial/integral: verifica reglas de derivación/integración, condiciones de contorno, simplificación
-- Para ecuaciones diferenciales: verifica el método de solución, condiciones iniciales, verificación de la solución
-- Sé riguroso y preciso en tu análisis`;
+// 27-sep-2026: la guía de corrección ya no se elige entre tres modos fijos
+// (matemática/humanidades/general, por keywords): viene de la política de la
+// asignatura en la tabla de ruteo (RoutingPolicy.guidance).
+function buildSystemPrompt(guidance: string): string {
+    return `Eres un corrector de pruebas universitarias experto. Usas el sistema de evaluación chileno: notas de 1.0 a 7.0, donde 4.0 es la nota mínima de aprobación (el % exacto de aprobación para llegar a 4.0 te lo indican las instrucciones de abajo). Tu tarea es evaluar la respuesta de un estudiante comparándola contra la pauta de corrección adjunta a este mensaje. Debes ser justo, preciso y dar retroalimentación constructiva en español.
 
-const HUMANITIES_MODE_GUIDANCE = `MODO: Evaluación de humanidades/ciencias sociales
-- Evalúa la profundidad conceptual y la comprensión de ideas centrales
-- Valora la calidad argumentativa: tesis clara, argumentos coherentes, evidencias pertinentes
-- Considera el uso apropiado de vocabulario especializado y autores/teorías relevantes
-- Para filosofía: evalúa rigor lógico, comprensión de corrientes filosóficas, capacidad de análisis crítico
-- Para historia/antropología: evalúa contextualización, manejo de fuentes, análisis multicausal
-- Aprecia la originalidad del pensamiento y la capacidad de síntesis
-- El estilo y la coherencia del discurso también son criterios relevantes`;
-
-const GENERAL_MODE_GUIDANCE = `MODO: Evaluación general
-- Evalúa tanto el contenido como la forma de presentar las respuestas
-- Valora la comprensión de conceptos clave, la claridad y la organización
-- Asigna puntaje parcial cuando hay comprensión parcial
-- Da retroalimentación específica y constructiva`;
-
-// 21-sep-2026: `mixed` viene del Router (RoutingResult.mixed, ver router.ts)
-// cuando clasificó las preguntas de la pauta pregunta por pregunta y
-// encontró una mezcla real de math + humanities (no solo 1-2 preguntas
-// sueltas de vocabulario ambiguo). En ese caso se combinan ambas guías en
-// el mismo system prompt — sigue siendo UNA sola llamada a la API (la
-// corrección sigue siendo holística, ver nota de alcance en router.ts), la
-// IA aplica cada guía a la pregunta que corresponda dentro de esa misma
-// pasada, guiándose por el enunciado real de cada pregunta en la pauta
-// adjunta.
-function buildSystemPrompt(examType: ExamType, mixed: boolean): string {
-    const shared = `Eres un corrector de pruebas universitarias experto. Usas el sistema de evaluación chileno: notas de 1.0 a 7.0, donde 4.0 es la nota mínima de aprobación (el % exacto de aprobación para llegar a 4.0 te lo indican las instrucciones de abajo). Tu tarea es evaluar la respuesta de un estudiante comparándola contra la pauta de corrección adjunta a este mensaje. Debes ser justo, preciso y dar retroalimentación constructiva en español.`;
-
-    if (mixed) {
-        return `${shared}
-
-Esta prueba mezcla preguntas de distinto tipo. Aplica la guía que corresponda a cada pregunta según su propio enunciado (no apliques una sola guía a toda la prueba):
-
-${MATH_MODE_GUIDANCE}
-
-${HUMANITIES_MODE_GUIDANCE}`;
-    }
-
-    if (examType === "math") return `${shared}\n\n${MATH_MODE_GUIDANCE}`;
-    if (examType === "humanities") return `${shared}\n\n${HUMANITIES_MODE_GUIDANCE}`;
-    return `${shared}\n\n${GENERAL_MODE_GUIDANCE}`;
+${guidance}`;
 }
 
-function buildUserPrompt(ctx: GradingContext, examType: ExamType, mixed: boolean): string {
-    const examTypeLabel = mixed
-        ? "mixta (varias preguntas de distinto tipo — aplica la guía que corresponda a cada una según su enunciado)"
-        : examType === "math"
-            ? "matemática/científica"
-            : examType === "humanities"
-              ? "humanidades/ciencias sociales"
-              : "general";
+function buildUserPrompt(ctx: GradingContext, subjectLabel: string): string {
 
     // 09-sep-2026: si la evaluación tiene una lista canónica de preguntas
     // (ctx.criteria, ver GradingContext más arriba), se le pide a la IA que
@@ -197,7 +158,7 @@ ${criteriaListText}
 
     return `EVALUACIÓN: ${ctx.assessmentTitle}
 CURSO: ${ctx.courseName}
-TIPO DE PRUEBA: ${examTypeLabel}
+ASIGNATURA: ${subjectLabel}
 DESCRIPCIÓN: ${ctx.assessmentDescription ?? "Sin descripción"}
 PUNTAJE MÁXIMO TOTAL: ${ctx.maxTotalScore}
 
@@ -237,16 +198,10 @@ interface ClaudeGradingResponse {
     puntajes_por_pregunta?: Array<{ nombre: string; puntaje: number; comentario?: string }>;
 }
 
-export const AVAILABLE_MODELS = [
-    { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6 (Recomendado)" },
-    { id: "claude-opus-4-8", label: "Claude Opus 4.8 (Más capaz, más lento)" },
-    { id: "claude-haiku-4-5-20251001", label: "Claude Haiku 4.5 (Rápido, económico)" },
-] as const;
-
 /**
- * Califica una entrega de forma holística. examType/modelo/temperature ya
- * vienen decididos por el Agente Router (routing) — este agente ya no los
- * recalcula, solo los usa. 30-ago-2026: se sacó el desglose por criterio —
+ * Califica una entrega de forma holística. El modelo, el razonamiento, el
+ * esfuerzo, la temperatura y la guía vienen decididos por el Agente Router
+ * (routing) según la asignatura — este agente solo los usa. 30-ago-2026: se sacó el desglose por criterio —
  * la IA recibe la pauta completa adjunta (imagen o PDF, sin OCR, igual que
  * el examen del estudiante) y devuelve un solo puntaje total + feedback +
  * chain-of-thought. Contrato documentado en
@@ -254,19 +209,17 @@ export const AVAILABLE_MODELS = [
  */
 export async function gradeSubmission(
     ctx: GradingContext,
-    routing: RoutingResult,
+    routing: RoutingDecision,
 ): Promise<GradingResult> {
     const startTime = Date.now();
-    const cfg = ctx.aiConfig;
-
-    const { examType, selectedModel: model, temperature, mixed } = routing;
+    const cfg = ctx.options;
+    const model = routing.model;
     const passingPercentage = cfg?.passingPct ?? ctx.passingPercentage ?? 60;
 
-    // Use custom system prompt if set, otherwise use built-in strategy
-    // (si el profesor fija un system prompt propio, tiene prioridad y se
-    // ignora `mixed` — es su prompt, se asume que ya cubre lo que necesita).
-    const systemPrompt = cfg?.systemPrompt?.trim() || buildSystemPrompt(examType, mixed);
-    const userPrompt = buildUserPrompt(ctx, examType, mixed);
+    // Si el profesor fija un system prompt propio, tiene prioridad sobre la
+    // guía de la asignatura (se asume que ya cubre lo que necesita).
+    const systemPrompt = cfg?.systemPrompt?.trim() || buildSystemPrompt(routing.guidance);
+    const userPrompt = buildUserPrompt(ctx, routing.subjectLabel);
 
     // Append extra context to user prompt if configured
     const finalUserPrompt = cfg?.extraContext?.trim()
@@ -338,8 +291,12 @@ export async function gradeSubmission(
     const run = await runLlm({
         agentRole: "Grader",
         model,
-        temperature,
-        maxTokens: cfg?.maxTokens ?? 4096,
+        thinking: routing.thinking,
+        effort: routing.effort,
+        temperature: routing.temperature,
+        // 27-sep-2026: el límite del profesor solo puede bajar el máximo por defecto.
+        maxTokens: Math.min(cfg?.maxTokens ?? DEFAULT_MAX_TOKENS, DEFAULT_MAX_TOKENS),
+        routingPolicyId: routing.policyId,
         system: systemPrompt,
         userPrompt: finalUserPrompt,
         content: [pautaBlock, examBlock, { type: "text", text: finalUserPrompt }],
@@ -407,8 +364,12 @@ export async function gradeSubmission(
         generalFeedback: parsed.retroalimentacion_general ?? "",
         chainOfThought: parsed.razonamiento ?? "",
         confidenceScore: Math.max(0, Math.min(1, parsed.confianza ?? 0.8)),
-        examType,
-        modelUsed: model,
+        // El que respondió: si el modelo de la ruta declinó, el de respaldo.
+        modelUsed: run.modelUsed,
+        subject: routing.subject,
+        thinkingMode: run.effective.thinking,
+        effort: run.effective.effort,
+        temperature: run.effective.temperature,
         promptTokens: run.promptTokens,
         completionTokens: run.completionTokens,
         executionTimeMs,

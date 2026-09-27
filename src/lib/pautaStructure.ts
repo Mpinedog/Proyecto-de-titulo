@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { PautaInput } from "@/lib/grader";
 import { markTraceFailed, runLlm } from "@/lib/llmRun";
+import { DEFAULT_MAX_TOKENS, PAUTA_MODEL } from "@/lib/models";
 
 // Estructura de la pauta (09-sep-2026): a diferencia del extractor viejo
 // (pautaExtractor.ts, eliminado — trabajaba sobre texto ya extraído con
@@ -23,13 +24,26 @@ export interface ExtractedCriterion {
     maxScore: number;
 }
 
-const DEFAULT_MODEL = "claude-sonnet-4-6";
+// 27-sep-2026: el Agente de pauta también clasifica la asignatura de la
+// evaluación, en la misma llamada (costo casi nulo), entre las de la tabla de
+// ruteo. Con eso el Router elige el agente corrector.
+export interface SubjectOption {
+    subject: string;
+    label: string;
+}
+
+export interface PautaStructure {
+    criteria: ExtractedCriterion[];
+    subject: string | null;
+    subjectReason: string | null;
+}
 
 function buildSystemPrompt(): string {
     return `Eres un asistente que lee pautas de corrección de pruebas universitarias (adjuntas como imagen o PDF, a veces escaneadas a mano) y las convierte en una lista estructurada de preguntas evaluables. Sé preciso: no inventes puntajes ni preguntas que no estén en el documento adjunto.`;
 }
 
-function buildUserPrompt(): string {
+function buildUserPrompt(subjects: SubjectOption[]): string {
+    const subjectList = subjects.map((s) => `- "${s.subject}": ${s.label}`).join("\n");
     return `La pauta de corrección viene adjunta a este mensaje (imagen o PDF). Léela directamente desde el archivo adjunto.
 
 === INSTRUCCIONES ===
@@ -40,9 +54,13 @@ Convierte esta pauta en una lista de preguntas evaluables. Para cada pregunta o 
 4. Usa el puntaje exacto asignado en la pauta para "puntaje_maximo" (número, puede ser decimal).
 5. No agrupes sub-preguntas en una sola si la pauta les asigna puntaje por separado — cada una es una entrada independiente.
 6. No inventes preguntas que no estén en la pauta.
+7. Clasifica la asignatura de la prueba en UNA de estas claves, según el contenido de las preguntas (no solo el título). Si ninguna calza, usa "general":
+${subjectList}
 
 Responde ÚNICAMENTE con un objeto JSON válido con esta estructura exacta:
 {
+  "asignatura": "<una de las claves de la lista>",
+  "justificacion_asignatura": "<una frase: qué contenido de la pauta indica esa asignatura>",
   "criterios": [
     {
       "nombre": "<código o nombre corto de la pregunta>",
@@ -55,6 +73,8 @@ Responde ÚNICAMENTE con un objeto JSON válido con esta estructura exacta:
 }
 
 interface ClaudeExtractionResponse {
+    asignatura?: string;
+    justificacion_asignatura?: string;
     criterios: Array<{
         nombre: string;
         descripcion: string | null;
@@ -71,7 +91,11 @@ interface ClaudeExtractionResponse {
  * de la pauta o solo mostrarse como advertencia (la pauta igual sirve para
  * calificar aunque esta extracción falle, ver rubric/extract/route.ts).
  */
-export async function extractRubricStructureFromPauta(pautaInput: PautaInput, assessmentId: string): Promise<ExtractedCriterion[]> {
+export async function extractRubricStructureFromPauta(
+    pautaInput: PautaInput,
+    assessmentId: string,
+    subjects: SubjectOption[],
+): Promise<PautaStructure> {
     const pautaBlock: Anthropic.ContentBlockParam =
         pautaInput.kind === "image"
             ? {
@@ -85,12 +109,14 @@ export async function extractRubricStructureFromPauta(pautaInput: PautaInput, as
 
     // 26-sep-2026: la llamada queda registrada en EvaluationTrace como
     // agente "Pauta" (antes no dejaba ningún rastro).
-    const userPrompt = buildUserPrompt();
+    const userPrompt = buildUserPrompt(subjects);
     const run = await runLlm({
         agentRole: "Pauta",
-        model: DEFAULT_MODEL,
+        model: PAUTA_MODEL,
         temperature: 0,
-        maxTokens: 4096,
+        // 27-sep-2026: antes 4096; una pauta larga (solución completa de cada
+        // sub-pregunta) podía cortarse. Solo se cobran los tokens generados.
+        maxTokens: DEFAULT_MAX_TOKENS,
         system: buildSystemPrompt(),
         userPrompt,
         content: [pautaBlock, { type: "text", text: userPrompt }],
@@ -118,7 +144,7 @@ export async function extractRubricStructureFromPauta(pautaInput: PautaInput, as
         throw new Error(message);
     }
 
-    return parsed.criterios
+    const criteria = parsed.criterios
         .filter((c) => c.nombre?.trim())
         .map((c) => ({
             name: c.nombre.trim(),
@@ -126,4 +152,7 @@ export async function extractRubricStructureFromPauta(pautaInput: PautaInput, as
             referenceAnswer: c.respuesta_referencia?.trim() || null,
             maxScore: Math.max(0, Number(c.puntaje_maximo) || 0),
         }));
+    // Solo se acepta una clave de la lista; cualquier otra cosa queda sin asignatura.
+    const subject = subjects.some((s) => s.subject === parsed.asignatura) ? parsed.asignatura! : null;
+    return { criteria, subject, subjectReason: subject ? parsed.justificacion_asignatura?.trim() || null : null };
 }

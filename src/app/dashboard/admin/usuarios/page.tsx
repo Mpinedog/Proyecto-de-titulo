@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { Plus, Pencil, Trash2, Search, ChevronLeft, Infinity } from "lucide-react";
 import Link from "next/link";
+import { DEFAULT_MAX_TOKENS } from "@/lib/models";
 
 type Role = "STUDENT" | "PROFESSOR" | "ADMIN";
 
@@ -372,14 +373,15 @@ export default function UsuariosPage() {
                                                 <div className="col-6">
                                                     <label htmlFor="user-token-limit" className="form-label fw-medium">
                                                         Límite tokens/correc.
-                                                        <span className="text-secondary fw-normal ms-1">(vacío = 4096)</span>
+                                                        <span className="text-secondary fw-normal ms-1">(vacío = {DEFAULT_MAX_TOKENS})</span>
                                                     </label>
                                                     <input
                                                         id="user-token-limit"
                                                         type="number"
                                                         min={256}
+                                                        max={DEFAULT_MAX_TOKENS}
                                                         className="form-control"
-                                                        placeholder="4096"
+                                                        placeholder={String(DEFAULT_MAX_TOKENS)}
                                                         value={form.maxTokensPerCorrection}
                                                         onChange={(e) => setForm({ ...form, maxTokensPerCorrection: e.target.value })}
                                                     />

@@ -1,6 +1,17 @@
 import Anthropic from "@anthropic-ai/sdk";
+import OpenAI from "openai";
+import { FinishReason, GoogleGenAI, ThinkingLevel, type Part } from "@google/genai";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
+import {
+    PROVIDERS,
+    getModel,
+    modelLabel,
+    resolveGenerationParams,
+    type Effort,
+    type Provider,
+    type ThinkingMode,
+} from "./models";
 
 // 26-sep-2026: toda llamada a un LLM pasa por acá y queda registrada en
 // EvaluationTrace, incluidas las que fallan. Antes solo se registraba la
@@ -11,15 +22,28 @@ import { prisma } from "./prisma";
 // Grading; quien llama lo enlaza después con linkTrace() y, si la respuesta
 // no sirve (p. ej. JSON inválido), lo marca con markTraceFailed().
 // Registrar nunca rompe la corrección: si falla la escritura, solo se loguea.
+//
+// 27-sep-2026: los parámetros de generación (razonamiento extendido, esfuerzo,
+// temperatura) se traducen según lo que acepta cada modelo
+// (resolveGenerationParams en src/lib/models.ts): Opus 4.8, Sonnet 5 y Opus 5
+// rechazan la temperatura, y el razonamiento se pide distinto en Haiku.
+//
+// 27-sep-2026 (tarde): además de Anthropic, OpenAI (API Responses) y Google
+// (Gemini). Quien llama sigue armando el mensaje con bloques de Anthropic
+// (pauta y examen como image/document + texto); acá se traducen al formato de
+// cada proveedor y la respuesta vuelve a una forma común (ProviderResponse),
+// así el registro, el costo y el Grader no cambian según el proveedor.
 
 export type AgentRole = "Grader" | "Pauta";
 
-export type TraceStatus = "ok" | "error" | "json_invalido" | "sin_resultado" | "truncado";
+export type TraceStatus = "ok" | "error" | "json_invalido" | "sin_resultado" | "truncado" | "rechazado";
 
 export interface LlmRunInput {
     agentRole: AgentRole;
     model: string;
-    temperature: number;
+    thinking?: ThinkingMode;
+    effort?: Effort | null;
+    temperature?: number | null;
     maxTokens: number;
     system: string;
     // Texto de instrucciones que se envía (los archivos adjuntos no se guardan).
@@ -28,23 +52,64 @@ export interface LlmRunInput {
     content: Anthropic.ContentBlockParam[];
     assessmentId?: string | null;
     submissionId?: string | null;
+    routingPolicyId?: string | null;
 }
 
 export interface LlmRunResult {
     text: string;
+    thinking: string;
     traceId: string | null;
+    // Modelo que respondió: el pedido, o el de respaldo si el pedido declinó.
+    modelUsed: string;
     promptTokens: number;
     completionTokens: number;
     cacheCreationTokens: number;
     cacheReadTokens: number;
     executionTimeMs: number;
+    // Lo que efectivamente se envió al modelo.
+    effective: { thinking: ThinkingMode; effort: Effort | null; temperature: number | null };
 }
 
-let client: Anthropic | null = null;
+// Forma común de la respuesta, venga del proveedor que venga.
+interface ProviderResponse {
+    text: string;
+    // Resumen del razonamiento extendido, si el modelo lo devolvió.
+    thinking: string;
+    outcome: "ok" | "rechazado" | "truncado";
+    refusalDetail: string | null;
+    // Modelo de respaldo que respondió, si el pedido declinó (null si no hubo respaldo).
+    servedBy: string | null;
+    // Mismo criterio en los tres proveedores: promptTokens es la entrada que se
+    // cobra a precio completo (sin la caché) y completionTokens incluye el razonamiento.
+    usage: { promptTokens: number; completionTokens: number; cacheCreationTokens: number; cacheReadTokens: number };
+}
 
-function getClient(): Anthropic {
-    if (!client) client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-    return client;
+type GenerationParams = ReturnType<typeof resolveGenerationParams>;
+
+let anthropicClient: Anthropic | null = null;
+let openaiClient: OpenAI | null = null;
+let googleClient: GoogleGenAI | null = null;
+
+function requireKey(provider: Provider): string {
+    const envKey = PROVIDERS[provider].envKey;
+    const key = process.env[envKey]?.trim();
+    if (!key) throw new Error(`Falta ${envKey} en el archivo .env para usar modelos de ${PROVIDERS[provider].label}.`);
+    return key;
+}
+
+function getAnthropic(): Anthropic {
+    if (!anthropicClient) anthropicClient = new Anthropic({ apiKey: requireKey("anthropic") });
+    return anthropicClient;
+}
+
+function getOpenAI(): OpenAI {
+    if (!openaiClient) openaiClient = new OpenAI({ apiKey: requireKey("openai") });
+    return openaiClient;
+}
+
+function getGoogle(): GoogleGenAI {
+    if (!googleClient) googleClient = new GoogleGenAI({ apiKey: requireKey("google") });
+    return googleClient;
 }
 
 async function writeTrace(data: Prisma.EvaluationTraceUncheckedCreateInput): Promise<string | null> {
@@ -67,28 +132,212 @@ async function writeTrace(data: Prisma.EvaluationTraceUncheckedCreateInput): Pro
     }
 }
 
+function callModel(input: LlmRunInput, params: GenerationParams): Promise<ProviderResponse> {
+    const provider = getModel(input.model)?.provider ?? "anthropic";
+    if (provider === "openai") return callOpenAI(input, params);
+    if (provider === "google") return callGoogle(input, params);
+    return callAnthropic(input, params);
+}
+
+// ── Anthropic ────────────────────────────────────────────────────────────────
+
+function fromAnthropic(
+    content: Array<{ type: string; text?: string; thinking?: string }>,
+    stopReason: string | null,
+    refusalCategory: string | null,
+    servedBy: string | null,
+    usage: { input_tokens: number; output_tokens: number; cache_creation_input_tokens?: number | null; cache_read_input_tokens?: number | null },
+): ProviderResponse {
+    return {
+        // Solo el texto; el razonamiento extendido llega en bloques "thinking" aparte.
+        text: content.flatMap((b) => (b.type === "text" && b.text ? [b.text] : [])).join("\n"),
+        thinking: content.flatMap((b) => (b.type === "thinking" && b.thinking ? [b.thinking] : [])).join("\n"),
+        outcome: stopReason === "refusal" ? "rechazado" : stopReason === "max_tokens" ? "truncado" : "ok",
+        refusalDetail: refusalCategory ? `categoría: ${refusalCategory}` : null,
+        servedBy,
+        usage: {
+            promptTokens: usage.input_tokens,
+            completionTokens: usage.output_tokens,
+            cacheCreationTokens: usage.cache_creation_input_tokens ?? 0,
+            cacheReadTokens: usage.cache_read_input_tokens ?? 0,
+        },
+    };
+}
+
+async function callAnthropic(input: LlmRunInput, params: GenerationParams): Promise<ProviderResponse> {
+    const base = {
+        model: input.model,
+        max_tokens: input.maxTokens,
+        system: input.system,
+        messages: [{ role: "user" as const, content: input.content }],
+        ...(params.thinking ? { thinking: params.thinking } : {}),
+        ...(params.output_config ? { output_config: params.output_config } : {}),
+        ...(params.temperature != null ? { temperature: params.temperature } : {}),
+    };
+
+    // Modelos con respaldo ante rechazos (p. ej. Opus 5): si el modelo declina
+    // la solicitud, la API la vuelve a ejecutar con el modelo de respaldo en la
+    // misma llamada. Se usa la forma con el modelo fijo porque el SDK instalado
+    // (0.105) no tipa `fallbacks: "default"`, que Anthropic recomienda para Opus 5.
+    const fallbackModel = getModel(input.model)?.refusalFallback;
+    if (fallbackModel) {
+        const response = await getAnthropic().beta.messages.create({
+            ...base,
+            betas: ["server-side-fallback-2026-06-01"],
+            fallbacks: [{ model: fallbackModel }],
+        });
+        // Señal de que respondió el respaldo: una entrada "fallback_message" en usage.iterations.
+        let servedBy: string | null = null;
+        for (const iteration of response.usage.iterations ?? []) {
+            if (iteration.type === "fallback_message") servedBy = iteration.model;
+        }
+        return fromAnthropic(response.content, response.stop_reason, response.stop_details?.category ?? null, servedBy, response.usage);
+    }
+
+    const response = await getAnthropic().messages.create(base);
+    return fromAnthropic(response.content, response.stop_reason, response.stop_details?.category ?? null, null, response.usage);
+}
+
+// ── OpenAI (API Responses) ───────────────────────────────────────────────────
+// Los adjuntos se traducen desde los bloques de Anthropic: el PDF va como
+// input_file (OpenAI extrae el texto y las imágenes de cada página, sirve con
+// escaneos) y la imagen como input_image. store: false para que OpenAI no
+// guarde la respuesta (lleva datos de alumnos).
+
+function toOpenAIContent(blocks: Anthropic.ContentBlockParam[]): OpenAI.Responses.ResponseInputContent[] {
+    let fileIndex = 0;
+    return blocks.flatMap((block): OpenAI.Responses.ResponseInputContent[] => {
+        if (block.type === "text") return [{ type: "input_text", text: block.text }];
+        if (block.type === "image" && block.source.type === "base64") {
+            return [{ type: "input_image", detail: "high", image_url: `data:${block.source.media_type};base64,${block.source.data}` }];
+        }
+        if (block.type === "document" && block.source.type === "base64") {
+            fileIndex += 1;
+            return [{ type: "input_file", filename: `adjunto-${fileIndex}.pdf`, file_data: `data:application/pdf;base64,${block.source.data}` }];
+        }
+        throw new Error(`Tipo de adjunto no soportado para OpenAI: ${block.type}`);
+    });
+}
+
+async function callOpenAI(input: LlmRunInput, params: GenerationParams): Promise<ProviderResponse> {
+    const response = await getOpenAI().responses.create({
+        model: input.model,
+        instructions: input.system,
+        input: [{ role: "user", content: toOpenAIContent(input.content) }],
+        max_output_tokens: input.maxTokens,
+        store: false,
+        ...(params.reasoning ? { reasoning: params.reasoning } : {}),
+    });
+
+    let refusal: string | null = null;
+    const summaries: string[] = [];
+    for (const item of response.output) {
+        if (item.type === "reasoning") summaries.push(...item.summary.map((s) => s.text));
+        if (item.type === "message") {
+            for (const part of item.content) if (part.type === "refusal") refusal = part.refusal;
+        }
+    }
+    const incomplete = response.status === "incomplete" ? response.incomplete_details?.reason ?? null : null;
+    const cached = response.usage?.input_tokens_details?.cached_tokens ?? 0;
+    const cacheWrite = response.usage?.input_tokens_details?.cache_write_tokens ?? 0;
+    return {
+        text: response.output_text,
+        thinking: summaries.join("\n"),
+        outcome: refusal || incomplete === "content_filter" ? "rechazado" : incomplete === "max_output_tokens" ? "truncado" : "ok",
+        refusalDetail: refusal ?? (incomplete === "content_filter" ? "filtro de contenido" : null),
+        servedBy: null,
+        usage: {
+            promptTokens: Math.max(0, (response.usage?.input_tokens ?? 0) - cached - cacheWrite),
+            completionTokens: response.usage?.output_tokens ?? 0,
+            cacheCreationTokens: cacheWrite,
+            cacheReadTokens: cached,
+        },
+    };
+}
+
+// ── Google (Gemini API) ──────────────────────────────────────────────────────
+// Los adjuntos van como inlineData (PDF o imagen, también escaneados). La API
+// gratuita de Gemini puede usar lo enviado para mejorar sus productos: con
+// exámenes de alumnos hay que usar una clave con facturación activada.
+
+function toGeminiParts(blocks: Anthropic.ContentBlockParam[]): Part[] {
+    return blocks.map((block): Part => {
+        if (block.type === "text") return { text: block.text };
+        if ((block.type === "image" || block.type === "document") && block.source.type === "base64") {
+            return { inlineData: { mimeType: block.source.media_type, data: block.source.data } };
+        }
+        throw new Error(`Tipo de adjunto no soportado para Gemini: ${block.type}`);
+    });
+}
+
+async function callGoogle(input: LlmRunInput, params: GenerationParams): Promise<ProviderResponse> {
+    const response = await getGoogle().models.generateContent({
+        model: input.model,
+        contents: [{ role: "user", parts: toGeminiParts(input.content) }],
+        config: {
+            systemInstruction: input.system,
+            maxOutputTokens: input.maxTokens,
+            ...(params.thinkingConfig
+                ? {
+                      thinkingConfig: {
+                          includeThoughts: params.thinkingConfig.includeThoughts,
+                          ...(params.thinkingConfig.thinkingLevel
+                              ? { thinkingLevel: ThinkingLevel[params.thinkingConfig.thinkingLevel] }
+                              : {}),
+                      },
+                  }
+                : {}),
+        },
+    });
+
+    const candidate = response.candidates?.[0];
+    const parts = candidate?.content?.parts ?? [];
+    const finish = candidate?.finishReason ?? null;
+    const blocked = response.promptFeedback?.blockReason ?? null;
+    const refused = !!blocked || finish === FinishReason.SAFETY || finish === FinishReason.PROHIBITED_CONTENT || finish === FinishReason.BLOCKLIST;
+    const usage = response.usageMetadata;
+    const cached = usage?.cachedContentTokenCount ?? 0;
+    return {
+        text: parts.flatMap((p) => (p.text && !p.thought ? [p.text] : [])).join(""),
+        thinking: parts.flatMap((p) => (p.text && p.thought ? [p.text] : [])).join("\n"),
+        outcome: refused ? "rechazado" : finish === FinishReason.MAX_TOKENS ? "truncado" : "ok",
+        refusalDetail: blocked ? `bloqueado: ${blocked}` : refused ? `motivo: ${finish}` : null,
+        servedBy: null,
+        usage: {
+            promptTokens: Math.max(0, (usage?.promptTokenCount ?? 0) - cached),
+            completionTokens: (usage?.candidatesTokenCount ?? 0) + (usage?.thoughtsTokenCount ?? 0),
+            cacheCreationTokens: 0,
+            cacheReadTokens: cached,
+        },
+    };
+}
+
 export async function runLlm(input: LlmRunInput): Promise<LlmRunResult> {
+    const params = resolveGenerationParams(input.model, {
+        thinking: input.thinking ?? "off",
+        effort: input.effort ?? null,
+        temperature: input.temperature ?? null,
+        maxTokens: input.maxTokens,
+    });
     const base = {
         agentRole: input.agentRole,
         modelUsed: input.model,
-        temperature: input.temperature,
+        temperature: params.effective.temperature,
         maxTokens: input.maxTokens,
+        thinkingMode: params.effective.thinking,
+        effort: params.effective.effort,
+        notes: params.notes.length > 0 ? params.notes.join(" ") : null,
         systemPrompt: input.system,
         userPrompt: input.userPrompt,
         assessmentId: input.assessmentId ?? null,
         submissionId: input.submissionId ?? null,
+        routingPolicyId: input.routingPolicyId ?? null,
     };
     const start = Date.now();
 
-    let response: Anthropic.Message;
+    let response: ProviderResponse;
     try {
-        response = await getClient().messages.create({
-            model: input.model,
-            max_tokens: input.maxTokens,
-            temperature: input.temperature,
-            system: input.system,
-            messages: [{ role: "user", content: input.content }],
-        });
+        response = await callModel(input, params);
     } catch (e) {
         await writeTrace({
             ...base,
@@ -100,27 +349,48 @@ export async function runLlm(input: LlmRunInput): Promise<LlmRunResult> {
     }
 
     const executionTimeMs = Date.now() - start;
-    // Solo los bloques de texto: con razonamiento extendido la respuesta
-    // también trae bloques "thinking" antes del texto.
-    const text = response.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n");
-    const usage = {
-        promptTokens: response.usage.input_tokens,
-        completionTokens: response.usage.output_tokens,
-        cacheCreationTokens: response.usage.cache_creation_input_tokens ?? 0,
-        cacheReadTokens: response.usage.cache_read_input_tokens ?? 0,
-    };
-    const truncated = response.stop_reason === "max_tokens";
+    const { text, thinking, usage } = response;
+
+    let status: TraceStatus = "ok";
+    let errorMessage: string | null = null;
+    if (response.outcome === "rechazado") {
+        status = "rechazado";
+        errorMessage = `El modelo rechazó la solicitud${response.refusalDetail ? ` (${response.refusalDetail})` : ""}.`;
+    } else if (response.outcome === "truncado") {
+        status = "truncado";
+        errorMessage = `La respuesta se cortó al llegar al máximo de ${input.maxTokens} tokens.`;
+    }
+
+    // Si el modelo pedido declinó y respondió el de respaldo, el registro guarda
+    // el que realmente respondió (se cobra a su tarifa).
+    const servedBy = response.servedBy && response.servedBy !== input.model ? response.servedBy : null;
+    const notes = servedBy
+        ? [...params.notes, `${modelLabel(input.model)} declinó la solicitud; respondió ${modelLabel(servedBy)} (respaldo).`]
+        : params.notes;
 
     const traceId = await writeTrace({
         ...base,
         ...usage,
-        status: truncated ? "truncado" : "ok",
-        errorMessage: truncated ? `La respuesta se cortó al llegar al máximo de ${input.maxTokens} tokens.` : null,
+        modelUsed: servedBy ?? input.model,
+        notes: notes.length > 0 ? notes.join(" ") : null,
+        status,
+        errorMessage,
         rawResponse: text,
+        thinking: thinking || null,
         executionTimeMs,
     });
 
-    return { text, traceId, ...usage, executionTimeMs };
+    if (status === "rechazado") throw new Error(errorMessage ?? "El modelo rechazó la solicitud.");
+
+    return {
+        text,
+        thinking,
+        traceId,
+        modelUsed: servedBy ?? input.model,
+        ...usage,
+        executionTimeMs,
+        effective: params.effective,
+    };
 }
 
 /** La llamada respondió, pero la respuesta no sirve (JSON inválido, sin preguntas...). */

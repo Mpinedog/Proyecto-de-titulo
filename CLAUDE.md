@@ -1,9 +1,9 @@
 # sa/ — ExamAI (Next.js) — CLAUDE.md técnico
 
-> Este archivo es específico del repo de código. Para el contexto completo del Proyecto de Título (memoria, hitos, Carta Gantt, objetivos) ver `../CLAUDE.md` (en la raíz de `SA/`). Para el contrato exacto de prompts/JSON del motor de calificación ver `.claude/skills/grading-conventions/SKILL.md` (en este mismo repo) — Claude Code la carga sola al trabajar acá.
+> Este archivo es específico del repo de código. Para el contexto completo del Proyecto de Título (memoria, hitos, Carta Gantt, objetivos) ver `../CLAUDE.md` (en la raíz de `SA/`). Para el contrato exacto de prompts/JSON del motor de calificación ver `docs/grading-conventions-skill/SKILL.md` (en este mismo repo).
 
 ## Stack y comandos
-Next.js 16 (App Router) + React 19 + TypeScript + Tailwind CSS 4 + Prisma 6 + PostgreSQL + `@anthropic-ai/sdk` + recharts + xlsx.
+Next.js 16 (App Router) + React 19 + TypeScript + Tailwind CSS 4 + Prisma 6 + PostgreSQL + `@anthropic-ai/sdk` + `openai` + `@google/genai` + recharts + xlsx.
 
 ```bash
 npm run dev            # servidor de desarrollo
@@ -15,11 +15,17 @@ npm run lint / lint:fix
 
 ## `src/lib/` — responsabilidad de cada archivo
 - `auth.ts` — `getSession()`: lee la cookie `examai_session` y trae el user desde Prisma.
-- `session.ts` — parse/build de la cookie, formato `id:role:name` **sin firma ni hash** (ver "Seguridad" abajo).
+- `session.ts` — parse/build de la cookie, firmada con HMAC (`SESSION_SECRET`) desde el 26-sep-2026.
 - `prisma.ts` — cliente Prisma singleton.
 - `types.ts` — tipos de dominio `AppXxx` (`AppUser`, `AppCourse`, `AppSubmission`, etc.) para las vistas, **separados a mano** de los modelos de `schema.prisma` — no hay generación automática, así que si agregás un campo al schema hay que reflejarlo acá también.
 - `grading.ts` — `percentageToGrade`: escala chilena 1.0–7.0, lineal por tramos alrededor del % de aprobación (default 60%). Único lugar donde debe vivir esta fórmula en TypeScript.
-- `grader.ts` — el grader vigente (Anthropic SDK directo). **Contrato completo en `.claude/skills/grading-conventions/SKILL.md`.**
+- `gradingService.ts` — servicio único de corrección (preparar → Router → Grader → guardar); lo usan `/api/evaluations/[id]/grade` y el benchmark (P2).
+- `router.ts` — Agente Router: elige el agente corrector según la asignatura de la evaluación y la tabla de ruteo (`RoutingPolicy`). Código, sin LLM.
+- `routingPolicies.ts` — políticas por defecto de la tabla de ruteo (Álgebra Lineal, Cálculo, EDO, General) y sus guías de corrección; se crean solas en la base.
+- `models.ts` — catálogo único de modelos de Anthropic, OpenAI y Google (ids, precios, parámetros que acepta cada uno) y `resolveGenerationParams()`. Ningún otro archivo escribe ids de modelo a mano.
+- `grader.ts` — Agente Grader (Anthropic SDK directo). **Contrato completo en `docs/grading-conventions-skill/SKILL.md`.**
+- `pautaStructure.ts` — Agente de pauta: lee la pauta, propone las preguntas con su puntaje y clasifica la asignatura.
+- `llmRun.ts` — toda llamada a un LLM pasa por acá y queda en el registro de ejecuciones (`EvaluationTrace`), también si falla. Despacha al proveedor del modelo (Anthropic, OpenAI con la API Responses, Google Gemini) y normaliza la respuesta.
 - `correctionLimit.ts` — límites de uso de IA por profesor (`correctionLimit`, `maxTokensPerCorrection` en `User`).
 - `dashboard-data.ts` — parsers/formatters puros para las vistas de dashboard (`parseScore`, `parsePercentage`, `parseAnswers`, etc.) — sin lógica de negocio, solo mapeo de datos ya calculados.
 - `excelExport.ts` — exportación de resultados a `.xlsx`.
@@ -31,22 +37,22 @@ npm run lint / lint:fix
 - Cualquier respuesta de un LLM que deba ser JSON se parsea tolerando que venga envuelta en ```` ```json ... ``` ```` (ver patrón en `grader.ts` / skill de grading) — nunca hacer `JSON.parse` directo sobre la respuesta cruda sin ese fallback.
 
 ## Seguridad — deuda técnica a marcar en la memoria si corresponde
-`auth.ts`/`session.ts` usan una cookie sin firmar y el modelo `User` tiene password default `"demo1234"`. Sirve para desarrollo/demo; si en la memoria se describe la plataforma como lista para uso real, esto debería quedar explícito como trabajo pendiente (o resolverse antes de esa afirmación).
+La cookie de sesión ya va firmada (26-sep-2026), pero el modelo `User` tiene password default `"demo1234"` sin hashing. Sirve para desarrollo/demo; si en la memoria se describe la plataforma como lista para uso real, esto debería quedar explícito como trabajo pendiente (o resolverse antes de esa afirmación).
 
 ## Qué falta implementar (resumen — detalle y justificación en la memoria del proyecto de título)
-- Agente Solver independiente (hoy el grader compara directo contra `referenceAnswer` de la rúbrica).
-- Agente Router real con selección dinámica de modelo por pregunta (hoy solo hay detección de tipo de examen completo por keywords).
-- Confirmar si `EvaluationTrace` ya se está escribiendo desde el código o sigue siendo solo diseño.
+- Benchmark (P2): correr los modelos contra notas de ayudantes por asignatura y llenar la tabla de ruteo con el que mejor rinde (hoy todas las políticas usan Sonnet 4.6, `source: "default"`). El Router por asignatura ya está (27-sep-2026) y enruta por evaluación, no por pregunta.
+- Solver: redefinido como Agente de pauta (`pautaStructure.ts`); RAG, como trabajo futuro — ambos cambios de alcance pendientes de acordar con el profesor guía.
+- `EvaluationTrace` sí se escribe desde el 26-sep-2026 (registro de ejecuciones, `llmRun.ts`).
 
-## Al construir el Solver o el Router
-Seguí el mismo contrato de prompts/JSON que ya usa `grader.ts` (documentado en `.claude/skills/grading-conventions/SKILL.md`) salvo que haya una razón explícita para divergir — y si divergís, actualizá esa skill para que quede documentado el nuevo contrato.
+## Al construir un agente nuevo
+Seguí el mismo contrato de prompts/JSON que ya usa `grader.ts` (documentado en `docs/grading-conventions-skill/SKILL.md`) y pasá toda llamada al LLM por `runLlm()` (`llmRun.ts`) con un modelo del catálogo (`models.ts`), salvo que haya una razón explícita para divergir — y si divergís, actualizá esa skill para que quede documentado el nuevo contrato.
 
 ## Cómo probar el flujo end-to-end con datos reales
 
 `../pruebas/Pruebas algebra lineal/` (un nivel arriba de este repo, en `SA/pruebas/`) tiene un caso real listo para usar:
 
 - `Prueba1.pdf` — enunciado escaneado (imagen).
-- `prueba1_pauta (3).pdf` — pauta oficial **con texto extraíble**: de acá sale el `name`/`description`/`referenceAnswer`/`maxScore` de cada `RubricCriteria` para armar un `Assessment` de prueba (curso: Álgebra Lineal → `detectExamType` debería clasificarlo como `"math"`).
+- `prueba1_pauta (3).pdf` — pauta oficial **con texto extraíble**: de acá sale el `name`/`description`/`referenceAnswer`/`maxScore` de cada `RubricCriteria` para armar un `Assessment` de prueba (al subir la pauta, el Agente de pauta debería clasificar la asignatura como `algebra_lineal`).
 - 8 `CamScanner *.pdf` — un examen completo por alumno (imagen, sin texto embebido — Claude los lee nativo como PDF; no hay OCR). Cada uno trae nombre y RUT del alumno a mano en el encabezado — **⚠️ no hay autorización para usar estos nombres (confirmado en reunión 21-ago-2026). No usar estos 8 archivos tal cual: anonimizarlos primero (tapar el encabezado) o esperar el set anonimizado que Raimundo va a mandar por Slack (dos cursos distintos). No subir a repos públicos ni pegar en documentación compartida.**
 
 Flujo sugerido para la primera prueba end-to-end (Ingesta → Router → Grader):

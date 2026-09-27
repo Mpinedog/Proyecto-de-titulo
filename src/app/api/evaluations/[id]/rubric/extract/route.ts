@@ -4,6 +4,7 @@ import { getSession } from "@/lib/auth";
 import { loadStudentInput } from "@/lib/studentImage";
 import { extractRubricStructureFromPauta } from "@/lib/pautaStructure";
 import { pautaFolder, saveUpload } from "@/lib/storage";
+import { getRoutingPolicies } from "@/lib/routingPolicies";
 
 // 30-ago-2026: corrección holística — este endpoint solo sube/reemplaza el
 // archivo de la pauta y lo deja como `rubricFileUrl` de la evaluación — la
@@ -68,7 +69,25 @@ export async function POST(
         let structureWarning: string | null = null;
         try {
             const pautaInput = await loadStudentInput(rubricFileUrl);
-            const extracted = await extractRubricStructureFromPauta(pautaInput, id);
+            const policies = await getRoutingPolicies();
+            const structure = await extractRubricStructureFromPauta(
+                pautaInput,
+                id,
+                policies.map((p) => ({ subject: p.subject, label: p.label })),
+            );
+            const extracted = structure.criteria;
+            // 27-sep-2026: asignatura propuesta por el Agente de pauta. No pisa
+            // una que el profesor haya fijado a mano.
+            if (structure.subject && assessment.subjectCategorySource !== "profesor") {
+                await prisma.assessment.update({
+                    where: { id },
+                    data: {
+                        subjectCategory: structure.subject,
+                        subjectCategorySource: "ia",
+                        subjectCategoryReason: structure.subjectReason,
+                    },
+                });
+            }
             // El puntaje máximo de la evaluación se deriva de la pauta: suma de
             // los puntajes de cada pregunta extraída. Ya no se pide a mano al
             // crear la evaluación (ver dashboard/.../evaluaciones/nueva).

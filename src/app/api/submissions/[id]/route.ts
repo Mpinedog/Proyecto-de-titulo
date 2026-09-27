@@ -35,7 +35,11 @@ export async function GET(
                         // de un GradingDetail, se leen de la última versión y
                         // del trace que cuelga directo de Grading. Ver
                         // "prompt usado para corregir" en la consola de auditoría.
-                        versions: { orderBy: { versionNumber: "desc" }, take: 1 },
+                        versions: {
+                            orderBy: { versionNumber: "desc" },
+                            take: 1,
+                            include: { routingPolicy: { select: { label: true } } },
+                        },
                         traces: { orderBy: { createdAt: "desc" }, take: 10 },
                         auditedBy: { select: { id: true, name: true } },
                     },

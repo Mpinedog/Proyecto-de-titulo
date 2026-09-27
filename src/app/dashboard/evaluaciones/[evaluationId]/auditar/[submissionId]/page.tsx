@@ -5,6 +5,7 @@ import Image from "next/image";
 import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, CheckCircle, Download, FileText, Upload, Brain, Save } from "lucide-react";
 import { Card } from "@/components/common";
 import { percentageToGrade } from "@/lib/grading";
+import { effortLabel, modelLabel, thinkingLabel } from "@/lib/models";
 
 type RubricCriteria = { id: string; name: string; maxScore: string | number; description: string | null };
 type GradingDetail = {
@@ -18,7 +19,10 @@ type GradingDetail = {
 type EvaluationTraceItem = {
     id: string;
     agentRole: string;
+    gradingVersionId: string | null;
     chainOfThought: string | null;
+    thinking: string | null;
+    notes: string | null;
     modelUsed: string;
     createdAt: string;
 };
@@ -29,7 +33,12 @@ type GradingVersionItem = {
     systemPrompt: string | null;
     renderedUserPrompt: string | null;
     pautaFileUrlUsed: string | null;
+    // Versiones anteriores al Router por asignatura (27-sep-2026).
     examType: string | null;
+    subjectCategory: string | null;
+    thinkingMode: string | null;
+    effort: string | null;
+    routingPolicy: { label: string } | null;
     temperature: number | null;
     createdAt: string;
 };
@@ -137,6 +146,7 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
 
     // UI state
     const [showCot, setShowCot] = useState(false);
+    const [showRoute, setShowRoute] = useState(false);
     const [showPromptUsed, setShowPromptUsed] = useState(false);
 
     // Prompt editable antes de (re)corregir — se guarda a nivel de evaluación
@@ -296,6 +306,9 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
     const confColor = (grading?.confidenceScore ?? 0) >= 0.8 ? "text-success" : "text-warning";
     const graderTrace = grading?.traces.find((t) => t.agentRole === "Grader");
     const latestVersion = grading?.versions[0];
+    // 27-sep-2026: ruta del Router con que se corrigió la versión vigente.
+    const routerTrace = grading?.traces.find((t) => t.agentRole === "Router" && t.gradingVersionId === latestVersion?.id);
+    const routeSubject = latestVersion?.routingPolicy?.label ?? latestVersion?.subjectCategory ?? null;
     const pautaChanged = !!latestVersion?.pautaFileUrlUsed && latestVersion.pautaFileUrlUsed !== submission.assessment.rubricFileUrl;
 
     return (
@@ -447,8 +460,11 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
                                 latestVersion ? (
                                     <div className="mt-2">
                                         <div className="d-flex gap-3 flex-wrap mb-2 small text-secondary">
-                                            <span>Modelo: <strong>{latestVersion.modelUsed}</strong></span>
-                                            {latestVersion.examType && <span>Tipo: <strong>{latestVersion.examType}</strong></span>}
+                                            {routeSubject && <span>Asignatura: <strong>{routeSubject}</strong></span>}
+                                            <span>Modelo: <strong>{modelLabel(latestVersion.modelUsed)}</strong></span>
+                                            {latestVersion.thinkingMode && <span>Razonamiento: <strong>{thinkingLabel(latestVersion.thinkingMode)}</strong></span>}
+                                            {latestVersion.effort && <span>Esfuerzo: <strong>{effortLabel(latestVersion.effort)}</strong></span>}
+                                            {latestVersion.examType && <span>Tipo (Router anterior): <strong>{latestVersion.examType}</strong></span>}
                                             {latestVersion.temperature != null && <span>Temp: <strong>{latestVersion.temperature}</strong></span>}
                                         </div>
                                         {latestVersion.pautaFileUrlUsed && (
@@ -485,6 +501,42 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
                                 </span>
                             </div>
                         </div>
+
+                        {/* 27-sep-2026: qué agente corrigió (ruta del Router) y por qué. */}
+                        {grading && latestVersion && (
+                            <div className="small text-secondary mb-3">
+                                <div>
+                                    {/* Toda versión desde el P1 tiene asignatura (aunque sea General);
+                                        sin ella, la corrigió el Router anterior. */}
+                                    Ruta: <strong>{routeSubject ?? `Router anterior, por palabras clave${latestVersion.examType ? ` (tipo ${latestVersion.examType})` : ""}`}</strong>
+                                    {" → "}<strong>{modelLabel(latestVersion.modelUsed)}</strong>
+                                    {latestVersion.thinkingMode && <>, {thinkingLabel(latestVersion.thinkingMode)}</>}
+                                    {latestVersion.effort && <> (esfuerzo {effortLabel(latestVersion.effort)})</>}
+                                </div>
+                                {(routerTrace?.chainOfThought || graderTrace?.thinking || graderTrace?.notes) && (
+                                    <button
+                                        type="button"
+                                        className="btn btn-link btn-sm text-decoration-none p-0 d-flex align-items-center gap-1 text-secondary small"
+                                        onClick={() => setShowRoute((v) => !v)}
+                                    >
+                                        {showRoute ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                                        {showRoute ? "Ocultar detalle de la ruta" : "Ver por qué esta ruta"}
+                                    </button>
+                                )}
+                                {showRoute && (
+                                    <div className="bg-light rounded-2 p-2 mt-1">
+                                        {routerTrace?.chainOfThought && <p className="mb-1">Router: {routerTrace.chainOfThought}</p>}
+                                        {graderTrace?.notes && <p className="mb-1">Nota: {graderTrace.notes}</p>}
+                                        {graderTrace?.thinking && (
+                                            <>
+                                                <div className="fw-medium mt-2 mb-1">Razonamiento extendido (resumen)</div>
+                                                <pre className="mb-0 text-secondary" style={{ fontSize: "0.7rem", whiteSpace: "pre-wrap", fontFamily: "inherit" }}>{graderTrace.thinking}</pre>
+                                            </>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        )}
 
                         {!grading ? (
                             <p className="text-secondary small">Esta entrega no tiene calificación IA aún — usa &quot;Corregir con IA&quot; arriba.</p>

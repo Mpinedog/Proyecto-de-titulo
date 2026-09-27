@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAssessmentAccess } from "@/lib/authz";
 import { deleteUploadFolders, pautaFolder, submissionsFolder } from "@/lib/storage";
+import { getModel } from "@/lib/models";
+import { getRoutingPolicies } from "@/lib/routingPolicies";
 
 export async function GET(
     _request: NextRequest,
@@ -68,13 +70,42 @@ export async function PUT(
         // acá solo se permite quitarla. Antes aceptaba cualquier ruta del
         // cliente como archivo de pauta.
         if (body?.rubricFileUrl === null) data.rubricFileUrl = null;
-        // AI config fields
-        if (body?.aiExamType !== undefined) data.aiExamType = body.aiExamType || null;
-        if (body?.aiTemperature !== undefined) data.aiTemperature = body.aiTemperature != null ? Number(body.aiTemperature) : null;
+
+        // Config IA. 27-sep-2026: el modelo y la temperatura son opcionales —
+        // null = lo que diga la tabla de ruteo para la asignatura.
+        if (body?.aiModel !== undefined) {
+            const aiModel = body.aiModel ? String(body.aiModel) : null;
+            if (aiModel && !getModel(aiModel)) {
+                return NextResponse.json({ success: false, error: `Modelo no reconocido: ${aiModel}` }, { status: 400 });
+            }
+            data.aiModel = aiModel;
+        }
+        if (body?.aiTemperature !== undefined) {
+            const temperature = body.aiTemperature != null ? Number(body.aiTemperature) : null;
+            if (temperature != null && !(temperature >= 0 && temperature <= 1)) {
+                return NextResponse.json({ success: false, error: "La temperatura debe estar entre 0 y 1" }, { status: 400 });
+            }
+            data.aiTemperature = temperature;
+        }
         if (body?.aiPassingPct !== undefined) data.aiPassingPct = body.aiPassingPct != null ? Number(body.aiPassingPct) : null;
         if (body?.aiSystemPrompt !== undefined) data.aiSystemPrompt = body.aiSystemPrompt || null;
         if (body?.aiExtraContext !== undefined) data.aiExtraContext = body.aiExtraContext || null;
-        if (body?.aiModel !== undefined) data.aiModel = body.aiModel || null;
+
+        // 27-sep-2026: asignatura (decide la ruta del Router). Si la fija el
+        // profesor, ya no la cambia el Agente de pauta al volver a subir la
+        // pauta; null la deja sin asignar (se detecta con la próxima pauta).
+        if (body?.subjectCategory !== undefined) {
+            const subject = body.subjectCategory ? String(body.subjectCategory) : null;
+            if (subject) {
+                const policies = await getRoutingPolicies();
+                if (!policies.some((p) => p.subject === subject)) {
+                    return NextResponse.json({ success: false, error: `Asignatura no reconocida: ${subject}` }, { status: 400 });
+                }
+            }
+            data.subjectCategory = subject;
+            data.subjectCategorySource = subject ? "profesor" : null;
+            data.subjectCategoryReason = null;
+        }
 
         const updated = await prisma.assessment.update({ where: { id }, data });
         return NextResponse.json({ success: true, evaluation: updated });

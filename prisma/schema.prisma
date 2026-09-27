@@ -86,12 +86,20 @@ model Assessment {
   dueDate          DateTime?        @map("due_date")
   rubricFileUrl    String?          @map("rubric_file_url")
   // AI grading configuration
-  aiExamType       String?          @map("ai_exam_type")
   aiTemperature    Float?           @map("ai_temperature")
   aiPassingPct     Float?           @map("ai_passing_pct")
   aiSystemPrompt   String?          @map("ai_system_prompt")
   aiExtraContext   String?          @map("ai_extra_context")
   aiModel          String?          @map("ai_model")
+  // 27-sep-2026: asignatura de la evaluación, que decide la ruta del Router
+  // (RoutingPolicy.subject). La propone el Agente de pauta al leer la pauta
+  // ("ia") y el profesor la puede fijar ("profesor"); una fijada por el
+  // profesor no se sobrescribe al volver a subir la pauta. Reemplaza al
+  // antiguo aiExamType (matemática/humanidades/general por keywords).
+  subjectCategory       String?     @map("subject_category")
+  subjectCategorySource String?     @map("subject_category_source")
+  subjectCategoryReason String?     @map("subject_category_reason")
+  routingPolicy    RoutingPolicy?   @relation(fields: [subjectCategory], references: [subject], onDelete: SetNull, onUpdate: Cascade)
   course           Course           @relation(fields: [courseId], references: [id], onDelete: Cascade)
   rubricCriteria   RubricCriteria[]
   submissions      Submission[]
@@ -195,6 +203,12 @@ model GradingVersion {
   auditedGrade       Decimal?               @map("audited_grade")
   auditedStatus      String?                @map("audited_status")
   auditedById        String?                @map("audited_by_id")
+  // 27-sep-2026: ruta del Router con que se corrigió esta versión.
+  subjectCategory    String?                @map("subject_category")
+  routingPolicyId    String?                @map("routing_policy_id")
+  thinkingMode       String?                @map("thinking_mode")
+  effort             String?
+  routingPolicy      RoutingPolicy?         @relation(fields: [routingPolicyId], references: [id], onDelete: SetNull)
   temperature      Float?
   examType         String?                @map("exam_type")
   extraContext     String?                @map("extra_context")
@@ -231,6 +245,30 @@ model GradingVersionDetail {
 
   @@index([versionId])
   @@map("grading_version_details")
+}
+
+// 27-sep-2026: tabla de ruteo del Router por asignatura. Una fila por
+// asignatura (subject) con el agente corrector que le corresponde: modelo,
+// razonamiento extendido, esfuerzo, temperatura y guía de corrección. Las
+// filas por defecto se crean solas (src/lib/routingPolicies.ts) y después se
+// ajustan con los resultados del benchmark (source = "benchmark").
+model RoutingPolicy {
+  id          String            @id @default(uuid())
+  subject     String            @unique
+  label       String
+  model       String
+  thinking    String            @default("off")
+  effort      String?
+  temperature Float?
+  guidance    String
+  source      String            @default("default")
+  notes       String?
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+  assessments Assessment[]
+  versions    GradingVersion[]
+  traces      EvaluationTrace[]
+
+  @@map("routing_policies")
 }
 
 // ─── Módulo 4: Biblioteca de Rúbricas ────────────────────────────────────────
@@ -288,12 +326,19 @@ model EvaluationTrace {
   modelUsed           String          @map("model_used")
   status              String          @default("ok")
   errorMessage        String?         @map("error_message")
+  // Parámetros pedidos que el modelo no acepta y se omitieron (ver src/lib/models.ts).
+  notes               String?
   temperature         Float?
   maxTokens           Int?            @map("max_tokens")
+  thinkingMode        String?         @map("thinking_mode")
+  effort              String?
+  routingPolicyId     String?         @map("routing_policy_id")
   systemPrompt        String?         @map("system_prompt")
   userPrompt          String?         @map("user_prompt")
   rawResponse         String?         @map("raw_response")
   chainOfThought      String?         @map("chain_of_thought")
+  // Resumen del razonamiento extendido, si el modelo razonó y lo devolvió.
+  thinking            String?
   promptTokens        Int             @default(0) @map("prompt_tokens")
   completionTokens    Int             @default(0) @map("completion_tokens")
   cacheCreationTokens Int             @default(0) @map("cache_creation_tokens")
@@ -304,6 +349,7 @@ model EvaluationTrace {
   submission          Submission?     @relation(fields: [submissionId], references: [id], onDelete: SetNull)
   assessment          Assessment?     @relation(fields: [assessmentId], references: [id], onDelete: SetNull)
   professor           User?           @relation("TraceProfessor", fields: [professorId], references: [id], onDelete: SetNull)
+  routingPolicy       RoutingPolicy?  @relation(fields: [routingPolicyId], references: [id], onDelete: SetNull)
   gradingVersion      GradingVersion? @relation(fields: [gradingVersionId], references: [id], onDelete: SetNull)
 
   @@index([gradingId])

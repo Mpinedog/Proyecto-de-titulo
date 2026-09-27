@@ -6,6 +6,7 @@ import { ArrowLeft, Brain, Check, Eye, History, Pencil, RefreshCw, Save, Trash2,
 import { Card, Button, Modal, PageHeader, StatCard } from "@/components/common";
 import { percentageToGrade } from "@/lib/grading";
 import { exportEvaluationExcel } from "@/lib/excelExport";
+import { effortLabel, getModel, modelBadgeClass, modelLabel, modelsByProvider, thinkingLabel, type Provider } from "@/lib/models";
 import { AnalyticsTab } from "./AnalyticsTab";
 
 // 28-ago-2026: sin OCR, "¿se puede calificar?" ahora depende de si el
@@ -75,7 +76,12 @@ type GradingVersion = {
     modelUsed: string;
     systemPrompt: string | null;
     temperature: number | null;
+    // Versiones anteriores al Router por asignatura (27-sep-2026).
     examType: string | null;
+    subjectCategory: string | null;
+    thinkingMode: string | null;
+    effort: string | null;
+    routingPolicy: { label: string } | null;
     totalScore: number;
     grade: number | null;
     generalFeedback: string;
@@ -87,8 +93,22 @@ type GradingVersion = {
     auditedTotalScore: number | string | null;
     auditedGrade: number | string | null;
     auditedStatus: string | null;
-    traces: { chainOfThought: string | null }[];
+    traces: { agentRole: string; chainOfThought: string | null; thinking: string | null; notes: string | null }[];
     details: GradingVersionDetail[];
+};
+
+// Fila de la tabla de ruteo (GET /api/routing-policies).
+type RoutingPolicyView = {
+    id: string;
+    subject: string;
+    label: string;
+    model: string;
+    modelLabel: string;
+    thinking: string;
+    effort: string | null;
+    temperature: number | null;
+    guidance: string;
+    source: string;
 };
 
 type Submission = {
@@ -106,7 +126,9 @@ type Assessment = {
     description: string | null;
     maxTotalScore: string | number;
     rubricFileUrl: string | null;
-    aiExamType: string | null;
+    subjectCategory: string | null;
+    subjectCategorySource: string | null;
+    subjectCategoryReason: string | null;
     aiTemperature: number | null;
     aiPassingPct: number | null;
     aiSystemPrompt: string | null;
@@ -172,13 +194,19 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     const [gradeAllProgress, setGradeAllProgress] = useState<{ done: number; total: number } | null>(null);
     const rubricInputRef = useRef<HTMLInputElement>(null);
 
-    // AI config state
-    const [aiExamType, setAiExamType] = useState<string>("auto");
-    const [aiTemperature, setAiTemperature] = useState<number>(0.2);
+    // AI config state. 27-sep-2026: el modelo y la temperatura vacíos ("" /
+    // useSubjectTemperature) significan "según la asignatura" (tabla de ruteo).
+    const [policies, setPolicies] = useState<RoutingPolicyView[]>([]);
+    // Qué proveedores tienen clave API configurada en el servidor (solo sí/no).
+    const [providerKeys, setProviderKeys] = useState<Partial<Record<Provider, boolean>>>({});
+    const [subjectCategory, setSubjectCategory] = useState<string>("");
+    const [showGuidance, setShowGuidance] = useState(false);
+    const [useSubjectTemperature, setUseSubjectTemperature] = useState(true);
+    const [aiTemperature, setAiTemperature] = useState<number>(0.1);
     const [aiPassingPct, setAiPassingPct] = useState<number>(60);
     const [aiSystemPrompt, setAiSystemPrompt] = useState<string>("");
     const [aiExtraContext, setAiExtraContext] = useState<string>("");
-    const [aiModel, setAiModel] = useState<string>("claude-sonnet-4-6");
+    const [aiModel, setAiModel] = useState<string>("");
     const [isSavingConfig, setIsSavingConfig] = useState(false);
     const [gradingRows, setGradingRows] = useState<Record<string, boolean>>({});
 
@@ -214,12 +242,18 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
 
     const loadData = useCallback(async () => {
         setLoading(true);
-        const [evalRes, subRes] = await Promise.all([
+        const [evalRes, subRes, policiesRes] = await Promise.all([
             fetch(`/api/evaluations/${evaluationId}`),
             fetch(`/api/records?assessmentId=${evaluationId}`),
+            fetch("/api/routing-policies"),
         ]);
         const evalData = await evalRes.json() as { success: boolean; evaluation: Assessment };
         const subData = await subRes.json() as { success: boolean; submissions?: Submission[]; records?: Submission[] };
+        const policiesData = await policiesRes.json().catch(() => null) as { success: boolean; policies?: RoutingPolicyView[]; providerKeys?: Partial<Record<Provider, boolean>> } | null;
+        if (policiesData?.success) {
+            setPolicies(policiesData.policies ?? []);
+            setProviderKeys(policiesData.providerKeys ?? {});
+        }
 
         if (evalData.success) {
             const ev = evalData.evaluation;
@@ -233,12 +267,14 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                     referenceAnswer: c.referenceAnswer ?? "",
                 })),
             );
-            setAiExamType(ev.aiExamType ?? "auto");
-            setAiTemperature(ev.aiTemperature ?? 0.2);
+            setSubjectCategory(ev.subjectCategory ?? "");
+            setUseSubjectTemperature(ev.aiTemperature == null);
+            if (ev.aiTemperature != null) setAiTemperature(ev.aiTemperature);
             setAiPassingPct(ev.aiPassingPct ?? 60);
             setAiSystemPrompt(ev.aiSystemPrompt ?? "");
             setAiExtraContext(ev.aiExtraContext ?? "");
-            setAiModel(ev.aiModel ?? "claude-sonnet-4-6");
+            // Ids antiguos (p. ej. el snapshot con fecha de Haiku) se muestran con su id del catálogo.
+            setAiModel(ev.aiModel ? (getModel(ev.aiModel)?.id ?? ev.aiModel) : "");
         }
         if (subData.success) {
             setSubmissions(subData.submissions ?? subData.records ?? []);
@@ -308,8 +344,20 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
         const data = await res.json() as { success: boolean; rubricFileUrl?: string; evaluation?: Assessment; structureWarning?: string | null; error?: string };
         if (!data.success) { setPautaWarning(data.error ?? "Error al subir la pauta."); setUploadingRubric(false); return; }
         if (data.evaluation) {
-            setAssessment((prev) => prev ? { ...prev, rubricFileUrl: data.evaluation!.rubricFileUrl, rubricCriteria: data.evaluation!.rubricCriteria } : prev);
-            setCriteriaList(data.evaluation.rubricCriteria.map((c) => ({ tempId: c.id, name: c.name, maxScore: num(c.maxScore), description: c.description ?? "", referenceAnswer: c.referenceAnswer ?? "" })));
+            // 27-sep-2026: al leer la pauta, el Agente de pauta también propone
+            // la asignatura (y recalcula el puntaje máximo).
+            const ev = data.evaluation;
+            setAssessment((prev) => prev ? {
+                ...prev,
+                rubricFileUrl: ev.rubricFileUrl,
+                rubricCriteria: ev.rubricCriteria,
+                maxTotalScore: ev.maxTotalScore,
+                subjectCategory: ev.subjectCategory,
+                subjectCategorySource: ev.subjectCategorySource,
+                subjectCategoryReason: ev.subjectCategoryReason,
+            } : prev);
+            setSubjectCategory(ev.subjectCategory ?? "");
+            setCriteriaList(ev.rubricCriteria.map((c) => ({ tempId: c.id, name: c.name, maxScore: num(c.maxScore), description: c.description ?? "", referenceAnswer: c.referenceAnswer ?? "" })));
         } else if (data.rubricFileUrl) {
             setAssessment((prev) => prev ? { ...prev, rubricFileUrl: data.rubricFileUrl! } : prev);
         }
@@ -324,24 +372,30 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
                 title: assessment?.title ?? "",
-                aiExamType: aiExamType === "auto" ? null : aiExamType,
-                aiTemperature,
+                aiTemperature: useSubjectTemperature ? null : aiTemperature,
                 aiPassingPct,
                 aiSystemPrompt: aiSystemPrompt.trim() || null,
                 aiExtraContext: aiExtraContext.trim() || null,
                 aiModel: aiModel || null,
+                // Solo si el profesor la cambió: guardarla la deja como "fijada
+                // por el profesor" y el Agente de pauta ya no la reemplaza.
+                ...(subjectCategory !== (assessment?.subjectCategory ?? "") ? { subjectCategory: subjectCategory || null } : {}),
             }),
         });
-        const data = await res.json() as { success: boolean; error?: string };
+        const data = await res.json() as { success: boolean; error?: string; evaluation?: Partial<Assessment> };
         if (!data.success) alert(data.error ?? "Error al guardar configuración.");
         else {
-            setAssessment((prev) => prev ? {
+            const ev = data.evaluation;
+            setAssessment((prev) => prev && ev ? {
                 ...prev,
-                aiExamType: aiExamType === "auto" ? null : aiExamType,
-                aiTemperature, aiPassingPct,
-                aiSystemPrompt: aiSystemPrompt.trim() || null,
-                aiExtraContext: aiExtraContext.trim() || null,
-                aiModel: aiModel || null,
+                aiTemperature: ev.aiTemperature ?? null,
+                aiPassingPct: ev.aiPassingPct ?? null,
+                aiSystemPrompt: ev.aiSystemPrompt ?? null,
+                aiExtraContext: ev.aiExtraContext ?? null,
+                aiModel: ev.aiModel ?? null,
+                subjectCategory: ev.subjectCategory ?? null,
+                subjectCategorySource: ev.subjectCategorySource ?? null,
+                subjectCategoryReason: ev.subjectCategoryReason ?? null,
             } : prev);
             alert("Configuración guardada.");
         }
@@ -630,6 +684,20 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     // para mostrar/editar entregas calificadas antes de este cambio).
     const hasRubric = !!assessment.rubricFileUrl;
     const colSpanTotal = criteria.length + 4;
+
+    // 27-sep-2026: vista previa de la ruta del Agente Router con lo que está
+    // elegido en Config IA (misma regla que src/lib/router.ts: sin asignatura
+    // se usa la política "general"; el modelo y la temperatura fijados en la
+    // evaluación ganan sobre la tabla).
+    const routePolicy = policies.find((p) => p.subject === (subjectCategory || "general"))
+        ?? policies.find((p) => p.subject === "general")
+        ?? null;
+    const routeModel = aiModel || routePolicy?.model || "";
+    const routeThinking = routePolicy?.thinking === "adaptive";
+    const routeTemperature = useSubjectTemperature ? (routePolicy?.temperature ?? null) : aiTemperature;
+    const routeModelInfo = getModel(routeModel);
+    const temperatureOmitted = routeThinking || (!!routeModelInfo && !routeModelInfo.supportsTemperature);
+    const subjectChanged = subjectCategory !== (assessment.subjectCategory ?? "");
 
     return (
         <div className="container-fluid px-0">
@@ -1117,54 +1185,130 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                     {/* Model & grading parameters */}
                     <div className="col-12 col-lg-5">
                         <Card className="border-0">
-                            <h2 className="h5 fw-semibold mb-3 d-flex align-items-center gap-2"><Brain size={18} /> Modelo y parámetros</h2>
+                            <h2 className="h5 fw-semibold mb-3 d-flex align-items-center gap-2"><Brain size={18} /> Agente corrector</h2>
+
+                            {/* 27-sep-2026: la asignatura decide la ruta del Agente Router
+                                (reemplaza al "Tipo de examen" por palabras clave). */}
+                            <div className="mb-3">
+                                <label htmlFor="ai-subject" className="form-label small fw-medium">Asignatura</label>
+                                <select id="ai-subject" className="form-select" value={subjectCategory} onChange={(e) => setSubjectCategory(e.target.value)}>
+                                    <option value="">Sin asignar (se usa la guía General)</option>
+                                    {policies.map((p) => (
+                                        <option key={p.subject} value={p.subject}>{p.label}</option>
+                                    ))}
+                                </select>
+                                <div className="form-text">
+                                    {subjectChanged
+                                        ? "Al guardar, la asignatura queda fijada por ti: volver a subir la pauta no la cambia."
+                                        : assessment.subjectCategorySource === "profesor"
+                                          ? "Fijada por ti. Volver a subir la pauta no la cambia."
+                                          : assessment.subjectCategorySource === "ia"
+                                            ? `Detectada por la IA al leer la pauta${assessment.subjectCategoryReason ? `: ${assessment.subjectCategoryReason}` : "."}`
+                                            : "Se detecta sola al subir la pauta. Decide qué agente corrige: modelo y guía de corrección."}
+                                </div>
+                            </div>
+
+                            {routePolicy && (
+                                <div className="border rounded-3 p-3 mb-3 bg-light small">
+                                    <div className="fw-medium mb-2">Ruta del Router para esta evaluación</div>
+                                    <ul className="list-unstyled mb-2 d-flex flex-column gap-1">
+                                        <li>Guía de corrección: <strong>{routePolicy.label}</strong></li>
+                                        <li>
+                                            Modelo: <strong>{modelLabel(routeModel)}</strong>{" "}
+                                            <span className="text-secondary">{aiModel ? "(fijado en esta evaluación)" : "(según la asignatura)"}</span>
+                                        </li>
+                                        <li>
+                                            Razonamiento: <strong>{thinkingLabel(routePolicy.thinking)}</strong>
+                                            {routePolicy.effort && <> · esfuerzo <strong>{effortLabel(routePolicy.effort)}</strong></>}
+                                        </li>
+                                        <li>
+                                            Temperatura:{" "}
+                                            {temperatureOmitted
+                                                ? <span className="text-secondary">no se envía ({routeThinking
+                                                    ? "con razonamiento extendido"
+                                                    : routeModelInfo?.provider === "google"
+                                                      ? "Google recomienda no cambiarla en Gemini 3"
+                                                      : `${modelLabel(routeModel)} no la acepta`})</span>
+                                                : <strong>{routeTemperature ?? "la del modelo"}</strong>}
+                                        </li>
+                                    </ul>
+                                    <div className="text-secondary">
+                                        {routePolicy.source === "benchmark"
+                                            ? "Configuración ajustada con el benchmark contra notas de ayudantes."
+                                            : "Configuración inicial: se ajustará con el benchmark contra notas de ayudantes."}
+                                    </div>
+                                    <button
+                                        type="button"
+                                        className="btn btn-link btn-sm text-decoration-none p-0 mt-2"
+                                        onClick={() => setShowGuidance((v) => !v)}
+                                    >
+                                        {showGuidance ? "Ocultar" : "Ver"} la guía de corrección
+                                    </button>
+                                    {showGuidance && (
+                                        <pre className="mt-2 mb-0 text-secondary" style={{ whiteSpace: "pre-wrap", fontFamily: "inherit", fontSize: "0.75rem" }}>{routePolicy.guidance}</pre>
+                                    )}
+                                </div>
+                            )}
 
                             <div className="mb-3">
                                 <label htmlFor="ai-model" className="form-label small fw-medium">Modelo</label>
                                 <select id="ai-model" className="form-select" value={aiModel} onChange={(e) => setAiModel(e.target.value)}>
-                                    <option value="claude-sonnet-4-6">Claude Sonnet 4.6 (Recomendado)</option>
-                                    <option value="claude-opus-4-8">Claude Opus 4.8 (Más capaz, más lento)</option>
-                                    <option value="claude-haiku-4-5-20251001">Claude Haiku 4.5 (Rápido, económico)</option>
+                                    <option value="">Según la asignatura{routePolicy ? ` (${modelLabel(routePolicy.model)})` : ""}</option>
+                                    {/* 27-sep-2026: agrupados por proveedor (Anthropic, OpenAI, Google). */}
+                                    {modelsByProvider().map((group) => (
+                                        <optgroup key={group.provider} label={group.label}>
+                                            {group.models.map((m) => (
+                                                <option key={m.id} value={m.id} disabled={providerKeys[group.provider] === false && m.id !== aiModel}>
+                                                    {m.label}{m.generation === "anterior" ? " — generación anterior" : ""} (US${m.pricing.input} / US${m.pricing.output} por millón de tokens)
+                                                    {providerKeys[group.provider] === false ? " — sin clave API" : ""}
+                                                </option>
+                                            ))}
+                                        </optgroup>
+                                    ))}
+                                    {aiModel && !getModel(aiModel) && <option value={aiModel}>{aiModel} (fuera del catálogo)</option>}
                                 </select>
-                                <div className="form-text">Sonnet es el mejor balance costo/calidad para corrección.</div>
+                                <div className="form-text">Con &quot;Según la asignatura&quot; decide la tabla de ruteo. Fijar un modelo aquí sirve para comparar modelos en esta evaluación.</div>
                             </div>
 
                             <div className="mb-3">
-                                <label htmlFor="ai-exam-type" className="form-label small fw-medium">Tipo de examen</label>
-                                <select id="ai-exam-type" className="form-select" value={aiExamType} onChange={(e) => setAiExamType(e.target.value)}>
-                                    <option value="auto">Auto-detectar según nombre del curso</option>
-                                    <option value="math">Matemáticas / Ciencias (paso a paso, riguroso)</option>
-                                    <option value="humanities">Humanidades / Ciencias sociales (conceptual, argumentativo)</option>
-                                    <option value="general">General (balanceado)</option>
-                                </select>
-                                <div className="form-text">
-                                    {aiExamType === "auto"
-                                        ? "El sistema detectará el tipo según palabras clave en el nombre del curso."
-                                        : aiExamType === "math"
-                                          ? "Temperatura 0.1 — el modelo verifica cada paso matemático con rigor."
-                                          : aiExamType === "humanities"
-                                            ? "Temperatura 0.3 — el modelo evalúa profundidad conceptual y calidad argumentativa."
-                                            : "Temperatura 0.2 — evaluación balanceada de contenido y forma."}
+                                <div className="form-check">
+                                    <input
+                                        id="ai-temp-subject"
+                                        type="checkbox"
+                                        className="form-check-input"
+                                        checked={useSubjectTemperature}
+                                        onChange={(e) => {
+                                            setUseSubjectTemperature(e.target.checked);
+                                            // Al fijarla a mano, parte desde la de la asignatura.
+                                            if (!e.target.checked && assessment.aiTemperature == null && routePolicy?.temperature != null) {
+                                                setAiTemperature(routePolicy.temperature);
+                                            }
+                                        }}
+                                    />
+                                    <label htmlFor="ai-temp-subject" className="form-check-label small fw-medium">
+                                        Temperatura según la asignatura{routePolicy?.temperature != null ? ` (${routePolicy.temperature})` : ""}
+                                    </label>
                                 </div>
-                            </div>
-
-                            <div className="mb-3">
-                                <label className="form-label small fw-medium d-flex justify-content-between">
-                                    Temperatura
-                                    <span className="text-primary fw-bold">{aiTemperature.toFixed(2)}</span>
-                                </label>
-                                <input
-                                    type="range" className="form-range" min={0} max={1} step={0.05}
-                                    aria-label="Temperatura del modelo"
-                                    value={aiTemperature}
-                                    onChange={(e) => setAiTemperature(Number(e.target.value))}
-                                />
-                                <div className="d-flex justify-content-between text-secondary ai-config-range-labels">
-                                    <span>0.0 — Determinista</span>
-                                    <span>1.0 — Creativo</span>
-                                </div>
+                                {!useSubjectTemperature && (
+                                    <div className="mt-2">
+                                        <label className="form-label small fw-medium d-flex justify-content-between">
+                                            Temperatura
+                                            <span className="text-primary fw-bold">{aiTemperature.toFixed(2)}</span>
+                                        </label>
+                                        <input
+                                            type="range" className="form-range" min={0} max={1} step={0.05}
+                                            aria-label="Temperatura del modelo"
+                                            value={aiTemperature}
+                                            onChange={(e) => setAiTemperature(Number(e.target.value))}
+                                        />
+                                        <div className="d-flex justify-content-between text-secondary ai-config-range-labels">
+                                            <span>0.0 — Determinista</span>
+                                            <span>1.0 — Creativo</span>
+                                        </div>
+                                    </div>
+                                )}
                                 <div className="form-text">
-                                    {aiExamType === "auto" ? "Si es Auto, se aplica la temperatura por defecto según el tipo detectado." : "Sobreescribe la temperatura por defecto del tipo de examen."}
+                                    Sonnet 5, Opus 5, Opus 4.8 y los GPT no aceptan temperatura, en Gemini 3 Google recomienda no cambiarla, y con razonamiento extendido tampoco se envía: en esos casos se omite y queda anotado en el registro de la ejecución.
                                 </div>
                             </div>
 
@@ -1189,7 +1333,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                         <Card className="border-0 mb-3">
                             <h2 className="h5 fw-semibold mb-1">Prompt del sistema</h2>
                             <p className="text-secondary small mb-2">
-                                Si se deja vacío, se usa el prompt integrado según el tipo de examen. Úsalo para agregar contexto del ramo, lenguaje esperado, bibliografía, etc.
+                                Si se deja vacío, se usa el prompt integrado con la guía de corrección de la asignatura. Si lo completas, reemplaza esa guía: úsalo solo si necesitas un criterio de corrección propio del ramo.
                             </p>
                             <textarea
                                 className="form-control font-monospace ai-config-prompt"
@@ -1448,12 +1592,9 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                         <div className="accordion" id="history-accordion">
                             {[...historyVersions].reverse().map((v) => {
                                 const isOpen = expandedVersionId === v.id;
-                                const modelShort = v.modelUsed.includes("haiku") ? "Haiku" : v.modelUsed.includes("opus") ? "Opus" : "Sonnet";
-                                const modelBadge = v.modelUsed.includes("haiku")
-                                    ? "bg-success-subtle text-success"
-                                    : v.modelUsed.includes("opus")
-                                      ? "bg-danger-subtle text-danger"
-                                      : "bg-primary-subtle text-primary";
+                                const graderTrace = v.traces.find((t) => t.agentRole === "Grader");
+                                const routerTrace = v.traces.find((t) => t.agentRole === "Router");
+                                const subjectLabel = v.routingPolicy?.label ?? v.subjectCategory;
                                 const fecha = new Date(v.createdAt).toLocaleString("es-CL", {
                                     day: "2-digit", month: "2-digit", year: "2-digit",
                                     hour: "2-digit", minute: "2-digit",
@@ -1471,7 +1612,8 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                 <div className="d-flex align-items-center gap-2 flex-wrap w-100 me-3">
                                                     <span className="fw-semibold">v{v.versionNumber}</span>
                                                     {isLatest && <span className="badge text-bg-primary">Activa</span>}
-                                                    <span className={`app-soft-badge ${modelBadge}`}>{modelShort}</span>
+                                                    <span className={`app-soft-badge ${modelBadgeClass(v.modelUsed)}`}>{modelLabel(v.modelUsed)}</span>
+                                                    <span className="app-soft-badge bg-secondary-subtle text-secondary">{subjectLabel ?? "Router anterior"}</span>
                                                     <span className="text-secondary small">{fecha}</span>
                                                     <span className="ms-auto fw-bold">
                                                         {v.grade != null
@@ -1486,13 +1628,22 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                         {isOpen && (
                                             <div className="accordion-body pt-2 pb-3">
                                                 {/* Config snapshot */}
-                                                <div className="d-flex gap-3 flex-wrap mb-3">
-                                                    <span className="text-secondary small">Modelo: <strong>{v.modelUsed}</strong></span>
+                                                <div className="d-flex gap-3 flex-wrap mb-2">
+                                                    {subjectLabel && <span className="text-secondary small">Asignatura: <strong>{subjectLabel}</strong></span>}
+                                                    <span className="text-secondary small">Modelo: <strong>{modelLabel(v.modelUsed)}</strong></span>
+                                                    {v.thinkingMode && <span className="text-secondary small">Razonamiento: <strong>{thinkingLabel(v.thinkingMode)}</strong></span>}
+                                                    {v.effort && <span className="text-secondary small">Esfuerzo: <strong>{effortLabel(v.effort)}</strong></span>}
                                                     {v.temperature != null && <span className="text-secondary small">Temp: <strong>{v.temperature}</strong></span>}
-                                                    {v.examType && <span className="text-secondary small">Tipo: <strong>{v.examType}</strong></span>}
+                                                    {v.examType && <span className="text-secondary small">Tipo (Router anterior): <strong>{v.examType}</strong></span>}
                                                     <span className="text-secondary small">Tokens: <strong>{v.promptTokens + v.completionTokens}</strong></span>
                                                     <span className="text-secondary small">Tiempo: <strong>{(v.executionTimeMs / 1000).toFixed(1)}s</strong></span>
                                                 </div>
+                                                {routerTrace?.chainOfThought && (
+                                                    <p className="text-secondary small mb-3">Router: {routerTrace.chainOfThought}</p>
+                                                )}
+                                                {graderTrace?.notes && (
+                                                    <p className="text-secondary small mb-3">Nota: {graderTrace.notes}</p>
+                                                )}
 
                                                 {v.auditedStatus && v.auditedGrade != null && (
                                                     <div className="small mb-3">
@@ -1534,11 +1685,20 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                 )}
 
                                                 {/* Chain of thought — collapsible (26-sep-2026: desde el registro de ejecuciones) */}
-                                                {v.traces[0]?.chainOfThought && (
+                                                {graderTrace?.chainOfThought && (
                                                     <details className="mt-2">
                                                         <summary className="text-secondary small version-cot-summary">Razonamiento del modelo</summary>
                                                         <div className="mt-2 font-monospace p-2 bg-light rounded-3 version-cot">
-                                                            <span className="text-secondary" style={{ whiteSpace: "pre-wrap" }}>{v.traces[0].chainOfThought}</span>
+                                                            <span className="text-secondary" style={{ whiteSpace: "pre-wrap" }}>{graderTrace.chainOfThought}</span>
+                                                        </div>
+                                                    </details>
+                                                )}
+                                                {/* 27-sep-2026: resumen del razonamiento extendido, si la ruta lo usó. */}
+                                                {graderTrace?.thinking && (
+                                                    <details className="mt-2">
+                                                        <summary className="text-secondary small version-cot-summary">Razonamiento extendido (resumen)</summary>
+                                                        <div className="mt-2 font-monospace p-2 bg-light rounded-3 version-cot">
+                                                            <span className="text-secondary" style={{ whiteSpace: "pre-wrap" }}>{graderTrace.thinking}</span>
                                                         </div>
                                                     </details>
                                                 )}

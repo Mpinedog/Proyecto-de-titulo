@@ -1,32 +1,40 @@
 ---
 name: grading-conventions
-description: Contrato exacto de prompts y JSON que usa el motor de calificación IA de ExamAI (grader.ts, pautaStructure.ts). Usar esta convención al implementar o modificar cualquier agente que hable con un LLM (Grader, Solver, Router) para que el sistema completo se mantenga consistente y comparable en Model_studie/pipeline.py.
+description: Contrato exacto de prompts y JSON que usa el motor de calificación IA de ExamAI (router.ts, grader.ts, pautaStructure.ts, models.ts). Usar esta convención al implementar o modificar cualquier agente que hable con un LLM (Agente de pauta, Router, Grader) para que el sistema completo se mantenga consistente y comparable en el benchmark.
 ---
 
 # Convenciones de grading — ExamAI
 
-Esta skill documenta el contrato que sigue hoy `src/lib/grader.ts` (y su espejo en `Model_studie/pipeline.py`). Cualquier agente nuevo que hable con un LLM para calificar, resolver (Solver) o enrutar (Router) debería respetar este mismo contrato salvo razón explícita para divergir — y si diverge, esta skill debe actualizarse.
+Esta skill documenta el contrato que sigue hoy el flujo de corrección: `src/lib/gradingService.ts` (servicio único: preparar → enrutar → corregir → guardar), `src/lib/router.ts` (Agente Router), `src/lib/grader.ts` (Agente Grader), `src/lib/pautaStructure.ts` (Agente de pauta) y `src/lib/models.ts` (catálogo de modelos). Cualquier agente nuevo que hable con un LLM debería respetar este mismo contrato salvo razón explícita para divergir — y si diverge, esta skill debe actualizarse.
 
-## 1. Detección de tipo de examen
+## 1. Router por asignatura (27-sep-2026)
 
-`detectExamType(title, description, courseName)` clasifica en `"math" | "humanities" | "general"` contando coincidencias de dos listas de keywords (`MATH_KEYWORDS`, `HUMANITIES_KEYWORDS`) sobre el texto en minúsculas. Empate → `"general"`. Este es hoy el único mecanismo de "enrutamiento" que existe — se aplica a la evaluación completa, no por pregunta. Reutilizar esta función en vez de reimplementar la lista de keywords en otro lado.
+El "multimodelo" del proyecto: cada **asignatura** tiene su agente corrector (modelo + razonamiento extendido + esfuerzo + temperatura + guía de corrección), definido en la tabla de ruteo `RoutingPolicy` (una fila por asignatura). `routeAssessment()` (`src/lib/router.ts`) es código, sin LLM:
+
+1. Toma la política de `Assessment.subjectCategory`; si no hay asignatura o no está en la tabla, usa la política `"general"`.
+2. `Assessment.aiModel` y `Assessment.aiTemperature` (Config IA), si no son null, ganan sobre la política. null = "según la asignatura".
+3. Devuelve la decisión (`RoutingDecision`) con un `reasoning` en español que se guarda en el registro (`EvaluationTrace` con `agentRole: "Router"`, enlazado a la `GradingVersion`).
+
+Enruta por **evaluación**, no por pregunta (la corrección es una sola llamada con la pauta y el examen completos).
+
+**De dónde sale la asignatura:** la propone el Agente de pauta al leer la pauta (§11, `subjectCategorySource: "ia"`, con su justificación en `subjectCategoryReason`) y el profesor la puede fijar en Config IA (`"profesor"`); una fijada por el profesor no se sobrescribe al volver a subir la pauta.
+
+**Tabla de ruteo:** las políticas por defecto (`algebra_lineal`, `calculo`, `edo`, `general`) están en `src/lib/routingPolicies.ts` y se crean solas en la base la primera vez que se consultan (`getRoutingPolicies()`), sin sobrescribir nunca una fila existente. Todas parten con `claude-sonnet-4-6`, sin razonamiento extendido, temperatura 0.1 (0.2 en General) — el mismo punto de partida que las correcciones anteriores. El benchmark contra notas de ayudantes (P2) las ajusta (`source: "benchmark"`).
+
+Reemplaza la clasificación anterior por keywords (`detectExamType`, `"math" | "humanities" | "general"`, eliminada el 27-sep-2026). Las versiones anteriores conservan su tipo en `GradingVersion.examType`.
 
 ## 2. System prompt
 
-Base compartida: *"Eres un corrector de pruebas universitarias experto..."* + un bloque `MODO:` específico por tipo:
+Base compartida: *"Eres un corrector de pruebas universitarias experto..."* (escala chilena 1.0–7.0) + la **guía de corrección de la asignatura** (`RoutingPolicy.guidance`). Todas las guías comparten las reglas comunes de `COMMON_RULES` (seguir la distribución de puntaje de la pauta, arrastre de error, error conceptual vs. de cálculo, procedimientos alternativos válidos, en blanco/ilegible = 0) y agregan reglas propias del ramo (p. ej. Álgebra Lineal: dimensiones y orden de productos, casos de sistemas con parámetros; EDO: método según tipo de ecuación, resonancia, condiciones iniciales).
 
-- **math**: pide verificar el procedimiento paso a paso, dar puntaje parcial si el método es correcto aunque el resultado final falle, distinguir error aritmético (penaliza menos) de error conceptual (penaliza más).
-- **humanities**: pide evaluar profundidad conceptual, calidad argumentativa (tesis, argumentos, evidencia), uso de vocabulario/autores relevantes.
-- **general**: evalúa contenido y forma, da puntaje parcial por comprensión parcial.
-
-Temperature por defecto según tipo: `math: 0.1`, `humanities: 0.3`, `general: 0.2` (más determinismo para matemáticas, más margen para humanidades). Un `aiConfig.temperature` explícito en la evaluación siempre gana sobre el default.
+Si el profesor define `Assessment.aiSystemPrompt`, **reemplaza** el system prompt completo, incluida la guía.
 
 ## 3. User prompt — estructura fija (holística desde 30-ago-2026)
 
 ```
 EVALUACIÓN: <título>
 CURSO: <curso>
-TIPO DE PRUEBA: <math|humanities|general, en español>
+ASIGNATURA: <etiqueta de la política, p. ej. "Álgebra Lineal">
 DESCRIPCIÓN: <descripción>
 PUNTAJE MÁXIMO TOTAL: <maxTotalScore de la evaluación>
 
@@ -61,8 +69,9 @@ El modelo debe responder **únicamente** con este JSON (puede venir envuelto en 
 ```
 
 Reglas de mapeo:
-- `puntaje_total` se clampa siempre a `[0, maxTotalScore de la evaluación]` — nunca confiar en que el modelo respetó el máximo. Sigue siendo la ÚNICA fuente de la nota (`Grading.aiTotalScore`/`aiGrade`), incluso cuando hay desglose (ver abajo).
-- `razonamiento` es el chain-of-thought de **toda la corrección** (ya no uno por criterio) — mapea a `GradingResult.chainOfThought` y se persiste en `EvaluationTrace.chainOfThought` colgando directo de `Grading` (`agentRole: "Grader"`, `gradingId` seteado, `gradingDetailId` null — ver el comentario en `schema.prisma` sobre esa relación opcional).
+- `puntaje_total` se clampa siempre a `[0, maxTotalScore de la evaluación]` — nunca confiar en que el modelo respetó el máximo. Desde el 27-sep-2026 solo es la fuente de la nota cuando no hay desglose completo por pregunta (ver §10, "la nota es la suma por pregunta"); siempre se guarda en `GradingVersion.holisticTotalScore`.
+- `razonamiento` es el chain-of-thought de **toda la corrección** (ya no uno por criterio) — mapea a `GradingResult.chainOfThought` y se guarda en `EvaluationTrace.chainOfThought` de la ejecución del Grader (registro de ejecuciones, `src/lib/llmRun.ts`, enlazado a la `Grading` y a la `GradingVersion`).
+- Si la ruta usó razonamiento extendido, el resumen que devuelve el modelo (bloques `thinking`) se guarda aparte en `EvaluationTrace.thinking`; no forma parte del JSON.
 - `confianza` se clampa a `[0, 1]`; default `0.8` si el modelo no la entrega.
 
 **09-sep-2026 — `puntajes_por_pregunta` (solo si `GradingContext.criteria` no venía vacío, ver §3):**
@@ -90,11 +99,26 @@ Extraer el bloque JSON con fallback en cascada: primero \`\`\`json ... \`\`\`, l
 
 ## 6. Nota final
 
-`totalScore / maxScore * 100` → `percentageToGrade(porcentaje, passingPercentage)` (`src/lib/grading.ts`, **escala chilena de notas: 1.0 a 7.0**, con 4.0 como aprobación mínima al umbral configurado — default de aprobación 60%). Esto no cambió con la corrección holística: `maxScore` ahora es directo `Assessment.maxTotalScore` en vez de la suma de `maxScore` por criterio, pero la fórmula es la misma. **No reimplementar esta fórmula en un agente nuevo** — importarla. Si el agente vive en Python (como `Model_studie/pipeline.py`), replicar la fórmula manteniéndola matemáticamente idéntica y avisar si alguna vez diverge. `Model_studie/pipeline.py` **todavía no replica** el contrato holístico (sigue con el contrato por criterio) — pendiente de actualizar si se usa para comparar corridas recientes.
+`totalScore / maxScore * 100` → `percentageToGrade(porcentaje, passingPercentage)` (`src/lib/grading.ts`, **escala chilena de notas: 1.0 a 7.0**, con 4.0 como aprobación mínima al umbral configurado — default de aprobación 60%). Esto no cambió con la corrección holística: `maxScore` ahora es directo `Assessment.maxTotalScore` en vez de la suma de `maxScore` por criterio, pero la fórmula es la misma. **No reimplementar esta fórmula en un agente nuevo** — importarla. Si algo vive en Python (como `Model_studie/pipeline.py`, que desde el 26-sep-2026 solo calcula métricas), replicar la fórmula manteniéndola matemáticamente idéntica y avisar si alguna vez diverge.
 
-## 7. Selección de modelo
+## 7. Modelos y parámetros (catálogo único, 27-sep-2026)
 
-Modelos disponibles hoy (`AVAILABLE_MODELS` en `grader.ts`): `claude-sonnet-4-6` (default), `claude-opus-4-8`, `claude-haiku-4-5-20251001`. El Agente Router, cuando se implemente, debería elegir entre estos (o los que se agreguen deliberadamente) — si se agrega un modelo nuevo a esta lista, reflejarlo también en `Model_studie/pipeline.py` (`COMPARISON_MODELS` y `COST_PER_1K`) para que las comparaciones de costo/desempeño sigan siendo representativas de lo que corre en producción.
+`src/lib/models.ts` es el único lugar con los ids, precios y capacidades de cada modelo; nada más en la app escribe un id de modelo a mano (salvo `DEFAULT_MODEL`/`PAUTA_MODEL`, ahí mismo). Catálogo actual: generación actual `claude-sonnet-5` ($2/$10 por millón de tokens), `claude-opus-5` ($5/$25), `claude-haiku-4-5` ($1/$5; el snapshot `claude-haiku-4-5-20251001` es alias); generación anterior `claude-sonnet-4-6` ($3/$15, default de la app hasta que el benchmark diga otra cosa) y `claude-opus-4-8` ($5/$25). Caché: escritura 1,25× la entrada, lectura 0,1×.
+
+**No todos los modelos aceptan los mismos parámetros.** `resolveGenerationParams()` traduce lo que pide la ruta (razonamiento, esfuerzo, temperatura) a lo que acepta cada modelo, y lo que no acepta se omite y queda anotado en `EvaluationTrace.notes` (en vez de un error 400):
+- `temperature`: la rechazan Sonnet 5, Opus 5 y Opus 4.8; con razonamiento extendido no se envía en ningún modelo.
+- Razonamiento extendido: `thinking: {type: "adaptive"}` (con `display: "summarized"` en los que lo ocultan por defecto); en Haiku 4.5, `{type: "enabled", budget_tokens}` (la mitad de `max_tokens`, mínimo 1024). Sonnet 5 y Opus 5 razonan por defecto: con la ruta "sin razonamiento" se envía `{type: "disabled"}` (Opus 5 solo lo permite con esfuerzo ≤ high).
+- Esfuerzo (`output_config.effort`): solo si el modelo lo acepta (Haiku 4.5 no; Sonnet 4.6 no acepta `xhigh`).
+- `max_tokens`: 16000 por defecto (`DEFAULT_MAX_TOKENS`); el límite por profesor solo puede bajarlo.
+- Opus 5 lleva respaldo ante rechazos (`fallbacks: [{model: "claude-opus-4-8"}]`, beta `server-side-fallback-2026-06-01`); si respondió el respaldo (entrada `fallback_message` en `usage.iterations`), el registro y la versión guardan el modelo que respondió, con una nota. Si toda la cadena rechaza (`stop_reason: "refusal"`), queda registrado con `status: "rechazado"`. Anthropic recomienda `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`, elige el respaldo según el motivo del rechazo), pero el SDK instalado (0.105) no lo tipa: migrar al actualizar el SDK.
+
+El panel de admin calcula costos con `estimateCostUsd()` (incluye tokens de caché). Si se agrega un modelo, agregarlo a `MODELS` y considerarlo en el benchmark.
+
+**27-sep-2026 — tres proveedores.** El catálogo incluye también OpenAI (`gpt-6-astra` $10/$50, `gpt-6-sol` $2/$10, `gpt-6-luna` $0,10/$0,50; API Responses) y Google (`gemini-3.1-pro-preview` $2/$12, `gemini-3.8-flash` $0,75/$3,75 promocional hasta el 31-dic-2026). Las claves van en `.env` (`OPENAI_API_KEY`, `GEMINI_API_KEY`). El contrato de §3–§5 **no cambia**: el Grader arma el mensaje con bloques de Anthropic y `runLlm()` los traduce (PDF → `input_file` en OpenAI / `inlineData` en Gemini; imagen → `input_image` / `inlineData`) y normaliza la respuesta (texto, resumen del razonamiento, tokens, rechazo, corte por máximo). Diferencias que importan al comparar:
+- **Razonamiento:** OpenAI usa `reasoning.effort` (Sol y Luna aceptan `none` = sin razonamiento; Astra no, se usa `low`). Gemini 3 usa `thinkingLevel` y no se puede apagar: "sin razonamiento" = nivel `LOW` (Gemini 3.8 Flash rechaza `MINIMAL`). En esos casos el registro guarda `thinkingMode: "adaptive"` y lo anota.
+- **Temperatura:** los GPT no la aceptan; en Gemini 3 Google recomienda no cambiarla (1.0). Se omite y se anota.
+- **Tokens:** `promptTokens` es siempre la entrada sin caché y `completionTokens` incluye el razonamiento, en los tres proveedores. OpenAI y Gemini cachean solos (sin `cache_control`).
+- **Privacidad:** OpenAI se llama con `store: false`. La API gratuita de Gemini puede usar lo enviado para mejorar productos de Google: con exámenes reales usar una clave con facturación activada.
 
 ## 8. Ejemplo real para probar el contrato
 
@@ -117,6 +141,8 @@ Se sacó el OCR de **todos** los flujos de corrección (Ingresar Exámenes, Nuev
 ## 11. Estructura de preguntas de la pauta (RubricCriteria) — reactivada 09-sep-2026, con otro propósito
 
 `POST /api/evaluations/[id]/rubric/extract` (mismo endpoint de siempre) hace dos cosas al subir/reemplazar la pauta: (1) guarda el archivo como `rubricFileUrl` (igual que desde el 30-ago-2026), y (2) llama a `extractRubricStructureFromPauta()` (`src/lib/pautaStructure.ts`) — lee la pauta adjunta (imagen o PDF, escaneada o no, mismo mecanismo sin OCR de §10) y le pide a Claude la lista de preguntas con su puntaje máximo, y reemplaza los `RubricCriteria` de la evaluación con lo que devuelve. **Esto NO es el extractor viejo** (`pautaExtractor.ts`, eliminado el 09-sep-2026): aquel trabajaba sobre texto ya extraído con `pdf-parse` (solo servía con pautas de texto nativo) y su resultado se usaba como fuente de la corrección por criterio (contrato viejo, ver §4). El de ahora lee el archivo directo (sirve con pautas escaneadas) y su resultado **no cambia cómo se corrige** — solo fija los códigos/máximos que `grader.ts` reutiliza para pedir el desglose por pregunta (§3/§4). El profesor revisa/edita esta lista en la pestaña "Rúbrica" (`PUT /api/evaluations/[id]/rubric`, mismo endpoint de guardado manual de siempre) antes de que se use.
+
+**27-sep-2026 — clasificación de asignatura en la misma llamada:** el prompt del Agente de pauta incluye la lista de asignaturas de la tabla de ruteo (`clave: etiqueta`) y pide dos campos más en el JSON: `"asignatura"` (una de las claves, `"general"` si ninguna calza, según el contenido de las preguntas y no solo el título) y `"justificacion_asignatura"` (una frase). Una clave fuera de la lista se descarta. Si el profesor no fijó la asignatura, se guarda en `Assessment.subjectCategory` con `subjectCategorySource: "ia"` (ver §1).
 
 Si la extracción falla (pauta ambigua, o la IA no encuentra preguntas con puntaje), la subida de la pauta **no se bloquea** — queda `rubricFileUrl` guardado y la evaluación se puede calificar igual (la corrección no depende de que exista esta lista), solo sin desglose por pregunta hasta que el profesor defina los criterios a mano.
 
