@@ -30,8 +30,8 @@ El flujo Ingesta → Router → Grader → consola de auditoría funciona de pun
 
 Hecho el 26-sep (ver arriba). Queda:
 
-1. [x] **Implementación S3** de `src/lib/storage.ts` (26-sep-2026): `STORAGE_DRIVER=s3` guarda en un bucket privado de AWS (`us-east-2`, cifrado AES256, acceso público bloqueado) con un usuario IAM limitado al bucket. La app lee el objeto y lo entrega tras verificar permisos (no hay URLs prefirmadas: el bucket nunca se expone). Migración con `scripts/migrate-uploads-to-s3.mjs`. Probado: subir, leer, borrar evaluación (borra sus objetos) y descarga directa del bucket → 403.
-2. [ ] Probar una corrección real y confirmar que su ejecución queda enlazada a la corrección y a la versión (requiere una llamada a la API). Ya probado el 26-sep: permisos con un profesor de prueba (18 operaciones ajenas → 403), archivos privados, una corrección fallida queda registrada como error, panel de admin y consola de auditoría.
+- [x] **Implementación S3** de `src/lib/storage.ts` (26-sep-2026): `STORAGE_DRIVER=s3` guarda en un bucket privado de AWS (`us-east-2`, cifrado AES256, acceso público bloqueado) con un usuario IAM limitado al bucket. La app lee el objeto y lo entrega tras verificar permisos (no hay URLs prefirmadas: el bucket nunca se expone). Migración con `scripts/migrate-uploads-to-s3.mjs`. Probado: subir, leer, borrar evaluación (borra sus objetos) y descarga directa del bucket → 403.
+- [ ] Probar una corrección real y confirmar que su ejecución queda enlazada a la corrección y a la versión (requiere una llamada a la API). Ya probado el 26-sep: permisos con un profesor de prueba (18 operaciones ajenas → 403), archivos privados, una corrección fallida queda registrada como error, panel de admin y consola de auditoría.
 
 ### P1 — Router por asignatura (núcleo de OE4)
 
@@ -55,7 +55,7 @@ Hecho el 26-sep (ver arriba). Queda:
 
 16. [ ] Contraseña por defecto `demo1234` para cuentas nuevas (matrícula manual, import CSV, admin) — postergado a pedido.
 17. [ ] Versionar `.env.example`: el `.gitignore` lo ignora con `.env*` y ahora documenta `SESSION_SECRET`.
-18. [ ] Actualizar README, `PROJECT_STRUCTURE.md` y los `CLAUDE.md`: `session.ts` firmado, `stage.ts`, `gradingReset.ts`, `authz.ts`, `storage.ts`, `llmRun.ts`, `/api/files`, `SESSION_SECRET`, `STORAGE_DIR` y campos nuevos de `GradingVersion` y `EvaluationTrace`.
+18. [ ] Actualizar README, `PROJECT_STRUCTURE.md` y los `CLAUDE.md`: `session.ts` firmado, `stage.ts`, `gradingReset.ts`, `authz.ts`, `storage.ts`, `llmRun.ts`, `/api/files`, `SESSION_SECRET`, `STORAGE_DRIVER`/`STORAGE_DIR`/`S3_BUCKET`/`AWS_*` y campos nuevos de `GradingVersion` y `EvaluationTrace`.
 19. [ ] Probar "Re-calificar con IA" sobre una entrega auditada (requiere una llamada real a la API).
 20. [ ] Opcional: migraciones versionadas de Prisma en vez de `db push`.
 
@@ -71,4 +71,4 @@ Hecho el 26-sep (ver arriba). Queda:
 
 - [ ] **Pedir las pruebas corregidas por ayudantes** (Álgebra Lineal, Cálculo 1, EDO), con puntaje por pregunta, anonimizadas y con autorización. Idealmente un subconjunto corregido por dos ayudantes (techo de acuerdo humano).
 - [ ] **Acordar con el profesor guía** el cambio de alcance: Solver redefinido como Agente de pauta, RAG a trabajo futuro, Router por asignatura en vez de por pregunta.
-- [ ] La entrega de prueba de la evaluación "p1" es un examen real sin anonimizar: reemplazarla por una anonimizada antes de seguir probando.
+- [ ] La entrega de prueba de la evaluación "p1" es un examen real sin anonimizar (también quedó en el bucket S3): reemplazarla por una anonimizada y borrar la original del bucket.
