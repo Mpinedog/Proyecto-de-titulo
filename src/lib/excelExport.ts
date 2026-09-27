@@ -27,7 +27,9 @@ export function exportEvaluationExcel(params: {
     const n = (v: number | string | null | undefined) => (v == null ? 0 : Number(v));
     const fmt = (v: number) => Math.round(v * 10) / 10;
 
-    const gradedSubs = submissions.filter((s) => s.grading !== null);
+    // 27-sep-2026: una corrección en PENDING (se reemplazó el archivo y falta
+    // volver a corregir) no tiene nota — ver src/lib/gradingReset.ts.
+    const gradedSubs = submissions.filter((s) => s.grading !== null && s.grading.status !== "PENDING");
 
     // ── Sheet 1: Notas detalladas ──────────────────────────────────────────────
     const headers = [
@@ -46,14 +48,14 @@ export function exportEvaluationExcel(params: {
     };
 
     const dataRows = submissions.map((s) => {
-        const g = s.grading;
+        const g = s.grading && s.grading.status !== "PENDING" ? s.grading : null;
         const criteriaScores = criteria.map((c) => {
             const d = g?.gradingDetails.find((x) => x.rubricCriteriaId === c.id);
             return d != null ? fmt(n(d.finalScore ?? d.aiScore)) : "";
         });
         const total = g ? fmt(n(g.finalTotalScore ?? g.aiTotalScore)) : "";
         const grade = g ? fmt(n(g.finalGrade ?? g.aiGrade)) : "";
-        const status = g ? (STATUS_LABELS[g.status] ?? g.status) : "Sin calificar";
+        const status = s.grading ? (STATUS_LABELS[s.grading.status] ?? s.grading.status) : "Sin calificar";
         return [s.student.name, ...criteriaScores, total, grade, status];
     });
 

@@ -184,10 +184,24 @@ model GradingVersion {
   systemPrompt       String?                @map("system_prompt")
   renderedUserPrompt String?                @map("rendered_user_prompt")
   pautaFileUrlUsed   String?                @map("pauta_file_url_used")
+  // 27-sep-2026: qué archivo de examen se corrigió en esta versión (la entrega
+  // puede reemplazarse después), y la auditoría humana que tuvo esta versión,
+  // copiada acá antes de que una corrección nueva o un archivo nuevo la borre
+  // del Grading (ver src/lib/gradingReset.ts).
+  submissionFileUrlUsed String?             @map("submission_file_url_used")
+  auditedTotalScore  Decimal?               @map("audited_total_score")
+  auditedGrade       Decimal?               @map("audited_grade")
+  auditedStatus      String?                @map("audited_status")
+  auditedById        String?                @map("audited_by_id")
   temperature      Float?
   examType         String?                @map("exam_type")
   extraContext     String?                @map("extra_context")
   totalScore       Decimal                @map("total_score")
+  // 27-sep-2026: totalScore es la suma por pregunta cuando la IA puntuó todas
+  // las preguntas (totalSource = "suma_por_pregunta"); holisticTotalScore
+  // guarda el total que declaró la IA, para medir cuánto difieren.
+  holisticTotalScore Decimal?             @map("holistic_total_score")
+  totalSource        String?              @map("total_source")
   grade            Decimal?
   generalFeedback  String                 @map("general_feedback")
   confidenceScore  Float                  @default(0) @map("confidence_score")

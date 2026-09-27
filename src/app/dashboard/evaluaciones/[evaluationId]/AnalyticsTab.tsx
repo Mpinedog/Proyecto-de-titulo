@@ -64,7 +64,7 @@ function CustomTooltip({ active, payload, label }: any) {
 }
 
 export function AnalyticsTab({ submissions, criteria, passingPct }: Props) {
-    const gradedSubs = submissions.filter((s) => s.grading !== null);
+    const gradedSubs = submissions.filter((s) => s.grading !== null && s.grading.status !== "PENDING");
     const grades = gradedSubs.map((s) => n(s.grading!.finalGrade ?? s.grading!.aiGrade));
 
     if (gradedSubs.length === 0) {

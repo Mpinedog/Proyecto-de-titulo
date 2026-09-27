@@ -1,15 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
+import { resetGradingForNewFile } from "@/lib/gradingReset";
 
 type BatchRecordInput = {
     studentId?: string;
     apellido?: string;
     nombre?: string;
     fileName: string;
+    // 27-sep-2026: el alumno ya tiene una entrega con otro archivo en esta
+    // evaluación y el profesor confirmó reemplazarla. Sin esto, el registro se
+    // rechaza en vez de pisar la entrega en silencio.
+    replaceExisting?: boolean;
 };
 
-type BatchError = { record: string; error: string };
+// `code` permite a la interfaz reconocer el caso "ya tiene entrega" y pedir
+// confirmación para reintentar con replaceExisting.
+type BatchError = { record: string; error: string; code?: "EXISTING_SUBMISSION"; studentId?: string };
 
 // Normalización canónica para comparar nombres: sin tildes, minúsculas, solo
 // letras/dígitos separados por un espacio. Espeja la que usa el matcher de
@@ -85,7 +92,7 @@ export async function POST(request: NextRequest) {
         // Cada resultado lleva el submissionId creado/actualizado — lo necesita
         // el caller (p. ej. "Ingresar Exámenes") para poder disparar la
         // calificación con IA inmediatamente después de guardar la entrega.
-        const results: Array<{ studentId: string; submissionId: string }> = [];
+        const results: Array<{ studentId: string; submissionId: string; replaced: boolean }> = [];
         // Los registros que no se pudieron guardar se devuelven explícitos en
         // vez de descartarse en silencio: sin alumno no puede existir una
         // Submission (clave única assessmentId+studentId).
@@ -121,20 +128,45 @@ export async function POST(request: NextRequest) {
                 studentId = found;
             }
 
-            const submission = await prisma.submission.upsert({
+            // 27-sep-2026: si el alumno ya tiene una entrega con OTRO archivo,
+            // no se pisa en silencio: hay que confirmar el reemplazo. Al
+            // reemplazar, la corrección anterior ya no corresponde al examen
+            // guardado, así que vuelve a PENDING (el historial se conserva).
+            const existing = await prisma.submission.findUnique({
                 where: { assessmentId_studentId: { assessmentId, studentId } },
-                update: {
-                    fileUrl: record.fileName,
-                    submittedAt: new Date(),
-                },
-                create: {
-                    assessmentId,
+                select: { fileUrl: true, grading: { select: { id: true } } },
+            });
+            const isReplacement = !!existing?.fileUrl && existing.fileUrl !== record.fileName;
+            if (isReplacement && !record.replaceExisting) {
+                errors.push({
+                    record: label,
+                    error: "Este alumno ya tiene una entrega en esta evaluación. Confirma el reemplazo para subir la nueva.",
+                    code: "EXISTING_SUBMISSION",
                     studentId,
-                    fileUrl: record.fileName,
-                },
+                });
+                continue;
+            }
+
+            const submission = await prisma.$transaction(async (tx) => {
+                const row = await tx.submission.upsert({
+                    where: { assessmentId_studentId: { assessmentId, studentId } },
+                    update: {
+                        fileUrl: record.fileName,
+                        submittedAt: new Date(),
+                    },
+                    create: {
+                        assessmentId,
+                        studentId,
+                        fileUrl: record.fileName,
+                    },
+                });
+                if (isReplacement && existing?.grading) {
+                    await resetGradingForNewFile(tx, existing.grading.id, existing.fileUrl);
+                }
+                return row;
             });
             saved++;
-            results.push({ studentId, submissionId: submission.id });
+            results.push({ studentId, submissionId: submission.id, replaced: isReplacement });
         }
 
         // Si no se guardó nada, se responde como fallo para que los callers que
@@ -147,7 +179,8 @@ export async function POST(request: NextRequest) {
         }
 
         return NextResponse.json({ success: true, saved, results, errors });
-    } catch {
+    } catch (e) {
+        console.error("[records/batch]", e);
         return NextResponse.json({ success: false, error: "Error al guardar submissions" }, { status: 500 });
     }
 }

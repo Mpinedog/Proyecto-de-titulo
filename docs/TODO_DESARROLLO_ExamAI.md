@@ -9,6 +9,10 @@ Sale de la revisión de arquitectura del 26-sep-2026 (ver en Notion: "Bitácora 
 - [x] **S6 — Eliminar RAG:** modelo `CourseMaterial` (con `vectorIndexId`), `EvaluationTrace.ragReferencesUsed`, rutas `api/courses/[id]/materials` y la pestaña "Material RAG" del curso. RAG pasa a trabajo futuro (falta acordarlo con el profesor guía).
 - [x] **S4 — Eliminar `grade-all`:** "Calificar con IA" en la consola de la evaluación llama a `/grade` una vez por entrega desde el cliente, con progreso ("Calificando 3/12...") y se detiene si se alcanza el límite de correcciones (HTTP 429). Se borró `api/evaluations/[id]/grade-all/route.ts` (~280 líneas que duplicaban `/grade`).
 - [x] **S5 — `Model_studie/pipeline.py` solo con métricas:** se eliminó la copia en Python del corrector (prompts, Claude/Gemini/Ollama, `--comparar`); quedan `--generar-plantilla-humano` y `--validar-humano`.
+- [x] **Login:** se sacó el recuadro "Cuentas de demostración" (rellenaba cuentas que ya no existen y mostraba la contraseña).
+- [x] **P0.2 — Cookie de sesión firmada** (27-sep-2026): HMAC-SHA256 con `SESSION_SECRET` (Web Crypto, sirve también en `proxy.ts`), con vencimiento del lado del servidor y flag `secure` en producción. Las cookies antiguas sin firma se rechazan.
+- [x] **P0.3 — `STAGE=dev` ignorado en producción** (`src/lib/stage.ts`).
+- [x] **Nota = suma de los puntajes por pregunta, como define la pauta** (27-sep-2026): si la IA puntuó todas las preguntas, el total es la suma; si falta alguna, se usa el total holístico. `GradingVersion` guarda además `holisticTotalScore` y `totalSource` para medir la diferencia.
 - Requiere correr `npx prisma db push` (borra la tabla `course_materials` y las columnas `ocr_transcript` y `rag_references_used`).
 
 ### Por sacar
@@ -22,13 +26,21 @@ Sale de la revisión de arquitectura del 26-sep-2026 (ver en Notion: "Bitácora 
    - Las pantallas piden el archivo a una ruta que verifica sesión y permisos, y esa ruta entrega una URL prefirmada de corta duración.
    - `studentImage.ts` lee el objeto desde el bucket para mandárselo a Claude.
    - Migrar los archivos que hoy están en `public/uploads/`.
-2. [ ] Firmar la cookie de sesión (HMAC con una clave en `.env`).
-3. [ ] Impedir que `STAGE=dev` quede activo en producción.
+2. [x] Firmar la cookie de sesión (ver "Hecho").
+3. [x] Impedir que `STAGE=dev` quede activo en producción (ver "Hecho").
 4. [ ] **Extender `EvaluationTrace` para que guarde cada ejecución** (decidido 26-sep-2026: tabla propia en Postgres, no Langfuse — los datos no salen del servidor y los resultados se consultan con SQL). Una fila por llamada a un LLM, **incluidas las que fallan**:
    - Campos nuevos: `status` (ok / error / json_invalido / timeout), `errorMessage`, `temperature`, `maxTokens`, `extendedThinking`, `routingPolicyId`, `systemPrompt` y `userPrompt` enviados (o referencia a la `GradingVersion`), `rawResponse`, `thinking`, `costUsd`, `assessmentId` y `submissionId` (para poder registrar fallas antes de que exista un `Grading`).
    - `gradingId` pasa a ser opcional de verdad y se agrega relación a `Submission`; se eliminan `gradingDetailId` y `GradingDetail.traces` (reemplaza S3 — trazas por criterio).
    - Registrar también la llamada del Agente de pauta (`pautaStructure.ts`), que hoy no deja traza.
    - Envolver cada llamada al LLM en un helper (`src/lib/llmRun.ts`) que escriba la fila en `finally`, para no depender de que cada ruta se acuerde.
+
+5b. [x] **Re-ingresar una prueba a un alumno ya corregido** (27-sep-2026):
+   - `/api/records/batch` ya no reemplaza en silencio: exige `replaceExisting` (error `EXISTING_SUBMISSION`). "Ingresar exámenes" avisa por fila y pide confirmación; "Nuevo escaneo" pregunta y reintenta.
+   - Al reemplazar, la corrección vuelve a PENDING (sin nota visible) y la auditoría humana se archiva en la última `GradingVersion` (`audited*`); si la nota era manual sin IA, se crea una versión "humano".
+   - Al recalificar con IA, se archiva la auditoría y se borra la nota final anterior, para que no tape el resultado nuevo.
+   - Cada `GradingVersion` guarda `submissionFileUrlUsed`.
+   - `/api/upload` y la subida de pauta usan nombres únicos: antes dos archivos con el mismo nombre se sobrescribían.
+6b. [ ] Contraseñas por defecto `demo1234` para cuentas nuevas (matrícula manual, import CSV, admin): postergado a pedido.
 
 ### P1 — Router por asignatura
 5. [ ] Schema: `RoutingPolicy`, `Assessment.subjectCategory` (+ quién la fijó); seed con Álgebra Lineal, Cálculo, EDO y General.

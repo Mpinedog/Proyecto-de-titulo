@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { writeFile, mkdir } from "fs/promises";
 import { join } from "path";
+import { randomUUID } from "crypto";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { loadStudentInput } from "@/lib/studentImage";
@@ -59,7 +60,9 @@ export async function POST(
 
         const uploadDir = join(process.cwd(), "public", "uploads", `rubric-${id}`);
         await mkdir(uploadDir, { recursive: true });
-        const safeName = file.name.replace(/[^a-zA-Z0-9.\-_]/g, "_");
+        // 27-sep-2026: prefijo único para no sobrescribir una pauta anterior que
+        // el historial (GradingVersion.pautaFileUrlUsed) todavía referencia.
+        const safeName = `${Date.now()}-${randomUUID().slice(0, 8)}-${file.name.replace(/[^a-zA-Z0-9.\-_]/g, "_")}`;
         const filePath = join(uploadDir, safeName);
         const bytes = Buffer.from(await file.arrayBuffer());
         await writeFile(filePath, bytes);

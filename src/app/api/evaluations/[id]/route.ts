@@ -25,6 +25,16 @@ export async function GET(
                     },
                 },
                 rubricCriteria: { orderBy: { name: "asc" } },
+                // 27-sep-2026: para que "Ingresar exámenes" avise cuando un
+                // alumno ya tiene una entrega (y su estado/nota) antes de
+                // reemplazarla.
+                submissions: {
+                    select: {
+                        studentId: true,
+                        fileUrl: true,
+                        grading: { select: { status: true, finalGrade: true, aiGrade: true } },
+                    },
+                },
             },
         });
         if (!assessment) {

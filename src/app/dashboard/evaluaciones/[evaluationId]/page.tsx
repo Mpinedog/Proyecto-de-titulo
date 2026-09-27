@@ -616,7 +616,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     if (!assessment.course) return null;
 
     const criteria = assessment.rubricCriteria;
-    const gradedSubmissions = submissions.filter((s) => s.grading !== null);
+    const gradedSubmissions = submissions.filter((s) => s.grading !== null && s.grading.status !== "PENDING");
     const aiGradedCount = submissions.filter((s) => s.grading?.status === "AI_GRADED").length;
     const auditedCount = submissions.filter((s) => s.grading?.status === "HUMAN_AUDITED").length;
     const publishedCount = submissions.filter((s) => s.grading?.status === "PUBLISHED").length;
@@ -797,7 +797,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                             <td className="text-center fw-medium">
                                                 {isEditing ? (
                                                     <span className={liveGrade! >= 4 ? "text-success" : "text-danger"}>{liveTotal}</span>
-                                                ) : submission.grading ? (
+                                                ) : submission.grading && submission.grading.status !== "PENDING" ? (
                                                     num(submission.grading.finalTotalScore ?? submission.grading.aiTotalScore)
                                                 ) : <span className="text-secondary">—</span>}
                                             </td>
@@ -810,7 +810,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                     </span>
                                                 ) : (() => {
                                                     const g = submission.grading;
-                                                    if (!g) return <span className="text-secondary">—</span>;
+                                                    if (!g || g.status === "PENDING") return <span className="text-secondary">—</span>;
                                                     const hasFinal = g.finalGrade != null;
                                                     const displayGrade = num(hasFinal ? g.finalGrade : g.aiGrade);
                                                     const color = displayGrade >= 4 ? "bg-success-subtle text-success" : "bg-danger-subtle text-danger";

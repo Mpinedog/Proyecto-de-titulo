@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { writeFile, mkdir } from "fs/promises";
 import { join } from "path";
+import { randomUUID } from "crypto";
 import { getSession } from "@/lib/auth";
 
 export async function POST(request: NextRequest) {
@@ -21,8 +22,13 @@ export async function POST(request: NextRequest) {
         const uploadDir = join(process.cwd(), "public", "uploads", evaluationId);
         await mkdir(uploadDir, { recursive: true });
 
-        // Keep original name but strip characters that are unsafe in paths
-        const safeName = file.name.replace(/[^a-zA-Z0-9.\-_]/g, "_");
+        // Keep original name but strip characters that are unsafe in paths.
+        // 27-sep-2026: con un prefijo único. Antes dos archivos con el mismo
+        // nombre (p. ej. dos escaneos "Documento.pdf") se sobrescribían: la
+        // entrega del primer alumno quedaba apuntando al examen del segundo, y
+        // el historial de correcciones apuntaba a un archivo que ya no era el
+        // corregido.
+        const safeName = `${Date.now()}-${randomUUID().slice(0, 8)}-${file.name.replace(/[^a-zA-Z0-9.\-_]/g, "_")}`;
         const filePath = join(uploadDir, safeName);
 
         const bytes = await file.arrayBuffer();

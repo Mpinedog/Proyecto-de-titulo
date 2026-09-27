@@ -56,6 +56,12 @@ export interface GradingContext {
 }
 
 export interface GradingResult {
+    // 27-sep-2026: cuando la evaluación tiene preguntas definidas, totalScore
+    // es la SUMA de los puntajes por pregunta, que es como la pauta define la
+    // nota (cada pregunta con su puntaje, incluidos los parciales por paso).
+    // Antes la nota salía del puntaje_total holístico que devolvía la IA, y no
+    // siempre coincidía con su propio desglose (en una prueba real: total 6.5
+    // vs. suma 4.5 → nota 3.7 vs. 2.9). Ver totalSource y holisticTotalScore.
     totalScore: number;
     maxScore: number;
     porcentaje: number;
@@ -77,11 +83,16 @@ export interface GradingResult {
     systemPromptUsed: string;
     userPromptUsed: string;
     // 09-sep-2026: desglose de puntaje por pregunta, solo si ctx.criteria
-    // venía con datos — mapeado por nombre exacto contra ctx.criteria (no
-    // reemplaza puntaje_total, que sigue siendo la fuente de la nota; esto
-    // es información adicional para la tabla de resultados). Vacío si no
-    // había criteria o si la IA no devolvió el desglose.
+    // venía con datos — mapeado por nombre exacto contra ctx.criteria. Vacío
+    // si no había criteria o si la IA no devolvió el desglose.
     questionScores: Array<{ criteriaId: string; score: number; comment: string }>;
+    // 27-sep-2026: de dónde salió totalScore. "suma_por_pregunta" cuando la IA
+    // devolvió el puntaje de TODAS las preguntas de ctx.criteria; si falta
+    // alguna (o no hay criteria), se usa el total holístico ("total_ia").
+    totalSource: "suma_por_pregunta" | "total_ia";
+    // El puntaje_total que declaró la IA, guardado aparte para poder medir
+    // cuánto difiere de la suma por pregunta.
+    holisticTotalScore: number;
 }
 
 const MATH_MODE_GUIDANCE = `MODO: Evaluación matemática/científica
@@ -165,7 +176,7 @@ ${criteriaListText}
 
     const breakdownInstruction = hasCriteria
         ? `
-5. Además del total, da el puntaje que obtuvo el estudiante en cada una de las preguntas listadas arriba (deben sumar aproximadamente el total que reportas en "puntaje_total") y un comentario breve por pregunta.`
+5. Da el puntaje que obtuvo el estudiante en CADA una de las preguntas listadas arriba, siguiendo la distribución de puntaje que indica la pauta para esa pregunta (incluidos los puntajes parciales por paso, p. ej. "0.5 ptos."), entre 0 y el máximo de la pregunta, más un comentario breve. La nota de la prueba se calcula como la suma de estos puntajes, tal como lo define la pauta — "puntaje_total" debe ser exactamente esa suma.`
         : "";
 
     const breakdownContract = hasCriteria
@@ -190,8 +201,10 @@ La respuesta del estudiante también viene adjunta a este mensaje (imagen o PDF 
 === INSTRUCCIONES ===
 Evalúa la respuesta completa del estudiante comparándola contra la pauta adjunta:
 1. Revisa cada pregunta de la pauta y compárala con lo que respondió el estudiante, pregunta por pregunta.
-2. Da un solo puntaje total entre 0 y ${ctx.maxTotalScore} (pueden ser decimales) — internamente puedes sumar el puntaje de cada pregunta según la pauta, pero el resultado que entregas en "puntaje_total" es un único total.
-3. Documenta tu razonamiento pregunta por pregunta en "razonamiento" (chain-of-thought), aunque el puntaje final que reportes en "puntaje_total" sea uno solo.
+${hasCriteria
+        ? `2. El puntaje total (entre 0 y ${ctx.maxTotalScore}, pueden ser decimales) es la suma de los puntajes por pregunta del punto 5, como lo define la pauta.`
+        : `2. Da un solo puntaje total entre 0 y ${ctx.maxTotalScore} (pueden ser decimales) — internamente puedes sumar el puntaje de cada pregunta según la pauta, pero el resultado que entregas en "puntaje_total" es un único total.`}
+3. Documenta tu razonamiento pregunta por pregunta en "razonamiento" (chain-of-thought).
 4. Da retroalimentación general específica y constructiva para el estudiante.${breakdownInstruction}
 
 Responde ÚNICAMENTE con un objeto JSON válido con esta estructura exacta:
@@ -340,10 +353,7 @@ export async function gradeSubmission(
     }
 
     const maxScore = ctx.maxTotalScore;
-    const totalScore = Math.max(0, Math.min(maxScore, Number(parsed.puntaje_total) || 0));
-    const porcentaje = maxScore > 0 ? (totalScore / maxScore) * 100 : 0;
-    const nota = percentageToGrade(porcentaje, passingPercentage);
-    const executionTimeMs = Date.now() - startTime;
+    const holisticTotalScore = Math.max(0, Math.min(maxScore, Number(parsed.puntaje_total) || 0));
 
     // 09-sep-2026: mapea el desglose que devolvió la IA (por nombre) contra
     // ctx.criteria (la lista canónica que se le pasó en el prompt) para
@@ -367,6 +377,18 @@ export async function gradeSubmission(
         }];
     });
 
+    // 27-sep-2026: la nota se calcula como lo define la pauta — suma de los
+    // puntajes por pregunta. Solo si la IA puntuó TODAS las preguntas; si
+    // falta alguna, sumar daría una nota artificialmente baja, así que se
+    // usa el total holístico y queda registrado en totalSource.
+    const hasAllQuestionScores = !!ctx.criteria && ctx.criteria.length > 0 && questionScores.length === ctx.criteria.length;
+    const questionSum = Math.round(questionScores.reduce((sum, q) => sum + q.score, 0) * 100) / 100;
+    const totalScore = hasAllQuestionScores ? Math.min(maxScore, questionSum) : holisticTotalScore;
+    const totalSource: GradingResult["totalSource"] = hasAllQuestionScores ? "suma_por_pregunta" : "total_ia";
+    const porcentaje = maxScore > 0 ? (totalScore / maxScore) * 100 : 0;
+    const nota = percentageToGrade(porcentaje, passingPercentage);
+    const executionTimeMs = Date.now() - startTime;
+
     return {
         totalScore,
         maxScore,
@@ -383,5 +405,7 @@ export async function gradeSubmission(
         systemPromptUsed: systemPrompt,
         userPromptUsed: finalUserPrompt,
         questionScores,
+        totalSource,
+        holisticTotalScore,
     };
 }

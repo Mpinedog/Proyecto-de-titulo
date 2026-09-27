@@ -320,7 +320,7 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
         return <p className="text-secondary">Curso no encontrado.</p>;
     }
 
-    const gradedCount = (a: Assessment) => a.submissions.filter((s) => s.grading !== null).length;
+    const gradedCount = (a: Assessment) => a.submissions.filter((s) => s.grading !== null && s.grading.status !== "PENDING").length;
 
     return (
         <div className="container-fluid px-0">

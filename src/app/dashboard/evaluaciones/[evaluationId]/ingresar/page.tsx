@@ -12,7 +12,32 @@ type Evaluation = {
     course: { id: string; name: string; enrollments: Enrollment[] };
     rubricFileUrl: string | null;
     rubricCriteria: { id: string }[];
+    submissions?: ExistingSubmission[];
 };
+
+type ExistingSubmission = {
+    studentId: string;
+    fileUrl: string | null;
+    grading: { status: string; finalGrade: string | number | null; aiGrade: string | number | null } | null;
+};
+
+const EXISTING_STATUS_TEXT: Record<string, string> = {
+    PENDING: "pendiente de corrección",
+    AI_GRADED: "corregida por IA",
+    HUMAN_AUDITED: "auditada",
+    PUBLISHED: "publicada",
+};
+
+// 27-sep-2026: texto para avisar que el alumno ya tiene una entrega en esta
+// evaluación, antes de reemplazarla (ver /api/records/batch, replaceExisting).
+function describeExisting(existing: ExistingSubmission | undefined): string | null {
+    if (!existing) return null;
+    const g = existing.grading;
+    if (!g) return "ya tiene una entrega sin corregir";
+    const grade = g.finalGrade ?? g.aiGrade;
+    const gradeText = grade != null && g.status !== "PENDING" ? `, nota ${Number(grade).toFixed(1)}` : "";
+    return `ya tiene una entrega ${EXISTING_STATUS_TEXT[g.status] ?? g.status}${gradeText}`;
+}
 
 type MatchLevel = "rut" | "high" | "low" | "none";
 type FileEntry = {
@@ -151,17 +176,26 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
         }
     }, []);
 
-    useEffect(() => {
-        fetch(`/api/evaluations/${evaluationId}`)
-            .then((r) => r.json())
-            .then((d: { success: boolean; evaluation?: Evaluation }) => {
-                if (d.success && d.evaluation) setEvaluation(d.evaluation);
-                setLoading(false);
-            })
-            .catch(() => setLoading(false));
+    const loadEvaluation = useCallback(async () => {
+        try {
+            const r = await fetch(`/api/evaluations/${evaluationId}`);
+            const d = await r.json() as { success: boolean; evaluation?: Evaluation };
+            if (d.success && d.evaluation) setEvaluation(d.evaluation);
+        } catch {
+            // se muestra "sin datos" más abajo
+        } finally {
+            setLoading(false);
+        }
     }, [evaluationId]);
 
+    useEffect(() => {
+        void loadEvaluation();
+    }, [loadEvaluation]);
+
     const students: Student[] = (evaluation?.course.enrollments ?? []).map((e) => e.student);
+    const existingByStudent = new Map(
+        (evaluation?.submissions ?? []).filter((s) => !!s.fileUrl).map((s) => [s.studentId, s]),
+    );
     // 10-sep-2026: esto miraba `rubricCriteria.length`, que es el DESGLOSE por
     // pregunta, no la pauta. Con corrección holística el grader solo necesita
     // `rubricFileUrl` (ver /api/evaluations/[id]/grade, que rechaza con "no
@@ -221,6 +255,7 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
     const uploadOne = useCallback(async (
         entry: FileEntry,
         setPhase: (mensaje: string) => void,
+        replaceExisting: boolean,
     ): Promise<FileEntry> => {
         if (!entry.studentId) {
             return { ...entry, status: "error", message: "Sin alumno asignado" };
@@ -248,6 +283,7 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                 records: [{
                     studentId: entry.studentId,
                     fileName: uploadData.url,
+                    replaceExisting,
                 }],
             }),
         });
@@ -309,6 +345,35 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
     async function handleUploadAll() {
         const pending = files.filter((f) => f.status === "pending");
         if (pending.length === 0) return;
+
+        // 27-sep-2026: dos archivos para el mismo alumno se pisarían entre sí
+        // (una sola entrega por alumno y evaluación).
+        const nameOf = (id: string) => students.find((s) => s.id === id)?.name ?? "alumno";
+        const counts = new Map<string, number>();
+        for (const f of pending) if (f.studentId) counts.set(f.studentId, (counts.get(f.studentId) ?? 0) + 1);
+        const duplicated = [...counts].filter(([, n]) => n > 1).map(([id]) => nameOf(id));
+        if (duplicated.length > 0) {
+            alert(`Hay alumnos con más de un archivo asignado:\n\n${duplicated.map((n) => `• ${n}`).join("\n")}\n\nDeja un solo archivo por alumno (quita los demás o asígnalos a otro alumno).`);
+            return;
+        }
+
+        // Alumnos que ya tienen entrega: se reemplaza solo con confirmación
+        // explícita. La corrección anterior vuelve a "pendiente" y la nota
+        // auditada queda guardada en el historial (ver gradingReset.ts).
+        const replacements = pending.filter((f) => f.studentId && existingByStudent.has(f.studentId));
+        if (replacements.length > 0) {
+            const lines = replacements
+                .map((f) => `• ${nameOf(f.studentId!)}: ${describeExisting(existingByStudent.get(f.studentId!))}`)
+                .join("\n");
+            const ok = confirm(
+                `${replacements.length} alumno(s) ya tienen una entrega en esta evaluación:\n\n${lines}\n\n` +
+                `Si continúas, se reemplaza su archivo y la corrección anterior vuelve a "pendiente" ` +
+                `(la nota auditada queda guardada en el historial de versiones). ¿Continuar?`,
+            );
+            if (!ok) return;
+        }
+        const replaceIds = new Set(replacements.map((f) => f.studentId!));
+
         setUploading(true);
         try {
             for (const entry of pending) {
@@ -322,7 +387,7 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                 // fila queda en error en vez de girando indefinidamente.
                 let result: FileEntry;
                 try {
-                    result = await uploadOne(entry, setPhase);
+                    result = await uploadOne(entry, setPhase, !!entry.studentId && replaceIds.has(entry.studentId));
                 } catch (e) {
                     console.error("[ingresar] fallo al procesar", entry.file.name, e);
                     result = {
@@ -335,6 +400,9 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
             }
         } finally {
             setUploading(false);
+            // Refresca las entregas existentes para que los avisos de
+            // "ya tiene una entrega" reflejen lo recién subido.
+            void loadEvaluation();
         }
     }
 
@@ -540,7 +608,21 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                                                             <option key={s.id} value={s.id}>{s.name}</option>
                                                         ))}
                                                     </select>
-                                                ) : (
+                                                ) : null}
+                                                {entry.status === "pending" && entry.studentId && (() => {
+                                                    const existing = describeExisting(existingByStudent.get(entry.studentId));
+                                                    const repeated = pending.filter((f) => f.studentId === entry.studentId).length > 1;
+                                                    if (!existing && !repeated) return null;
+                                                    return (
+                                                        <div className="small text-warning-emphasis mt-1 d-flex align-items-start gap-1">
+                                                            <AlertCircle size={13} className="flex-shrink-0 mt-1" />
+                                                            <span>
+                                                                {repeated ? "Este alumno tiene otro archivo en la lista." : `${existing} — se reemplazará.`}
+                                                            </span>
+                                                        </div>
+                                                    );
+                                                })()}
+                                                {entry.status !== "pending" && (
                                                     <span className="small">
                                                         {students.find((s) => s.id === entry.studentId)?.name ?? "—"}
                                                     </span>

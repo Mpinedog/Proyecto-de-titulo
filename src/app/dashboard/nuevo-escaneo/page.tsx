@@ -374,6 +374,15 @@ export default function NuevoEscaneoPage() {
             return;
         }
 
+        // 27-sep-2026: dos archivos para el mismo alumno se pisarían entre sí
+        // (una sola entrega por alumno y evaluación).
+        const porAlumno = new Map<string, number>();
+        for (const item of uploaded) porAlumno.set(item.studentId as string, (porAlumno.get(item.studentId as string) ?? 0) + 1);
+        if ([...porAlumno.values()].some((n) => n > 1)) {
+            alert("Hay alumnos con más de un archivo asignado. Deja un solo archivo por alumno antes de guardar.");
+            return;
+        }
+
         const records = uploaded.map((item) => ({
             studentId: item.studentId as string,
             fileName: item.uploadedUrl as string,
@@ -381,18 +390,51 @@ export default function NuevoEscaneoPage() {
 
         setIsSaving(true);
 
-        try {
+        type BatchResult = {
+            saved?: number;
+            results?: Array<{ studentId: string; submissionId: string }>;
+            errors?: Array<{ record: string; error: string; code?: string; studentId?: string }>;
+        };
+        const sendBatch = async (batch: Array<{ studentId: string; fileName: string; replaceExisting?: boolean }>) => {
             const response = await fetch("/api/records/batch", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ assessmentId: selectedEvaluationId, records }),
+                body: JSON.stringify({ assessmentId: selectedEvaluationId, records: batch }),
             });
+            return parseJsonSafe<BatchResult>(response);
+        };
 
-            const result = await parseJsonSafe<{
-                saved?: number;
-                results?: Array<{ studentId: string; submissionId: string }>;
-                errors?: Array<{ record: string; error: string }>;
-            }>(response);
+        try {
+            let result = await sendBatch(records);
+
+            // 27-sep-2026: alumnos que ya tenían una entrega en esta evaluación.
+            // El backend no la reemplaza sin confirmación; se pregunta una vez
+            // y se reenvían solo esos registros con replaceExisting.
+            const conflicts = (result.errors ?? []).filter((e) => e.code === "EXISTING_SUBMISSION" && e.studentId);
+            if (conflicts.length > 0) {
+                const ok = confirm(
+                    `${conflicts.length} alumno(s) ya tienen una entrega en esta evaluación:\n\n` +
+                    conflicts.map((c) => `• ${students.find((st) => st.id === c.studentId)?.name ?? c.record}`).join("\n") +
+                    `\n\nSi continúas, se reemplaza su archivo y la corrección anterior vuelve a "pendiente" ` +
+                    `(la nota auditada queda guardada en el historial de versiones). ¿Reemplazar?`,
+                );
+                if (ok) {
+                    const conflictIds = new Set(conflicts.map((c) => c.studentId));
+                    const retry = await sendBatch(
+                        records.filter((r) => conflictIds.has(r.studentId)).map((r) => ({ ...r, replaceExisting: true })),
+                    );
+                    result = {
+                        ...retry,
+                        success: (result.saved ?? 0) + (retry.saved ?? 0) > 0,
+                        saved: (result.saved ?? 0) + (retry.saved ?? 0),
+                        results: [...(result.results ?? []), ...(retry.results ?? [])],
+                        errors: [
+                            ...(result.errors ?? []).filter((e) => e.code !== "EXISTING_SUBMISSION"),
+                            ...(retry.errors ?? []),
+                        ],
+                    };
+                }
+            }
             if (!result.success) throw new Error(result.error ?? "No se pudieron guardar los resultados");
 
             // Corrección automática, igual que en "Ingresar Exámenes": solo si

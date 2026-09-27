@@ -5,6 +5,7 @@ import { routeSubmission } from "@/lib/router";
 import { checkCorrectionLimit } from "@/lib/correctionLimit";
 import { getSession } from "@/lib/auth";
 import { loadStudentInput } from "@/lib/studentImage";
+import { archiveHumanAudit } from "@/lib/gradingReset";
 
 export async function POST(
     request: NextRequest,
@@ -153,6 +154,14 @@ export async function POST(
         // Persist grading if submission exists
         if (submission) {
             await prisma.$transaction(async (tx) => {
+                // 27-sep-2026: una corrección nueva de la IA reemplaza a la
+                // anterior también en lo que se muestra. Antes la nota final
+                // auditada quedaba pegada y tapaba el resultado nuevo (las
+                // vistas muestran finalGrade ?? aiGrade). La auditoría previa
+                // se archiva en su GradingVersion antes de borrarla.
+                const previous = await tx.grading.findUnique({ where: { submissionId: submission.id }, select: { id: true } });
+                if (previous) await archiveHumanAudit(tx, previous.id, submission.fileUrl);
+
                 const grading = await tx.grading.upsert({
                     where: { submissionId: submission.id },
                     update: {
@@ -161,6 +170,10 @@ export async function POST(
                         aiGeneralFeedback: result.generalFeedback,
                         confidenceScore: result.confidenceScore,
                         status: "AI_GRADED",
+                        finalTotalScore: null,
+                        finalGrade: null,
+                        finalGeneralFeedback: null,
+                        auditedById: null,
                     },
                     create: {
                         submissionId: submission.id,
@@ -228,10 +241,13 @@ export async function POST(
                         systemPrompt: result.systemPromptUsed,
                         renderedUserPrompt: result.userPromptUsed,
                         pautaFileUrlUsed: assessment.rubricFileUrl,
+                        submissionFileUrlUsed: submission.fileUrl,
                         temperature: assessment.aiTemperature,
                         examType: assessment.aiExamType,
                         extraContext: assessment.aiExtraContext,
                         totalScore: result.totalScore,
+                        holisticTotalScore: result.holisticTotalScore,
+                        totalSource: result.totalSource,
                         grade: result.nota,
                         generalFeedback: result.generalFeedback,
                         confidenceScore: result.confidenceScore,

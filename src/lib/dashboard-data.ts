@@ -3,12 +3,12 @@ import type { DashboardRecord, AppGradingDetail } from "./types";
 export type { DashboardRecord };
 
 export function parseScore(record: DashboardRecord): number | null {
-    if (!record.grading) return null;
+    if (!record.grading || record.grading.status === "PENDING") return null;
     return Number(record.grading.aiTotalScore);
 }
 
 export function parsePercentage(record: DashboardRecord): number | null {
-    if (!record.grading) return null;
+    if (!record.grading || record.grading.status === "PENDING") return null;
     const score = Number(record.grading.aiTotalScore);
     const max = record.assessment ? Number(record.assessment.maxTotalScore) : 100;
     if (!max) return null;
