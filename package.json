@@ -15,7 +15,8 @@
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose down",
     "db:status": "docker compose ps",
-    "db:prepare": "prisma generate && prisma db push && prisma db seed"
+    "db:prepare": "prisma generate && prisma db push && prisma db seed",
+    "db:alumnos-prueba": "node prisma/alumnos-prueba.mjs"
   },
   "prisma": {
     "seed": "node prisma/seed.mjs"
