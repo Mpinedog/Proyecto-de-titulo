@@ -42,7 +42,7 @@ export async function POST(
 
         const assessment = await prisma.assessment.findUnique({
             where: { id },
-            include: { course: { select: { professorId: true } } },
+            include: { course: { select: { professorId: true, name: true } } },
         });
         if (!assessment) {
             return NextResponse.json({ success: false, error: "Evaluación no encontrada" }, { status: 404 });
@@ -74,6 +74,7 @@ export async function POST(
                 pautaInput,
                 id,
                 policies.map((p) => ({ subject: p.subject, label: p.label })),
+                { title: assessment.title, courseName: assessment.course.name, description: assessment.description },
             );
             const extracted = structure.criteria;
             // 27-sep-2026: asignatura propuesta por el Agente de pauta. No pisa

@@ -2,10 +2,11 @@
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { ArrowLeft, Brain, Check, Eye, History, Pencil, RefreshCw, Save, Trash2, Upload, Download, FileText, X, BarChart2, Inbox, AlertCircle, ClipboardCheck, Send } from "lucide-react";
+import { Clock, ArrowLeft, Brain, Check, Eye, History, Pencil, RefreshCw, Save, Trash2, Upload, Download, FileText, X, BarChart2, Inbox, AlertCircle, ClipboardCheck, Send } from "lucide-react";
 import { Card, Button, Modal, PageHeader, StatCard } from "@/components/common";
-import { percentageToGrade } from "@/lib/grading";
+import { DEFAULT_PASSING_PCT, percentageToGrade } from "@/lib/grading";
 import { exportEvaluationExcel } from "@/lib/excelExport";
+import { formatDuration } from "@/lib/duration";
 import { effortLabel, getModel, modelBadgeClass, modelLabel, modelsByProvider, thinkingLabel, type Provider } from "@/lib/models";
 import { AnalyticsTab } from "./AnalyticsTab";
 
@@ -119,6 +120,14 @@ type Submission = {
     grading: Grading | null;
 };
 
+type CorrectionTimingView = {
+    count: number;
+    avgMs: number | null;
+    totalMs: number;
+    estimateAvgMs: number;
+    estimateSource: "evaluacion" | "general" | "referencia";
+};
+
 type Assessment = {
     id: string;
     courseId: string;
@@ -206,13 +215,15 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     // AI config state. 27-sep-2026: el modelo y la temperatura vacíos ("" /
     // useSubjectTemperature) significan "según la asignatura" (tabla de ruteo).
     const [policies, setPolicies] = useState<RoutingPolicyView[]>([]);
+    // 27-sep-2026: tiempos de corrección con IA de esta evaluación (registro de ejecuciones).
+    const [timing, setTiming] = useState<CorrectionTimingView | null>(null);
     // Qué proveedores tienen clave API configurada en el servidor (solo sí/no).
     const [providerKeys, setProviderKeys] = useState<Partial<Record<Provider, boolean>>>({});
     const [subjectCategory, setSubjectCategory] = useState<string>("");
     const [showGuidance, setShowGuidance] = useState(false);
     const [useSubjectTemperature, setUseSubjectTemperature] = useState(true);
     const [aiTemperature, setAiTemperature] = useState<number>(0.1);
-    const [aiPassingPct, setAiPassingPct] = useState<number>(60);
+    const [aiPassingPct, setAiPassingPct] = useState<number>(DEFAULT_PASSING_PCT);
     const [aiSystemPrompt, setAiSystemPrompt] = useState<string>("");
     const [aiExtraContext, setAiExtraContext] = useState<string>("");
     const [aiModel, setAiModel] = useState<string>("");
@@ -256,7 +267,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
             fetch(`/api/records?assessmentId=${evaluationId}`),
             fetch("/api/routing-policies"),
         ]);
-        const evalData = await evalRes.json() as { success: boolean; evaluation: Assessment };
+        const evalData = await evalRes.json() as { success: boolean; evaluation: Assessment; timing?: CorrectionTimingView };
         const subData = await subRes.json() as { success: boolean; submissions?: Submission[]; records?: Submission[] };
         const policiesData = await policiesRes.json().catch(() => null) as { success: boolean; policies?: RoutingPolicyView[]; providerKeys?: Partial<Record<Provider, boolean>> } | null;
         if (policiesData?.success) {
@@ -265,6 +276,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
         }
 
         if (evalData.success) {
+            setTiming(evalData.timing ?? null);
             const ev = evalData.evaluation;
             setAssessment(ev);
             setCriteriaList(
@@ -279,7 +291,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
             setSubjectCategory(ev.subjectCategory ?? "");
             setUseSubjectTemperature(ev.aiTemperature == null);
             if (ev.aiTemperature != null) setAiTemperature(ev.aiTemperature);
-            setAiPassingPct(ev.aiPassingPct ?? 60);
+            setAiPassingPct(ev.aiPassingPct ?? DEFAULT_PASSING_PCT);
             setAiSystemPrompt(ev.aiSystemPrompt ?? "");
             setAiExtraContext(ev.aiExtraContext ?? "");
             // Ids antiguos (p. ej. el snapshot con fecha de Haiku) se muestran con su id del catálogo.
@@ -518,7 +530,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
         if (!editSub) return;
         setEditSaving(true);
         const maxTotal = num(assessment?.maxTotalScore ?? 100);
-        const passingPct = assessment?.aiPassingPct ?? 60;
+        const passingPct = assessment?.aiPassingPct ?? DEFAULT_PASSING_PCT;
         const hasCriteria = Object.keys(editCriteriaScores).length > 0;
 
         let finalTotalScore: number;
@@ -573,7 +585,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     submissionId: submission.id,
-                    passingPercentage: assessment.aiPassingPct ?? 60,
+                    passingPercentage: assessment.aiPassingPct ?? DEFAULT_PASSING_PCT,
                 }),
             });
             const data = await res.json() as { success: boolean; error?: string };
@@ -589,7 +601,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
         exportEvaluationExcel({
             assessmentTitle: assessment.title,
             maxTotalScore: num(assessment.maxTotalScore),
-            passingPct: assessment.aiPassingPct ?? 60,
+            passingPct: assessment.aiPassingPct ?? DEFAULT_PASSING_PCT,
             criteria: criteria.map((c) => ({ id: c.id, name: c.name, maxScore: num(c.maxScore) })),
             submissions,
         });
@@ -619,7 +631,14 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
             ? `Todas las entregas ya tienen calificación. ¿Volver a calificar las ${targets.length} con IA?\n\nLas revisiones del profesor quedan guardadas en el historial de versiones.`
             : `¿Calificar con IA ${targets.length} entrega${targets.length === 1 ? "" : "s"} sin corregir?`;
         const omitidas = skipped > 0 ? `\n\nSe omiten ${skipped} sin archivo calificable.` : "";
-        if (!confirm(`${aviso}${omitidas}\n\nCada corrección usa créditos de la API de IA.`)) return;
+        // Estimación: entregas × promedio (de esta evaluación si ya tiene correcciones).
+        const perTest = timing?.estimateAvgMs ?? 60_000;
+        const fuente = timing?.estimateSource === "evaluacion" ? "en esta evaluación"
+            : timing?.estimateSource === "general" ? "en todas las correcciones hasta ahora"
+            : "de referencia";
+        const estimado = `\n\nTiempo estimado: ${formatDuration(targets.length * perTest)} (${formatDuration(perTest)} por prueba ${fuente}; se corrigen una tras otra).`;
+        if (!confirm(`${aviso}${omitidas}${estimado}\n\nCada corrección usa créditos de la API de IA.`)) return;
+        const startedAt = Date.now();
 
         let graded = 0;
         const errors: string[] = [];
@@ -635,7 +654,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({
                             submissionId: submission.id,
-                            passingPercentage: assessment.aiPassingPct ?? 60,
+                            passingPercentage: assessment.aiPassingPct ?? DEFAULT_PASSING_PCT,
                         }),
                     });
                     const data = await res.json().catch(() => ({ success: false, error: `Respuesta inválida del servidor (HTTP ${res.status})` })) as { success: boolean; error?: string };
@@ -662,6 +681,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
             `✓ Calificadas: ${graded}`,
             `— Omitidas (sin archivo soportado): ${skipped}`,
             `✗ Errores: ${errors.length}`,
+            `⏱ Tiempo total: ${formatDuration(Date.now() - startedAt)}${graded > 0 ? ` (${formatDuration((Date.now() - startedAt) / graded)} por prueba)` : ""}`,
         ];
         if (stoppedByLimit) lines.push("", `Se detuvo el lote: ${stoppedByLimit}`);
         if (errors.length > 0) lines.push("", ...errors.slice(0, 5), ...(errors.length > 5 ? [`... y ${errors.length - 5} más`] : []));
@@ -752,11 +772,11 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                 }
             />
 
-            <div className="row g-3 mb-4">
-                <div className="col-6 col-xl-3">
+            <div className="row g-3 mb-4 row-cols-2 row-cols-xl-5">
+                <div className="col">
                     <StatCard label="Entregas" value={submissions.length} icon={<Inbox size={18} />} tone="neutral" />
                 </div>
-                <div className="col-6 col-xl-3">
+                <div className="col">
                     <StatCard
                         label="Por revisar"
                         value={aiGradedCount}
@@ -764,11 +784,22 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                         tone={aiGradedCount > 0 ? "warning" : "neutral"}
                     />
                 </div>
-                <div className="col-6 col-xl-3">
+                <div className="col">
                     <StatCard label="Revisadas" value={auditedCount} icon={<ClipboardCheck size={18} />} tone="info" />
                 </div>
-                <div className="col-6 col-xl-3">
+                <div className="col">
                     <StatCard label="Publicadas" value={publishedCount} icon={<Send size={18} />} tone="success" />
+                </div>
+                <div className="col">
+                    <StatCard
+                        label="Tiempo por prueba (IA)"
+                        value={formatDuration(timing?.avgMs ?? null)}
+                        hint={timing && timing.count > 0
+                            ? `${formatDuration(timing.totalMs)} en ${timing.count} ${timing.count === 1 ? "corrección" : "correcciones"}`
+                            : "Aún sin correcciones"}
+                        icon={<Clock size={18} />}
+                        tone="neutral"
+                    />
                 </div>
             </div>
 
@@ -830,7 +861,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                 {submissions.map((submission) => {
                                     const isEditing = editingRow === submission.id;
                                     const maxTotal = num(assessment.maxTotalScore);
-                                    const passingPct = assessment.aiPassingPct ?? 60;
+                                    const passingPct = assessment.aiPassingPct ?? DEFAULT_PASSING_PCT;
 
                                     // Live-computed values while editing
                                     const liveTotal = isEditing
@@ -1044,7 +1075,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                     <AnalyticsTab
                         submissions={submissions}
                         criteria={criteria}
-                        passingPct={assessment.aiPassingPct ?? 60}
+                        passingPct={assessment.aiPassingPct ?? DEFAULT_PASSING_PCT}
                     />
                 </Card>
             )}
@@ -1336,7 +1367,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                     />
                                     <span className="input-group-text">%</span>
                                 </div>
-                                <div className="form-text">Umbral para convertir puntaje a nota 4.0 en escala chilena 1–7.</div>
+                                <div className="form-text">Porcentaje del puntaje con que se obtiene un 4,0 (escala 1–7). Con 50 % la nota es lineal: 1 + 6 × puntaje / máximo.</div>
                             </div>
                         </Card>
                     </div>
@@ -1749,7 +1780,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
             >
                 {editSub && (() => {
                     const maxTotal = num(assessment?.maxTotalScore ?? 100);
-                    const passingPct = assessment?.aiPassingPct ?? 60;
+                    const passingPct = assessment?.aiPassingPct ?? DEFAULT_PASSING_PCT;
                     const details = editSub.grading?.gradingDetails ?? [];
                     const hasCriteria = details.length > 0;
 

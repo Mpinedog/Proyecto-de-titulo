@@ -4,6 +4,7 @@ import { requireAssessmentAccess } from "@/lib/authz";
 import { deleteUploadFolders, pautaFolder, submissionsFolder } from "@/lib/storage";
 import { getModel } from "@/lib/models";
 import { getRoutingPolicies } from "@/lib/routingPolicies";
+import { assessmentTiming } from "@/lib/gradingTiming";
 
 export async function GET(
     _request: NextRequest,
@@ -41,7 +42,9 @@ export async function GET(
         if (!assessment) {
             return NextResponse.json({ success: false, error: "Evaluación no encontrada" }, { status: 404 });
         }
-        return NextResponse.json({ success: true, evaluation: assessment });
+        // 27-sep-2026: tiempos de corrección con IA (promedio, total y estimación del próximo lote).
+        const timing = await assessmentTiming(id);
+        return NextResponse.json({ success: true, evaluation: assessment, timing });
     } catch {
         return NextResponse.json({ success: false, error: "Error al obtener evaluación" }, { status: 500 });
     }

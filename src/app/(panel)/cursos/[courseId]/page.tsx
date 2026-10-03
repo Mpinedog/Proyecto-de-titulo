@@ -4,6 +4,7 @@ import Link from "next/link";
 import { ArrowLeft, BookOpen, Plus, Users, FileText, Upload, X, CheckCircle, BarChart2, Download } from "lucide-react";
 import { Card, Button, Modal } from "@/components/common";
 import { ClickableRow } from "@/components/ClickableRow";
+import { formatDuration } from "@/lib/duration";
 import { exportGradebookExcel } from "@/lib/excelExport";
 
 type Student = { id: string; name: string; email: string };
@@ -18,6 +19,10 @@ type Assessment = {
     _count: { submissions: number; rubricCriteria: number };
     submissions: AssessmentSub[];
 };
+// 27-sep-2026: tiempo de corrección con IA (registro de ejecuciones).
+type TimingView = { count: number; avgMs: number | null; totalMs: number };
+type CourseTiming = { byAssessment: Record<string, TimingView>; total: TimingView };
+
 type Course = {
     id: string;
     code: string;
@@ -147,11 +152,13 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
     const [gradesLoading, setGradesLoading] = useState(false);
     const [gradesData, setGradesData] = useState<GradesData | null>(null);
 
+    const [timing, setTiming] = useState<CourseTiming | null>(null);
     const loadCourse = useCallback(async () => {
         setLoading(true);
         const res = await fetch(`/api/courses/${courseId}`);
-        const data = await res.json() as { success: boolean; course?: Course };
+        const data = await res.json() as { success: boolean; course?: Course; timing?: CourseTiming };
         if (data.success && data.course) setCourse(data.course);
+        setTiming(data.timing ?? null);
         setLoading(false);
     }, [courseId]);
 
@@ -338,6 +345,9 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                     <h1 className="h2 fw-bold mb-1">{course.name}</h1>
                     <p className="text-secondary mb-0">
                         Profesor: {course.professor.name} &middot; {course.enrollments.length} estudiantes &middot; {course.assessments.length} evaluaciones
+                        {timing && timing.total.count > 0 && (
+                            <> &middot; Corrección IA: {formatDuration(timing.total.totalMs)} en {timing.total.count} prueba{timing.total.count === 1 ? "" : "s"} ({formatDuration(timing.total.avgMs)} por prueba)</>
+                        )}
                     </p>
                 </div>
                 <Link href={`/cursos/${courseId}/evaluaciones/nueva`} className="text-decoration-none">
@@ -386,6 +396,7 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                                         <th className="text-center">Entregas</th>
                                         <th className="text-center">Calificados</th>
                                         <th className="text-center">Criterios</th>
+                                        <th className="text-center">Tiempo IA</th>
                                         <th className="text-end">Por revisar</th>
                                     </tr>
                                 </thead>
@@ -408,6 +419,11 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                                                     </span>
                                                 </td>
                                                 <td className="text-center">{a._count.rubricCriteria}</td>
+                                                <td className="text-center small text-secondary">
+                                                    {timing?.byAssessment[a.id]
+                                                        ? <span title={`${formatDuration(timing.byAssessment[a.id].avgMs)} por prueba`}>{formatDuration(timing.byAssessment[a.id].totalMs)}</span>
+                                                        : "—"}
+                                                </td>
                                                 <td className="text-end">
                                                     {aiGraded > 0
                                                         ? <span className="app-soft-badge bg-warning-subtle text-warning-emphasis">{aiGraded} por revisar</span>

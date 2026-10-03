@@ -18,7 +18,7 @@ npm run lint / lint:fix
 - `session.ts` — parse/build de la cookie, firmada con HMAC (`SESSION_SECRET`) desde el 26-sep-2026.
 - `prisma.ts` — cliente Prisma singleton.
 - `types.ts` — tipos de dominio `AppXxx` (`AppUser`, `AppCourse`, `AppSubmission`, etc.) para las vistas, **separados a mano** de los modelos de `schema.prisma` — no hay generación automática, así que si agregás un campo al schema hay que reflejarlo acá también.
-- `grading.ts` — `percentageToGrade`: escala chilena 1.0–7.0, lineal por tramos alrededor del % de aprobación (default 60%). Único lugar donde debe vivir esta fórmula en TypeScript.
+- `grading.ts` — `percentageToGrade`: escala chilena 1.0–7.0, lineal por tramos alrededor del % de aprobación (default 50% desde el 03-oct-2026, `DEFAULT_PASSING_PCT`: es la escala del curso, nota = 1 + 6 × puntaje / máximo; antes 60%). Único lugar donde debe vivir esta fórmula en TypeScript.
 - `gradingService.ts` — servicio único de corrección (preparar → Router → Grader → guardar); lo usan `/api/evaluations/[id]/grade` y el benchmark (P2).
 - `router.ts` — Agente Router: elige el agente corrector según la asignatura de la evaluación y la tabla de ruteo (`RoutingPolicy`). Código, sin LLM.
 - `routingPolicies.ts` — políticas por defecto de la tabla de ruteo (Álgebra Lineal, Cálculo, EDO, General) y sus guías de corrección; se crean solas en la base.

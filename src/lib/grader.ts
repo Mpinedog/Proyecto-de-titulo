@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { percentageToGrade } from "@/lib/grading";
+import { DEFAULT_PASSING_PCT, percentageToGrade } from "@/lib/grading";
 import { markTraceFailed, runLlm } from "@/lib/llmRun";
 import type { RoutingDecision } from "@/lib/router";
 import { DEFAULT_MAX_TOKENS, type Effort, type ThinkingMode } from "@/lib/models";
@@ -214,7 +214,7 @@ export async function gradeSubmission(
     const startTime = Date.now();
     const cfg = ctx.options;
     const model = routing.model;
-    const passingPercentage = cfg?.passingPct ?? ctx.passingPercentage ?? 60;
+    const passingPercentage = cfg?.passingPct ?? ctx.passingPercentage ?? DEFAULT_PASSING_PCT;
 
     // Si el profesor fija un system prompt propio, tiene prioridad sobre la
     // guía de la asignatura (se asume que ya cubre lo que necesita).

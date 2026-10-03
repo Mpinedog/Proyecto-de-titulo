@@ -63,6 +63,24 @@ Cambios de comportamiento a tener presentes:
 - Elegir Opus 4.8 en Config IA fallaba siempre con error 400 (la app mandaba temperatura, que ese modelo rechaza). Ahora la temperatura se omite en los modelos que no la aceptan y queda anotado en el registro.
 - Opus 5 lleva respaldo ante rechazos: si declina una corrección, la API la reintenta con Opus 4.8 en la misma llamada; el registro y la versión guardan el modelo que respondió.
 
+### P1.5 — Mejoras del motor (comentarios al documento del Hito 1 PT2, 27-sep)
+
+- [x] (hecho 27-sep; probado con pauta real el 03-oct) **El Agente de pauta debe usar también el título, el curso y la descripción para clasificar la asignatura.** Hoy el prompt (`buildUserPrompt` en `src/lib/pautaStructure.ts`) solo recibe la pauta adjunta y la lista de asignaturas: no ve el nombre de la evaluación ni del curso. Si el título o el curso dicen el ramo ("Álgebra Lineal", "Cálculo I"), es una señal fuerte y barata. Mantener la regla de que manda el contenido de las preguntas cuando el título es ambiguo o genérico ("Prueba 1").
+- [x] (hecho 27-sep, salvo el paralelismo, que sigue pendiente) **Tiempo de corrección por prueba y por curso.** El registro ya guarda el tiempo de cada ejecución (en la demo: 56,5 s por prueba de 4 páginas; Agente de pauta 21 s una vez por evaluación), pero la app no lo muestra de forma útil. Agregar: tiempo promedio por corrección y total del lote en la evaluación; tiempo total por curso; y una estimación antes de "Calificar todo" (N entregas × promedio, p. ej. 40 pruebas ≈ 38 min en serie). Evaluar correr 2–3 correcciones en paralelo para bajar el total (cuidando los límites de uso de cada proveedor). Sirve también como métrica de latencia para el benchmark y la memoria.
+
+- [x] **Escala de notas del curso (03-oct):** la exigencia por defecto pasó de 60 % a 50 % (`DEFAULT_PASSING_PCT` en `src/lib/grading.ts`), que equivale a nota = 1 + 6 × puntaje / máximo, la escala que usa Álgebra Lineal. Cada evaluación puede fijar la suya. La vista de revisión ahora respeta el porcentaje de la evaluación.
+
+### Primera comparación IA vs. humano (03-oct, 8 pruebas reales anonimizadas, Prueba 1 de Álgebra Lineal)
+
+Detalle y tablas en Notion ("Primera comparación IA vs. corrección humana"). Resumen, en puntos (P1 y P2 valen 6 cada una; la planilla no trae subpreguntas):
+
+- Sonnet 4.6: P1 sesgo +1,31 (MAE 1,31), P2 sesgo −0,54 (MAE 0,91), total MAE 0,90 sobre 12; aprobado Kappa 0,71, F1 0,80. Los errores de P1 y P2 se compensan en el total.
+- Sonnet 5: P1 sesgo +1,06 (MAE 1,19), P2 sesgo +0,14 (MAE 0,41, ICC 0,95), total MAE 1,25; aprobado Kappa 0,33, F1 0,57. Mejor por pregunta, peor en la nota final; 32 s por prueba contra 69 s.
+- Los dos modelos sobrepuntúan P1 en ~1 punto: hipótesis de que el corrector humano fue más exigente en P1 que la pauta escrita.
+- [ ] Pedir a Raimundo / ayudantes el puntaje humano por subpregunta (sobre todo de P1).
+- [ ] Usar el error por pregunta, no la nota final, como métrica para elegir modelo en el benchmark.
+- [ ] Repetir con más pruebas, más modelos y más de una corrida por prueba (n = 8 no alcanza para afirmar la meta de Kappa).
+
 ### P2 — Benchmark (OE7)
 
 **Criterio: gasto mínimo** (decisión del 27-sep). Estimación por corrección con ~12k tokens de entrada y ~3k de salida, sin razonamiento extendido (con razonamiento la salida puede duplicarse o triplicarse): GPT-6 Luna ≈ US$0,003 · Gemini 3.8 Flash ≈ 0,02 · Haiku 4.5 ≈ 0,03 · Sonnet 5 / GPT-6 Sol ≈ 0,05 · Gemini 3.1 Pro ≈ 0,06 · Sonnet 4.6 ≈ 0,07–0,08 (medido) · Opus 5 ≈ 0,14 · GPT-6 Astra ≈ 0,27. La salida cuesta 5× la entrada: el largo del razonamiento que pide el prompt es lo que más pesa.

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { courseTiming } from "@/lib/gradingTiming";
 import { prisma } from "@/lib/prisma";
 import { requireCourseAccess } from "@/lib/authz";
 import { deleteUploadFolders, pautaFolder, submissionsFolder } from "@/lib/storage";
@@ -37,7 +38,9 @@ export async function GET(
         if (!course) {
             return NextResponse.json({ success: false, error: "Curso no encontrado" }, { status: 404 });
         }
-        return NextResponse.json({ success: true, course });
+        // 27-sep-2026: tiempo de corrección con IA por evaluación y del curso completo.
+        const timing = await courseTiming(course.assessments.map((a) => a.id));
+        return NextResponse.json({ success: true, course, timing });
     } catch {
         return NextResponse.json({ success: false, error: "Error al obtener curso" }, { status: 500 });
     }

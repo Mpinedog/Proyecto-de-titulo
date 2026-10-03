@@ -118,7 +118,7 @@ def cargar_dataset_csv(path: str) -> list[ComparisonRecord]:
     return registros
 
 
-def _a_categorias_aprobado(registros: list["ComparisonRecord"], passing_pct: float = 60.0) -> tuple[list[int], list[int]]:
+def _a_categorias_aprobado(registros: list["ComparisonRecord"], passing_pct: float = 50.0) -> tuple[list[int], list[int]]:
     """Convierte puntajes continuos a etiquetas binarias aprobado/reprobado
     (1/0) — Kappa y F1 clásicos se definen sobre clases discretas, no sobre
     notas continuas."""
@@ -182,7 +182,7 @@ def interpretar_kappa(kappa: float) -> str:
     return "acuerdo casi perfecto"
 
 
-def validar_contra_humano(path: str, passing_pct: float = 60.0) -> None:
+def validar_contra_humano(path: str, passing_pct: float = 50.0) -> None:
     """Modo --validar-humano: carga el CSV con notas humano vs. IA, calcula
     Kappa de Cohen y F1-Score (sobre aprobado/reprobado) y muestra un reporte.
     Corre tanto sobre el TOTAL de cada entrega como por criterio individual

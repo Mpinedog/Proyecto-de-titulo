@@ -4,7 +4,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, CheckCircle, Download, FileText, Brain } from "lucide-react";
 import { Card } from "@/components/common";
-import { percentageToGrade } from "@/lib/grading";
+import { DEFAULT_PASSING_PCT, percentageToGrade } from "@/lib/grading";
 import { effortLabel, modelLabel, thinkingLabel } from "@/lib/models";
 
 type RubricCriteria = { id: string; name: string; maxScore: string | number; description: string | null };
@@ -63,6 +63,7 @@ type Submission = {
         id: string;
         title: string;
         maxTotalScore: string | number;
+        aiPassingPct: number | null;
         rubricFileUrl: string | null;
         aiSystemPrompt: string | null;
         aiExtraContext: string | null;
@@ -153,7 +154,7 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
         ? Object.values(criteriaScores).reduce((a, b) => a + b, 0)
         : totalScoreInput;
     const maxTotal = submission ? num(submission.assessment.maxTotalScore) : 100;
-    const computedGrade = maxTotal > 0 ? percentageToGrade((computedTotal / maxTotal) * 100) : 0;
+    const computedGrade = maxTotal > 0 ? percentageToGrade((computedTotal / maxTotal) * 100, submission?.assessment.aiPassingPct ?? DEFAULT_PASSING_PCT) : 0;
 
     async function handleSave(action: "approve" | "publish") {
         if (!submission?.grading) return;

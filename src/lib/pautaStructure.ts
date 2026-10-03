@@ -32,6 +32,15 @@ export interface SubjectOption {
     label: string;
 }
 
+// 27-sep-2026: datos de la evaluación que ayudan a clasificar la asignatura
+// (antes el agente solo veía la pauta). Si el título o el curso nombran el
+// ramo es una señal fuerte; si son genéricos ("Prueba 1"), manda el contenido.
+export interface PautaContext {
+    title: string;
+    courseName: string;
+    description: string | null;
+}
+
 export interface PautaStructure {
     criteria: ExtractedCriterion[];
     subject: string | null;
@@ -42,9 +51,14 @@ function buildSystemPrompt(): string {
     return `Eres un asistente que lee pautas de corrección de pruebas universitarias (adjuntas como imagen o PDF, a veces escaneadas a mano) y las convierte en una lista estructurada de preguntas evaluables. Sé preciso: no inventes puntajes ni preguntas que no estén en el documento adjunto.`;
 }
 
-function buildUserPrompt(subjects: SubjectOption[]): string {
+function buildUserPrompt(subjects: SubjectOption[], context: PautaContext): string {
     const subjectList = subjects.map((s) => `- "${s.subject}": ${s.label}`).join("\n");
     return `La pauta de corrección viene adjunta a este mensaje (imagen o PDF). Léela directamente desde el archivo adjunto.
+
+=== DATOS DE LA EVALUACIÓN ===
+Curso: ${context.courseName}
+Evaluación: ${context.title}
+Descripción: ${context.description?.trim() || "Sin descripción"}
 
 === INSTRUCCIONES ===
 Convierte esta pauta en una lista de preguntas evaluables. Para cada pregunta o sub-pregunta que tenga su propio puntaje asignado en la pauta (por ejemplo P1.a.i, P1.a.ii, P2.b, etc.):
@@ -54,13 +68,13 @@ Convierte esta pauta en una lista de preguntas evaluables. Para cada pregunta o 
 4. Usa el puntaje exacto asignado en la pauta para "puntaje_maximo" (número, puede ser decimal).
 5. No agrupes sub-preguntas en una sola si la pauta les asigna puntaje por separado — cada una es una entrada independiente.
 6. No inventes preguntas que no estén en la pauta.
-7. Clasifica la asignatura de la prueba en UNA de estas claves, según el contenido de las preguntas (no solo el título). Si ninguna calza, usa "general":
+7. Clasifica la asignatura de la prueba en UNA de estas claves. Usa como pista el nombre del curso, el título y la descripción de la evaluación: si nombran el ramo (p. ej. "Álgebra Lineal", "Cálculo I"), esa es una señal fuerte. Confírmalo con el contenido de las preguntas; si el curso o el título son genéricos (p. ej. "Prueba 1") o no calzan con las preguntas, decide por el contenido. Si ninguna clave calza, usa "general":
 ${subjectList}
 
 Responde ÚNICAMENTE con un objeto JSON válido con esta estructura exacta:
 {
   "asignatura": "<una de las claves de la lista>",
-  "justificacion_asignatura": "<una frase: qué contenido de la pauta indica esa asignatura>",
+  "justificacion_asignatura": "<una frase: qué indica esa asignatura (curso, título y/o contenido de la pauta)>",
   "criterios": [
     {
       "nombre": "<código o nombre corto de la pregunta>",
@@ -95,6 +109,7 @@ export async function extractRubricStructureFromPauta(
     pautaInput: PautaInput,
     assessmentId: string,
     subjects: SubjectOption[],
+    context: PautaContext,
 ): Promise<PautaStructure> {
     const pautaBlock: Anthropic.ContentBlockParam =
         pautaInput.kind === "image"
@@ -109,7 +124,7 @@ export async function extractRubricStructureFromPauta(
 
     // 26-sep-2026: la llamada queda registrada en EvaluationTrace como
     // agente "Pauta" (antes no dejaba ningún rastro).
-    const userPrompt = buildUserPrompt(subjects);
+    const userPrompt = buildUserPrompt(subjects, context);
     const run = await runLlm({
         agentRole: "Pauta",
         model: PAUTA_MODEL,

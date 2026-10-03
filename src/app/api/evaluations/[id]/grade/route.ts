@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { DEFAULT_PASSING_PCT } from "@/lib/grading";
 import { checkCorrectionLimit } from "@/lib/correctionLimit";
 import { requireAssessmentAccess } from "@/lib/authz";
 import { GradingError, prepareGrading, runGrading, saveGrading } from "@/lib/gradingService";
@@ -31,7 +32,7 @@ export async function POST(
         }
 
         const body = await request.json();
-        const passingPercentage = Number(body?.passingPercentage ?? 60);
+        const passingPercentage = Number(body?.passingPercentage ?? DEFAULT_PASSING_PCT);
         const submissionId = String(body?.submissionId ?? body?.recordId ?? "").trim();
         if (!submissionId) {
             return NextResponse.json({ success: false, error: "submissionId es requerido" }, { status: 400 });

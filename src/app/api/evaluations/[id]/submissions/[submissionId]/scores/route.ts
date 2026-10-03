@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { percentageToGrade } from "@/lib/grading";
+import { DEFAULT_PASSING_PCT, percentageToGrade } from "@/lib/grading";
 import { requireAssessmentAccess } from "@/lib/authz";
 
 export async function PATCH(
@@ -35,7 +35,7 @@ export async function PATCH(
         }
 
         const maxTotal = Number(assessment.maxTotalScore);
-        const passingPct = assessment.aiPassingPct ?? 60;
+        const passingPct = assessment.aiPassingPct ?? DEFAULT_PASSING_PCT;
         const totalScore = body.scores.reduce((s, x) => s + x.score, 0);
         const grade = percentageToGrade(maxTotal > 0 ? (totalScore / maxTotal) * 100 : 0, passingPct);
         const newStatus = body.status ?? (submission.grading?.status === "PUBLISHED" ? "PUBLISHED" : "HUMAN_AUDITED");
