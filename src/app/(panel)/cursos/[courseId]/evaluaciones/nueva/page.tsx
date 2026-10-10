@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, Check, FileText, Upload, X } from "lucide-react";
 import { Card } from "@/components/common";
+import { uploadPautaFile } from "@/lib/uploadClient";
 
 // 10-sep-2026: se eliminó el paso de "criterios" manuales del wizard. Con la
 // corrección holística la pauta es la única fuente de CÓMO se corrige (la IA
@@ -66,9 +67,7 @@ export default function NuevaEvaluacionPage({ params }: { params: Promise<{ cour
                 setError("Falta la pauta de corrección.");
                 return;
             }
-            const fd = new FormData();
-            fd.append("file", pautaFile);
-            const pautaRes = await fetch(`/api/evaluations/${evalId}/rubric/extract`, { method: "POST", body: fd });
+            const pautaRes = await uploadPautaFile(pautaFile, evalId);
             const pautaData = await pautaRes.json() as { success: boolean; structureWarning?: string | null; error?: string };
 
             if (!pautaData.success) {

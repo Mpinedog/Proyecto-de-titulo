@@ -7,6 +7,7 @@ import { Card, Button, Modal, PageHeader, StatCard } from "@/components/common";
 import { DEFAULT_PASSING_PCT, percentageToGrade } from "@/lib/grading";
 import { exportEvaluationExcel } from "@/lib/excelExport";
 import { formatDuration } from "@/lib/duration";
+import { uploadPautaFile } from "@/lib/uploadClient";
 import { effortLabel, getModel, modelBadgeClass, modelLabel, modelsByProvider, thinkingLabel, type Provider } from "@/lib/models";
 import { AnalyticsTab } from "./AnalyticsTab";
 
@@ -359,9 +360,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     async function uploadPauta(file: File) {
         setUploadingRubric(true);
         setPautaWarning(null);
-        const fd = new FormData();
-        fd.append("file", file);
-        const res = await fetch(`/api/evaluations/${evaluationId}/rubric/extract`, { method: "POST", body: fd });
+        const res = await uploadPautaFile(file, evaluationId);
         const data = await res.json() as { success: boolean; rubricFileUrl?: string; evaluation?: Assessment; structureWarning?: string | null; error?: string };
         if (!data.success) { setPautaWarning(data.error ?? "Error al subir la pauta."); setUploadingRubric(false); return; }
         if (data.evaluation) {

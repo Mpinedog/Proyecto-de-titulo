@@ -1,13 +1,15 @@
-import { mkdir, readFile, rm, writeFile } from "fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "fs/promises";
 import { join, resolve, sep } from "path";
 import { randomUUID } from "crypto";
 import {
     DeleteObjectsCommand,
     GetObjectCommand,
+    HeadObjectCommand,
     ListObjectsV2Command,
     PutObjectCommand,
     S3Client,
 } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 // 26-sep-2026: almacenamiento privado de las pruebas y pautas subidas.
 //
@@ -29,6 +31,14 @@ import {
 //   AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY). La clave de cada objeto es
 //   "uploads/<carpeta>/<archivo>". El bucket nunca se expone: /api/files lee el
 //   objeto y lo entrega después de verificar permisos.
+//
+// 10-oct-2026: subida directa a S3. En Vercel una función no acepta cuerpos de
+// más de 4,5 MB, y un examen escaneado de varias páginas los supera. Con
+// STORAGE_DRIVER=s3 el navegador pide una URL firmada (createDirectUpload, vía
+// /api/upload/presign) y sube el archivo directo al bucket; el servidor solo
+// recibe la URL lógica y verifica que el objeto exista (uploadExists). Con
+// "local" se sigue subiendo a través del servidor. El bucket necesita CORS que
+// permita PUT desde el dominio de la app (ver docs/deploy-vercel.md).
 
 export const UPLOADS_URL_PREFIX = "/uploads/";
 
@@ -84,7 +94,10 @@ export function parseUploadUrl(url: string): { folder: string; name: string } | 
 interface StorageDriver {
     put(folder: string, name: string, bytes: Buffer): Promise<void>;
     get(folder: string, name: string): Promise<Buffer>;
+    exists(folder: string, name: string): Promise<boolean>;
     deleteFolder(folder: string): Promise<void>;
+    /** Solo S3: URL firmada para que el navegador suba el archivo directo. */
+    presignPut?(folder: string, name: string, contentType: string, size: number): Promise<string>;
 }
 
 function localDriver(): StorageDriver {
@@ -100,6 +113,13 @@ function localDriver(): StorageDriver {
             await writeFile(absolutePath(folder, name), bytes);
         },
         get: (folder, name) => readFile(absolutePath(folder, name)),
+        async exists(folder, name) {
+            try {
+                return (await stat(absolutePath(folder, name))).isFile();
+            } catch {
+                return false;
+            }
+        },
         async deleteFolder(folder) {
             await rm(absolutePath(folder), { recursive: true, force: true });
         },
@@ -126,6 +146,24 @@ function s3Driver(): StorageDriver {
             const object = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key(folder, name) }));
             if (!object.Body) throw new Error("Objeto vacío");
             return Buffer.from(await object.Body.transformToByteArray());
+        },
+        async exists(folder, name) {
+            try {
+                await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key(folder, name) }));
+                return true;
+            } catch {
+                return false;
+            }
+        },
+        // Sin ServerSideEncryption: S3 cifra todo objeto nuevo con SSE-S3 por
+        // defecto, y así el navegador no tiene que mandar ese header. Content-Type
+        // y Content-Length quedan firmados: la subida falla si no calzan.
+        presignPut(folder, name, contentType, size) {
+            return getSignedUrl(
+                client,
+                new PutObjectCommand({ Bucket: bucket, Key: key(folder, name), ContentType: contentType, ContentLength: size }),
+                { expiresIn: 600 },
+            );
         },
         async deleteFolder(folder) {
             const prefix = `uploads/${folder}/`;
@@ -157,10 +195,43 @@ function getDriver(): StorageDriver {
  */
 export async function saveUpload(folder: string, originalName: string, bytes: Buffer): Promise<string> {
     if (!isValidSegment(folder)) throw new Error("Carpeta de destino inválida");
-    const safeOriginal = originalName.replace(/[^a-zA-Z0-9.\-_]/g, "_").replace(/^[._-]+/, "") || "archivo";
-    const name = `${Date.now()}-${randomUUID().slice(0, 8)}-${safeOriginal}`;
+    const name = uniqueName(originalName);
     await getDriver().put(folder, name, bytes);
     return `${UPLOADS_URL_PREFIX}${folder}/${name}`;
+}
+
+function uniqueName(originalName: string): string {
+    const safeOriginal = originalName.replace(/[^a-zA-Z0-9.\-_]/g, "_").replace(/^[._-]+/, "") || "archivo";
+    return `${Date.now()}-${randomUUID().slice(0, 8)}-${safeOriginal}`;
+}
+
+/** Tamaño máximo de un archivo subido directo al bucket. */
+export const MAX_DIRECT_UPLOAD_BYTES = 50 * 1024 * 1024;
+
+/**
+ * Prepara una subida directa desde el navegador (solo STORAGE_DRIVER=s3).
+ * Devuelve null si el almacenamiento no la soporta: el cliente debe subir el
+ * archivo a través del servidor (/api/upload o rubric/extract con formData).
+ */
+export async function createDirectUpload(
+    folder: string,
+    originalName: string,
+    size: number,
+): Promise<{ uploadUrl: string; fileUrl: string; contentType: string } | null> {
+    if (!isValidSegment(folder)) throw new Error("Carpeta de destino inválida");
+    const driver = getDriver();
+    if (!driver.presignPut) return null;
+    const name = uniqueName(originalName);
+    const contentType = contentTypeFor(name);
+    const uploadUrl = await driver.presignPut(folder, name, contentType, size);
+    return { uploadUrl, fileUrl: `${UPLOADS_URL_PREFIX}${folder}/${name}`, contentType };
+}
+
+/** True si la URL lógica apunta a un archivo que existe en el almacenamiento. */
+export async function uploadExists(url: string): Promise<boolean> {
+    const parsed = parseUploadUrl(url);
+    if (!parsed) return false;
+    return getDriver().exists(parsed.folder, parsed.name);
 }
 
 /** Lee un archivo a partir de su URL lógica. Lanza si la URL no es válida o el archivo no existe. */

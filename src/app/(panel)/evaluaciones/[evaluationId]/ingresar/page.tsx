@@ -3,6 +3,7 @@ import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Upload, X, CheckCircle, AlertCircle, FolderOpen, FileText, ImageIcon } from "lucide-react";
 import { Card } from "@/components/common";
+import { uploadSubmissionFile } from "@/lib/uploadClient";
 
 type Student = { id: string; name: string; email: string };
 type Enrollment = { id: string; student: Student };
@@ -261,12 +262,9 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
             return { ...entry, status: "error", message: "Sin alumno asignado" };
         }
 
-        // 1. Upload the actual file to /public/uploads/[evaluationId]/
+        // 1. Subir el archivo (directo a S3 si se puede, ver src/lib/uploadClient.ts).
         setPhase("Subiendo archivo...");
-        const form = new FormData();
-        form.append("file", entry.file);
-        form.append("evaluationId", evaluationId);
-        const uploadRes = await fetch("/api/upload", { method: "POST", body: form });
+        const uploadRes = await uploadSubmissionFile(entry.file, evaluationId);
         const uploadData = await readJson<{ success: boolean; url?: string; error?: string }>(uploadRes, "Al subir el archivo");
         if (!uploadData.success) {
             return { ...entry, status: "error", message: uploadData.error ?? "Error al subir archivo" };

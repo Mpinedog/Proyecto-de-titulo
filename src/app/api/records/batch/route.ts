@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAssessmentAccess, requireStaff } from "@/lib/authz";
-import { parseUploadUrl, submissionsFolder } from "@/lib/storage";
+import { parseUploadUrl, submissionsFolder, uploadExists } from "@/lib/storage";
 import { resetGradingForNewFile } from "@/lib/gradingReset";
 
 type BatchRecordInput = {
@@ -104,7 +104,9 @@ export async function POST(request: NextRequest) {
             // ESTA evaluación (/api/upload). Antes se aceptaba cualquier ruta
             // del cliente, y studentImage.ts la leía del disco tal cual.
             const upload = parseUploadUrl(record.fileName ?? "");
-            if (!upload || upload.folder !== submissionsFolder(assessmentId)) {
+            // 10-oct-2026: con la subida directa a S3 el servidor no vio el
+            // archivo, así que además se verifica que exista en el bucket.
+            if (!upload || upload.folder !== submissionsFolder(assessmentId) || !(await uploadExists(record.fileName))) {
                 errors.push({ record: label, error: "Archivo inválido: súbelo de nuevo desde esta evaluación." });
                 continue;
             }

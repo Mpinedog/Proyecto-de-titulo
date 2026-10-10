@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { loadStudentInput } from "@/lib/studentImage";
 import { extractRubricStructureFromPauta } from "@/lib/pautaStructure";
-import { pautaFolder, saveUpload } from "@/lib/storage";
+import { parseUploadUrl, pautaFolder, saveUpload, uploadExists } from "@/lib/storage";
 import { getRoutingPolicies } from "@/lib/routingPolicies";
 
 // 30-ago-2026: corrección holística — este endpoint solo sube/reemplaza el
@@ -56,16 +56,30 @@ export async function POST(
             return NextResponse.json({ success: false, error: "No autorizado" }, { status: 403 });
         }
 
-        const formData = await request.formData();
-        const file = formData.get("file") as File | null;
-        if (!file || file.size === 0) {
-            return NextResponse.json({ success: false, error: "Archivo vacío o ausente" }, { status: 400 });
+        // 10-oct-2026: dos formas de recibir la pauta. JSON { fileUrl } cuando
+        // el navegador ya la subió directo al bucket (/api/upload/presign, para
+        // no chocar con el límite de 4,5 MB de Vercel), o formData con el
+        // archivo cuando el almacenamiento es local.
+        let rubricFileUrl: string;
+        if (request.headers.get("content-type")?.includes("application/json")) {
+            const body = await request.json().catch(() => null) as { fileUrl?: unknown } | null;
+            const fileUrl = String(body?.fileUrl ?? "");
+            const parsed = parseUploadUrl(fileUrl);
+            if (!parsed || parsed.folder !== pautaFolder(id) || !(await uploadExists(fileUrl))) {
+                return NextResponse.json({ success: false, error: "No se encontró la pauta subida. Vuelve a subirla." }, { status: 400 });
+            }
+            rubricFileUrl = fileUrl;
+        } else {
+            const formData = await request.formData();
+            const file = formData.get("file") as File | null;
+            if (!file || file.size === 0) {
+                return NextResponse.json({ success: false, error: "Archivo vacío o ausente" }, { status: 400 });
+            }
+            // 26-sep-2026: almacenamiento privado (src/lib/storage.ts), con nombre
+            // único para no sobrescribir una pauta anterior que el historial
+            // (GradingVersion.pautaFileUrlUsed) todavía referencia.
+            rubricFileUrl = await saveUpload(pautaFolder(id), file.name, Buffer.from(await file.arrayBuffer()));
         }
-
-        // 26-sep-2026: almacenamiento privado (src/lib/storage.ts), con nombre
-        // único para no sobrescribir una pauta anterior que el historial
-        // (GradingVersion.pautaFileUrlUsed) todavía referencia.
-        const rubricFileUrl = await saveUpload(pautaFolder(id), file.name, Buffer.from(await file.arrayBuffer()));
 
         await prisma.assessment.update({ where: { id }, data: { rubricFileUrl } });
 
