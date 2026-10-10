@@ -2,9 +2,14 @@ generator client {
   provider = "prisma-client-js"
 }
 
+// 10-oct-2026: base en Supabase. DATABASE_URL = pooler en modo transacción
+// (puerto 6543, ?pgbouncer=true&connection_limit=1) para la app en Vercel;
+// DIRECT_URL = pooler en modo sesión (puerto 5432) para prisma db push.
+// Con el Postgres local de Docker, ambas pueden ser la misma URL.
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 enum Role {

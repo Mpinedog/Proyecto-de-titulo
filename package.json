@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "set NODE_OPTIONS=--max-old-space-size=4096 && set NEXT_DISABLE_TURBOPACK=1 && set TURBOPACK=0 && next dev ",
     "build": "next build",
+    "postinstall": "prisma generate",
     "start": "next start",
     "prisma:generate": "prisma generate",
     "prisma:seed": "prisma db push && node prisma/seed.mjs",
