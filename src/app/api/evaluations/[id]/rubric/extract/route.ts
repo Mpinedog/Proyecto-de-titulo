@@ -28,6 +28,11 @@ import { getRoutingPolicies } from "@/lib/routingPolicies";
 // defina los criterios a mano en la pestaña "Rúbrica" (mismo PUT /rubric de
 // siempre). El profesor puede editar/corregir lo que la IA propuso ahí
 // mismo antes de usarlo.
+
+// 10-oct-2026: tope de la función en Vercel (Hobby permite hasta 300 s); el
+// Agente de pauta lee el PDF completo de la pauta.
+export const maxDuration = 300;
+
 export async function POST(
     request: NextRequest,
     context: { params: Promise<{ id: string }> },

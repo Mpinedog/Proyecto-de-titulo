@@ -9,6 +9,11 @@ import { modelLabel } from "@/lib/models";
 // Agente Grader → se guarda la corrección para que el profesor la audite.
 // 27-sep-2026: la lógica vive en src/lib/gradingService.ts; esta ruta solo
 // verifica permisos y el límite de correcciones del profesor.
+
+// 10-oct-2026: tope de la función en Vercel (Hobby permite hasta 300 s). Una
+// corrección con un examen de varias páginas puede tardar más de un minuto.
+export const maxDuration = 300;
+
 export async function POST(
     request: NextRequest,
     context: { params: Promise<{ id: string }> },
