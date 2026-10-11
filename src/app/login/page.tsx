@@ -148,6 +148,11 @@ export default function LoginPage() {
                             {loading ? "Ingresando..." : "Ingresar"}
                         </button>
                     </form>
+
+                    {/* 11-oct-2026: no hay registro público; las cuentas se crean por invitación. */}
+                    <p className="text-secondary small text-center mt-4 mb-0">
+                        El acceso es solo por invitación. Si necesitas una cuenta, pídela al administrador.
+                    </p>
                 </div>
             </main>
         </div>
