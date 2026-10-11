@@ -1,13 +1,14 @@
 # 📚 ExamAI — Escaneo, Corrección y Evaluación Inteligente de Exámenes
 
-Proyecto de Título: una aplicación que automatiza la corrección de pruebas universitarias (escritas a mano o digitales) con IA multimodal. El profesor sube la pauta y los exámenes escaneados; un **Agente de pauta** estructura la pauta y detecta la asignatura; un **Agente Router** elige el agente corrector de esa asignatura (modelo de Anthropic, OpenAI o Google, con su configuración y guía); un **Agente Grader** corrige de forma holística contra la pauta; y el profesor audita y ajusta el resultado antes de publicarlo a los alumnos (Human-in-the-Loop).
+Proyecto de Título: una aplicación que automatiza la corrección de pruebas universitarias (escritas a mano o digitales) con IA multimodal. El profesor sube la pauta y los exámenes escaneados; un **Agente de pauta** estructura la pauta y detecta la asignatura; un **Agente Router** elige el agente corrector de esa asignatura (modelo de Anthropic, OpenAI o Google, con su configuración y guía); un **Agente Grader** corrige de forma holística contra la pauta; y el profesor audita y ajusta el resultado antes de darlo por final (Human-in-the-Loop).
 
 > Para el contexto completo del Proyecto de Título (memoria, objetivos específicos, Carta Gantt) ver `../CLAUDE.md`, un nivel arriba de este repo. Este README describe solo la app (`sa/`). Las decisiones de diseño y su justificación están en Notion ("Bitácora de decisiones de diseño").
 
 ## ✨ Estado actual (11-oct-2026)
 
 - **En producción** — https://proyecto-de-titulo-wheat.vercel.app (Vercel, región São Paulo) con la base en Supabase y los archivos en S3. Ver [docs/deploy-vercel.md](./docs/deploy-vercel.md).
-- **Cuentas y roles** — no hay registro público: el ADMIN crea profesores; el profesor matricula alumnos (a mano o por CSV). Tres roles: `ADMIN`, `PROFESSOR`, `STUDENT`. Contraseñas hasheadas con `scrypt`; cookie de sesión firmada con HMAC (`SESSION_SECRET`); límite de intentos fallidos en el login (5 por correo / 20 por IP cada 15 min, `src/lib/loginRateLimit.ts`).
+- **Acceso solo por invitación** (`src/lib/invitations.ts`) — no hay registro público. El ADMIN invita desde `/admin/usuarios` (correo + rol Profesor o Admin), copia el link (o lo abre en su correo) y la persona crea su cuenta con su propia contraseña en `/invitacion/[token]`. El link sirve una vez y vence a los 7 días; en la base solo se guarda su hash.
+- **Cuentas y roles** — `ADMIN` y `PROFESSOR` entran a la app; los `STUDENT` los matricula el profesor (a mano o por CSV) y **no tienen acceso**: son registros para las entregas y notas (el portal `/student` está cerrado desde el 11-oct-2026). Contraseñas hasheadas con `scrypt`; cookie de sesión firmada con HMAC (`SESSION_SECRET`); límite de intentos fallidos en el login (5 por correo / 20 por IP cada 15 min, `src/lib/loginRateLimit.ts`).
 - **Permisos por recurso** (`src/lib/authz.ts`) — un profesor solo opera sobre los cursos que dicta; el ADMIN, sobre todos.
 - **Almacenamiento privado** (`src/lib/storage.ts`) — pautas y exámenes en un bucket S3 privado (o en disco local), servidos solo por `/api/files` tras verificar permisos. El navegador los sube directo al bucket con una URL firmada (`/api/upload/presign`), así que no aplica el límite de 4,5 MB de Vercel.
 - **Ingesta sin OCR** — la pauta y el examen (PDF o imagen, también escaneados) se envían nativos al modelo.
@@ -20,13 +21,13 @@ Proyecto de Título: una aplicación que automatiza la corrección de pruebas un
 - **Entregas** (`/entregas`) — todas las entregas de los cursos del profesor, con indicadores y filtros; muestra la nota del profesor si la corrección fue revisada.
 - **Configuración** (`/configuracion`) — nombre y cambio de contraseña.
 - **Panel de administración** (`/admin`) — pestañas Resumen (consumo y costo por período, límites por profesor), Ejecuciones (registro completo con filtros, detalle por ejecución y exportación a CSV) y Usuarios.
-- **Vista de alumno** — cada estudiante ve solo sus evaluaciones publicadas.
+- **Vista de alumno** — cerrada desde el 11-oct-2026 (los alumnos no tienen acceso); el código de `src/app/student/` se conserva.
 - **Exportación** — resultados a Excel.
 
 ### ⏳ Pendiente (detalle y prioridades en `docs/TODO_DESARROLLO_ExamAI.md`)
 
 - **Benchmark (P2, OE7):** comparar los modelos contra notas de ayudantes por asignatura y llenar la tabla de ruteo con el mejor (hoy todas las asignaturas usan Claude Sonnet 4.6).
-- Contraseña por defecto `demo1234` para cuentas nuevas (cambiarla al primer ingreso).
+- El admin que crea el seed queda con `demo1234`: cambiarla al primer ingreso. No hay recuperación de contraseña por correo (el admin puede ponerle una nueva a un profesor desde `/admin/usuarios`).
 - Fuera de alcance (por acordar con el profesor guía): Solver independiente (redefinido como Agente de pauta) y RAG (trabajo futuro).
 
 ## 🚀 Inicio Rápido
@@ -72,14 +73,14 @@ El CI falla si el schema tiene cambios sin migración. **No usar `prisma migrate
 ## ✅ Calidad
 
 - **CI** (`.github/workflows/ci.yml`) en cada push y PR a `devel`/`main`: `prisma validate`, migraciones desde cero en un Postgres desechable, chequeo schema ↔ migraciones, lint, `tsc` y tests.
-- **Tests** con Vitest (`src/lib/*.test.ts`): nota 1,0–7,0, contraseñas, rutas de archivos, Router y límite de login.
+- **Tests** con Vitest (`src/lib/*.test.ts`): nota 1,0–7,0, contraseñas, rutas de archivos, Router, límite de login e invitaciones.
 - **Dependabot** abre PRs semanales hacia `devel`.
 - **Respaldos**: `npm run db:backup` (el plan Free de Supabase no los hace).
 
 ## 🎯 Flujo Principal
 
 ```
-Admin crea profesor → Profesor crea curso y matricula alumnos
+Admin invita al profesor → El profesor crea su cuenta → Crea curso y matricula alumnos
         ↓
 Nueva evaluación → Sube la pauta → Agente de pauta: preguntas, puntajes y asignatura
         ↓
@@ -87,7 +88,7 @@ Ingresa los exámenes (bucket S3 privado)
         ↓
 Calificar todo → Router elige el agente de la asignatura → Grader corrige
         ↓                                (se registra cada ejecución y versión)
-Profesor revisa / ajusta → Publica → El alumno ve su nota
+Profesor revisa / ajusta → Publica (nota final) → Exporta a Excel
 ```
 
 ## 🛠️ Stack Tecnológico

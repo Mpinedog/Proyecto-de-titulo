@@ -23,12 +23,13 @@ npm test               # Vitest
 - GitHub Actions (`.github/workflows/ci.yml`) corre `prisma validate`, migraciones desde cero en un Postgres desechable, chequeo schema ↔ migraciones, lint, `tsc` y `npm test` en cada push y PR a `devel` y `main`. No mergear a `main` con el CI en rojo. Dependabot abre PRs semanales hacia `devel`.
 - **devel y producción comparten la misma base de Supabase**, y el `.env` local también apunta a ella. Lo que se prueba en el preview de devel queda en los datos reales.
 - **Cambios al schema = migraciones** (desde 11-oct-2026): editar `schema.prisma` → `npm run db:migration -- <nombre>` (crea el SQL comparando la base, solo lectura) → revisar → `npm run db:deploy` antes de pushear el código que lo usa. Commitear schema y migración juntos. Solo cambios aditivos (tablas/columnas nuevas, opcionales o con default); borrar o renombrar rompe `main` hasta el merge — hacerlo en dos pasos. **Nunca `prisma migrate dev`, `migrate reset` ni `db push`** con el `.env` apuntando a Supabase (los dos primeros ofrecen borrar la base). Detalle en `docs/deploy-vercel.md`.
-- Tests con Vitest en `src/lib/*.test.ts` (solo lógica pura: sin base ni IA). Al tocar `grading.ts`, `storage.ts`, `router.ts`, `password.ts` o `loginRateLimit.ts`, actualizar o agregar el test.
+- Tests con Vitest en `src/lib/*.test.ts` (solo lógica pura: sin base ni IA). Al tocar `grading.ts`, `storage.ts`, `router.ts`, `password.ts`, `loginRateLimit.ts` o `invitations.ts`, actualizar o agregar el test.
 - Respaldo de la base: `npm run db:backup` (el plan Free de Supabase no hace respaldos). Correrlo antes de aplicar una migración.
 
 ## `src/lib/` — responsabilidad de cada archivo
 - `auth.ts` — `getSession()`: lee la cookie `examai_session` y trae el user desde Prisma.
 - `session.ts` — parse/build de la cookie, firmada con HMAC (`SESSION_SECRET`) desde el 26-sep-2026.
+- `invitations.ts` — acceso solo por invitación (11-oct-2026): token del link (solo su hash SHA-256 va a la base), estado (pendiente/aceptada/anulada/vencida), 7 días de vigencia, solo roles `PROFESSOR`/`ADMIN`. Las cuentas con acceso se crean **únicamente** al aceptar una invitación (`/api/invitations/[token]`); no agregar otro camino que cree usuarios con contraseña. Los alumnos (`STUDENT`) no tienen acceso: se crean con `unusablePassword()` y el login los rechaza.
 - `loginRateLimit.ts` — límite de intentos de login fallidos (5 por correo / 20 por IP en 15 min, tabla `login_attempts`). Fail-open: si la base falla, deja pasar.
 - `storage.ts` — almacenamiento privado (S3 o local), URLs lógicas `/uploads/<carpeta>/<archivo>`, URLs firmadas para subida directa (`createDirectUpload`) y `uploadExists`.
 - `uploadClient.ts` — (navegador) sube pruebas y pautas directo a S3 con `/api/upload/presign`; si no se puede, por el servidor. Toda subida nueva desde el cliente debe pasar por acá (en Vercel el cuerpo de una request no puede pasar de 4,5 MB).
@@ -53,7 +54,7 @@ npm test               # Vitest
 - Cualquier respuesta de un LLM que deba ser JSON se parsea tolerando que venga envuelta en ```` ```json ... ``` ```` (ver patrón en `grader.ts` / skill de grading) — nunca hacer `JSON.parse` directo sobre la respuesta cruda sin ese fallback.
 
 ## Seguridad — deuda técnica a marcar en la memoria si corresponde
-Ya resuelto: cookie de sesión firmada (26-sep-2026), contraseñas con `scrypt` (21-sep-2026) y límite de intentos de login (11-oct-2026). Pendiente: las cuentas nuevas se crean con la contraseña default `"demo1234"` (no se obliga a cambiarla), no hay recuperación de contraseña por correo, y `npm audit` reporta `xlsx` (sin parche; solo se usa para exportar) y el CLI de `prisma` (se resuelve con Prisma 7). Si la memoria describe la plataforma como lista para uso real, dejar esto explícito.
+Ya resuelto: cookie de sesión firmada (26-sep-2026), contraseñas con `scrypt` (21-sep-2026), límite de intentos de login y acceso solo por invitación sin contraseñas por defecto (11-oct-2026). Pendiente: el admin del seed se crea con `"demo1234"` (no se obliga a cambiarla), no hay recuperación de contraseña por correo, y `npm audit` reporta `xlsx` (sin parche; solo se usa para exportar) y el CLI de `prisma` (se resuelve con Prisma 7). Si la memoria describe la plataforma como lista para uso real, dejar esto explícito.
 
 ## Qué falta implementar (resumen — detalle y justificación en la memoria del proyecto de título)
 - Benchmark (P2): correr los modelos contra notas de ayudantes por asignatura y llenar la tabla de ruteo con el que mejor rinde (hoy todas las políticas usan Sonnet 4.6, `source: "default"`). El Router por asignatura ya está (27-sep-2026) y enruta por evaluación, no por pregunta.

@@ -9,8 +9,9 @@ sa/
 │   ├── app/
 │   │   ├── page.tsx · layout.tsx · globals.css
 │   │   ├── login/page.tsx                    # Única puerta de entrada (sin registro público)
+│   │   ├── invitacion/[token]/page.tsx       # Aceptar una invitación: nombre + contraseña → cuenta creada
 │   │   │
-│   │   ├── student/                          # Rol STUDENT: solo evaluaciones publicadas
+│   │   ├── student/                          # Portal del alumno — cerrado desde el 11-oct-2026 (proxy redirige al login)
 │   │   │   └── evaluacion/[submissionId]/page.tsx
 │   │   │
 │   │   ├── (panel)/                          # Profesor / admin. Grupo de rutas: "(panel)" no aparece en la URL
@@ -30,7 +31,9 @@ sa/
 │   │   └── api/
 │   │       ├── auth/{login,logout,me}
 │   │       ├── account/ · account/password/  # Perfil y contraseña del usuario de la sesión
-│   │       ├── admin/{users,users/[id],professors/[id]}
+│   │       ├── admin/{users,users/[id],professors/[id]}   # users: listar/editar/eliminar (sin alta directa)
+│   │       ├── admin/invitations/ · admin/invitations/[id]/  # Crear, listar, regenerar link y anular invitaciones
+│   │       ├── invitations/[token]/          # Pública: ver y aceptar una invitación (crea la cuenta)
 │   │       ├── courses/ · courses/[id]/{enrollments,enrollments/import,grades}
 │   │       ├── evaluations/ · evaluations/[id]/
 │   │       │   ├── route.ts                  # GET/PUT (Config IA, asignatura)/DELETE
@@ -50,6 +53,7 @@ sa/
 │   │
 │   └── lib/                                  # Detalle en CLAUDE.md
 │       ├── auth.ts · session.ts · password.ts · authz.ts · stage.ts   # Sesión firmada, permisos, modo dev
+│       ├── invitations.ts                    # Acceso solo por invitación: token, hash, estado y vencimiento
 │       ├── loginRateLimit.ts                 # Límite de intentos fallidos de login (tabla login_attempts)
 │       ├── storage.ts                        # Almacenamiento privado (S3 o local) y URLs firmadas
 │       ├── uploadClient.ts                   # (navegador) sube pruebas y pautas: directo a S3 o vía servidor
@@ -103,7 +107,7 @@ Ver `prisma/schema.prisma`. Módulos:
 4. **Corrección** — `Submission`, `Grading` (nota IA y final del profesor), `GradingDetail` (por pregunta), `GradingVersion`/`GradingVersionDetail` (historial inmutable: ruta, prompts, archivos usados, total declarado por la IA y auditoría archivada).
 5. **Biblioteca de rúbricas** — `RubricTemplate`, `RubricTemplateCriteria`.
 6. **Trazabilidad** — `EvaluationTrace`: una fila por llamada a un LLM (Agente de pauta, Grader) y por decisión del Router, con estado, parámetros, notas, prompts, respuesta, resumen del razonamiento, tokens (con caché) y tiempo. Sobrevive al borrado de la evaluación.
-7. **Seguridad** — `LoginAttempt`: intentos de login fallidos (por correo e IP) para el límite de fuerza bruta.
+7. **Seguridad y acceso** — `LoginAttempt`: intentos de login fallidos (por correo e IP) para el límite de fuerza bruta. `Invitation`: invitaciones del ADMIN (correo, rol, hash del token, vencimiento, aceptada/anulada, quién invitó).
 
 ## Fuera de `sa/` (raíz de `SA/`)
 

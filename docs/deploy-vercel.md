@@ -112,8 +112,25 @@ si el schema tiene cambios sin su migración.
 - **Nunca** `prisma migrate dev`, `prisma migrate reset` ni `prisma db push` con
   el `.env` apuntando a Supabase: los dos primeros ofrecen borrar la base entera.
 
+## 6. Acceso por invitación
+
+La app no tiene registro público (desde el 11-oct-2026). Para dar acceso a
+alguien: `/admin/usuarios` → **Invitar persona** (correo + rol Profesor o Admin)
+→ copiar el link o **Abrir en mi correo**. La persona abre el link, elige nombre y
+contraseña y entra. El link sirve una vez y vence a los 7 días; si se pierde,
+**Nuevo link** genera otro (el anterior deja de servir). Los alumnos no tienen
+acceso: el profesor los matricula solo como registros.
+
+El link usa el dominio desde el que se creó la invitación: crearlas siempre
+desde la URL de producción, no desde un preview de devel (los previews piden
+login de Vercel).
+
 ## Pendiente antes de usar datos reales
 
+- Aplicar las migraciones en Supabase (una sola vez):
+  `npx prisma migrate resolve --applied 0_init` y después `npm run db:deploy`
+  (crea `login_attempts` e `invitations`). Sin esto el panel de usuarios y las
+  invitaciones fallan en producción.
 - Cambiar las contraseñas de los usuarios que crea el seed.
 - Revisar la Data API de Supabase (arriba).
 - Fijar un tope de gasto mensual en las consolas de Anthropic, OpenAI y Google.
