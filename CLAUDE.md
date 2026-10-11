@@ -8,20 +8,30 @@ Next.js 16 (App Router) + React 19 + TypeScript + Tailwind CSS 4 + Prisma 6 + Po
 ```bash
 npm run dev            # servidor de desarrollo
 npm run db:up          # Postgres local vía Docker Compose
-npm run db:prepare     # prisma generate + db push + seed
+npm run db:prepare     # prisma generate + migraciones + seed
+npm run db:migration -- <nombre>   # nueva migración (ver "Ramas y deploy")
+npm run db:deploy      # aplica migraciones pendientes
+npm run db:backup      # respaldo .sql en backups/
 npm run prisma:studio  # explorar la BD
 npm run lint / lint:fix
+npm test               # Vitest
 ```
 
 ## Ramas y deploy (desde 11-oct-2026)
 - **`devel`** es la rama de trabajo: todo commit nuevo va acá (directo o vía PR desde una rama de feature). Cada push genera un **preview** en Vercel.
 - **`main`** es **producción** (https://proyecto-de-titulo-wheat.vercel.app). Solo se actualiza con un PR `devel → main`; nunca commitear directo en `main`.
-- GitHub Actions (`.github/workflows/ci.yml`) corre lint, `tsc` y `prisma validate` en cada push y PR a `devel` y `main`. No mergear a `main` con el CI en rojo.
-- **devel y producción comparten la misma base de Supabase.** Lo que se prueba en el preview de devel queda en los datos reales, y un cambio a `schema.prisma` se aplica a mano con `npx prisma db push` (con el `.env` apuntando a Supabase) antes de pushear el código que lo usa. Solo cambios aditivos (tablas/columnas nuevas, opcionales o con default); borrar o renombrar columnas rompe `main` hasta el merge — coordinarlo. Detalle en `docs/deploy-vercel.md`.
+- GitHub Actions (`.github/workflows/ci.yml`) corre `prisma validate`, migraciones desde cero en un Postgres desechable, chequeo schema ↔ migraciones, lint, `tsc` y `npm test` en cada push y PR a `devel` y `main`. No mergear a `main` con el CI en rojo. Dependabot abre PRs semanales hacia `devel`.
+- **devel y producción comparten la misma base de Supabase**, y el `.env` local también apunta a ella. Lo que se prueba en el preview de devel queda en los datos reales.
+- **Cambios al schema = migraciones** (desde 11-oct-2026): editar `schema.prisma` → `npm run db:migration -- <nombre>` (crea el SQL comparando la base, solo lectura) → revisar → `npm run db:deploy` antes de pushear el código que lo usa. Commitear schema y migración juntos. Solo cambios aditivos (tablas/columnas nuevas, opcionales o con default); borrar o renombrar rompe `main` hasta el merge — hacerlo en dos pasos. **Nunca `prisma migrate dev`, `migrate reset` ni `db push`** con el `.env` apuntando a Supabase (los dos primeros ofrecen borrar la base). Detalle en `docs/deploy-vercel.md`.
+- Tests con Vitest en `src/lib/*.test.ts` (solo lógica pura: sin base ni IA). Al tocar `grading.ts`, `storage.ts`, `router.ts`, `password.ts` o `loginRateLimit.ts`, actualizar o agregar el test.
+- Respaldo de la base: `npm run db:backup` (el plan Free de Supabase no hace respaldos). Correrlo antes de aplicar una migración.
 
 ## `src/lib/` — responsabilidad de cada archivo
 - `auth.ts` — `getSession()`: lee la cookie `examai_session` y trae el user desde Prisma.
 - `session.ts` — parse/build de la cookie, firmada con HMAC (`SESSION_SECRET`) desde el 26-sep-2026.
+- `loginRateLimit.ts` — límite de intentos de login fallidos (5 por correo / 20 por IP en 15 min, tabla `login_attempts`). Fail-open: si la base falla, deja pasar.
+- `storage.ts` — almacenamiento privado (S3 o local), URLs lógicas `/uploads/<carpeta>/<archivo>`, URLs firmadas para subida directa (`createDirectUpload`) y `uploadExists`.
+- `uploadClient.ts` — (navegador) sube pruebas y pautas directo a S3 con `/api/upload/presign`; si no se puede, por el servidor. Toda subida nueva desde el cliente debe pasar por acá (en Vercel el cuerpo de una request no puede pasar de 4,5 MB).
 - `prisma.ts` — cliente Prisma singleton.
 - `types.ts` — tipos de dominio `AppXxx` (`AppUser`, `AppCourse`, `AppSubmission`, etc.) para las vistas, **separados a mano** de los modelos de `schema.prisma` — no hay generación automática, así que si agregás un campo al schema hay que reflejarlo acá también.
 - `grading.ts` — `percentageToGrade`: escala chilena 1.0–7.0, lineal por tramos alrededor del % de aprobación (default 50% desde el 03-oct-2026, `DEFAULT_PASSING_PCT`: es la escala del curso, nota = 1 + 6 × puntaje / máximo; antes 60%). Único lugar donde debe vivir esta fórmula en TypeScript.
@@ -43,7 +53,7 @@ npm run lint / lint:fix
 - Cualquier respuesta de un LLM que deba ser JSON se parsea tolerando que venga envuelta en ```` ```json ... ``` ```` (ver patrón en `grader.ts` / skill de grading) — nunca hacer `JSON.parse` directo sobre la respuesta cruda sin ese fallback.
 
 ## Seguridad — deuda técnica a marcar en la memoria si corresponde
-La cookie de sesión ya va firmada (26-sep-2026), pero el modelo `User` tiene password default `"demo1234"` sin hashing. Sirve para desarrollo/demo; si en la memoria se describe la plataforma como lista para uso real, esto debería quedar explícito como trabajo pendiente (o resolverse antes de esa afirmación).
+Ya resuelto: cookie de sesión firmada (26-sep-2026), contraseñas con `scrypt` (21-sep-2026) y límite de intentos de login (11-oct-2026). Pendiente: las cuentas nuevas se crean con la contraseña default `"demo1234"` (no se obliga a cambiarla), no hay recuperación de contraseña por correo, y `npm audit` reporta `xlsx` (sin parche; solo se usa para exportar) y el CLI de `prisma` (se resuelve con Prisma 7). Si la memoria describe la plataforma como lista para uso real, dejar esto explícito.
 
 ## Qué falta implementar (resumen — detalle y justificación en la memoria del proyecto de título)
 - Benchmark (P2): correr los modelos contra notas de ayudantes por asignatura y llenar la tabla de ruteo con el que mejor rinde (hoy todas las políticas usan Sonnet 4.6, `source: "default"`). El Router por asignatura ya está (27-sep-2026) y enruta por evaluación, no por pregunta.

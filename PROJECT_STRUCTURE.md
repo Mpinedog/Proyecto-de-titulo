@@ -1,6 +1,6 @@
 # 🗂️ Estructura del Proyecto — ExamAI (`sa/`)
 
-> Actualizado 27-sep-2026 (tras el P1 y el cambio de rutas: el panel dejó de estar bajo `/dashboard`; las URLs viejas redirigen, ver `next.config.ts`). Para lo que hace cada archivo de `src/lib/` ver [CLAUDE.md](./CLAUDE.md); para el estado funcional ver [README.md](./README.md) y `docs/TODO_DESARROLLO_ExamAI.md`.
+> Actualizado 11-oct-2026 (deploy en Vercel, migraciones de Prisma, tests, CI y subida directa a S3). El 27-sep-2026 el panel dejó de estar bajo `/dashboard`; las URLs viejas redirigen, ver `next.config.ts`. Para lo que hace cada archivo de `src/lib/` ver [CLAUDE.md](./CLAUDE.md); para el estado funcional ver [README.md](./README.md) y `docs/TODO_DESARROLLO_ExamAI.md`.
 
 ```
 sa/
@@ -43,13 +43,16 @@ sa/
 │   │       ├── files/[...path]/route.ts      # Sirve archivos del almacenamiento privado tras verificar permisos
 │   │       ├── records/ · records/batch/     # Registro de entregas
 │   │       ├── rubric-templates/             # Biblioteca de rúbricas
-│   │       └── upload/route.ts
+│   │       ├── upload/route.ts               # Subida a través del servidor (almacenamiento local)
+│   │       └── upload/presign/route.ts       # URL firmada para subir directo a S3 (límite de 4,5 MB de Vercel)
 │   │
 │   ├── components/{layout,common}/
 │   │
 │   └── lib/                                  # Detalle en CLAUDE.md
 │       ├── auth.ts · session.ts · password.ts · authz.ts · stage.ts   # Sesión firmada, permisos, modo dev
-│       ├── storage.ts                        # Almacenamiento privado (S3 o local)
+│       ├── loginRateLimit.ts                 # Límite de intentos fallidos de login (tabla login_attempts)
+│       ├── storage.ts                        # Almacenamiento privado (S3 o local) y URLs firmadas
+│       ├── uploadClient.ts                   # (navegador) sube pruebas y pautas: directo a S3 o vía servidor
 │       ├── gradingService.ts                 # Servicio único de corrección: preparar → Router → Grader → guardar
 │       ├── router.ts · routingPolicies.ts    # Agente Router y tabla de ruteo por asignatura (con guías)
 │       ├── grader.ts                         # Agente Grader (corrección holística)
@@ -59,14 +62,23 @@ sa/
 │       ├── gradingReset.ts                   # Archiva la auditoría al re-corregir o re-ingresar
 │       ├── grading.ts                        # percentageToGrade: escala chilena 1.0–7.0
 │       ├── correctionLimit.ts · studentIdentity.ts · studentImage.ts
-│       └── prisma.ts · types.ts · dashboard-data.ts · excelExport.ts
+│       ├── prisma.ts · types.ts · dashboard-data.ts · excelExport.ts
+│       └── *.test.ts                         # Tests de Vitest (nota, contraseñas, storage, Router, login)
 │
 ├── prisma/
 │   ├── schema.prisma
+│   ├── migrations/                           # Migraciones versionadas (0_init = baseline del 11-oct-2026)
 │   ├── seed.mjs                              # Admin demo
 │   └── alumnos-prueba.mjs                    # 12 alumnos ficticios (npm run db:alumnos-prueba)
-├── scripts/migrate-uploads-to-s3.mjs         # Migra archivos locales al bucket
+├── scripts/
+│   ├── new-migration.mjs                     # npm run db:migration -- <nombre> (sin migrate dev)
+│   ├── backup-db.mjs                         # npm run db:backup → backups/ (ignorado por git)
+│   └── migrate-uploads-to-s3.mjs             # Migra archivos locales al bucket
+├── .github/
+│   ├── workflows/ci.yml                      # CI: schema, migraciones, lint, tsc, tests
+│   └── dependabot.yml                        # PRs semanales de dependencias hacia devel
 ├── docs/
+│   ├── deploy-vercel.md                      # Deploy (Vercel + Supabase + S3), ramas y migraciones
 │   ├── TODO_DESARROLLO_ExamAI.md             # Plan vigente
 │   ├── grading-conventions-skill/SKILL.md    # Contrato de prompts/JSON de los agentes
 │   ├── diagramas/                            # Diagramas de arquitectura (PNG/SVG + render.mjs)
@@ -76,7 +88,9 @@ sa/
 ├── .env.example                              # Plantilla de variables (sin secretos)
 ├── CLAUDE.md · README.md · DESIGN_GUIDE.md · PROJECT_STRUCTURE.md
 ├── docker-compose.yml                        # PostgreSQL local
-└── package.json · next.config.ts · tsconfig.json
+├── vercel.json                               # Región de las funciones (gru1, São Paulo)
+├── .nvmrc · .gitattributes                   # Node 22; migraciones siempre con LF
+└── package.json · next.config.ts · tsconfig.json · vitest.config.ts
 ```
 
 ## Modelo de datos (resumen)
@@ -89,6 +103,7 @@ Ver `prisma/schema.prisma`. Módulos:
 4. **Corrección** — `Submission`, `Grading` (nota IA y final del profesor), `GradingDetail` (por pregunta), `GradingVersion`/`GradingVersionDetail` (historial inmutable: ruta, prompts, archivos usados, total declarado por la IA y auditoría archivada).
 5. **Biblioteca de rúbricas** — `RubricTemplate`, `RubricTemplateCriteria`.
 6. **Trazabilidad** — `EvaluationTrace`: una fila por llamada a un LLM (Agente de pauta, Grader) y por decisión del Router, con estado, parámetros, notas, prompts, respuesta, resumen del razonamiento, tokens (con caché) y tiempo. Sobrevive al borrado de la evaluación.
+7. **Seguridad** — `LoginAttempt`: intentos de login fallidos (por correo e IP) para el límite de fuerza bruta.
 
 ## Fuera de `sa/` (raíz de `SA/`)
 

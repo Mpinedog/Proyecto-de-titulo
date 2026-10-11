@@ -1,4 +1,4 @@
-# Deploy en Vercel (10-oct-2026)
+# Deploy en Vercel (10-oct-2026, actualizado 11-oct-2026)
 
 Arquitectura del despliegue: **Vercel** (Next.js, funciones en `gru1` São Paulo) → **Supabase** (Postgres, `sa-east-1`) y **Amazon S3** (pruebas y pautas, bucket privado en `us-east-2`).
 
@@ -11,20 +11,27 @@ directa `db.<ref>.supabase.co`.
 | Variable | Modo del pooler | Puerto | Uso |
 |---|---|---|---|
 | `DATABASE_URL` | Transacción | 6543 | La app. Termina en `?pgbouncer=true&connection_limit=1` |
-| `DIRECT_URL` | Sesión | 5432 | `prisma db push` |
+| `DIRECT_URL` | Sesión | 5432 | Migraciones (`npm run db:deploy`) y respaldos |
 
 La contraseña es la de la base (Database → Settings), URL-encodeada si tiene
 caracteres especiales.
 
-Cargar el schema y los datos iniciales (desde el PC, con el `.env` apuntando a Supabase):
+Cargar el schema y los datos iniciales en una base nueva (desde el PC, con el
+`.env` apuntando a Supabase):
 
 ```
-npx prisma db push
+npm run db:deploy
 node prisma/seed.mjs
 ```
 
-No hay migraciones: cada cambio a `schema.prisma` se aplica con `db push`
-contra Supabase antes de desplegar.
+La base de producción se creó el 11-oct-2026 con `db push`; ese mismo día se
+pasó a migraciones con una línea base (`prisma/migrations/0_init`), marcada como
+ya aplicada con `npx prisma migrate resolve --applied 0_init`. Desde ahí todo
+cambio al schema es una migración (sección 5).
+
+**Respaldos:** el plan Free de Supabase no hace respaldos automáticos.
+`npm run db:backup` deja un `.sql` en `backups/` (pg_dump vía Docker; trae datos
+reales, está en `.gitignore`). Correrlo antes de cada migración.
 
 **Data API:** la app no usa `supabase-js`. Desactivar la Data API (Project
 Settings → Data API) o activar RLS en todas las tablas; si no, las tablas de
@@ -81,15 +88,32 @@ Flujo:
 2. Revisar el preview de devel y que el CI (GitHub → Actions) esté en verde.
 3. Pasar a producción: PR `devel → main` en GitHub → *Merge*. Vercel despliega solo.
 
-**Cambios al schema.** devel y producción usan la misma base de Supabase
-(decisión del 11-oct-2026). Antes de pushear código que usa un cambio de
-`schema.prisma`, aplicarlo a mano con `npx prisma db push` (el `.env` apuntando a
-Supabase). Los cambios aditivos (tabla o columna nueva, opcional o con default)
-no rompen `main`. Borrar o renombrar una columna sí rompe `main` hasta el merge:
-hacerlo en dos pasos (primero el código deja de usarla y llega a `main`, después
-se borra del schema).
+## 5. Cambios al schema (migraciones)
+
+devel y producción usan la misma base de Supabase (decisión del 11-oct-2026), y
+el `.env` local también apunta a ella. Por eso:
+
+1. `npm run db:backup`.
+2. Editar `prisma/schema.prisma`.
+3. `npm run db:migration -- <nombre>` → crea `prisma/migrations/<fecha>_<nombre>/migration.sql`
+   comparando la base (solo lectura) con el schema. Revisar el SQL.
+4. `npm run db:deploy` → la aplica en Supabase.
+5. Commitear schema + migración + el código que la usa, y pushear a `devel`.
+
+El CI aplica todas las migraciones desde cero en un Postgres desechable y falla
+si el schema tiene cambios sin su migración.
+
+- **Aditivo** (tabla o columna nueva, opcional o con default): no rompe `main`,
+  que sigue con el código viejo hasta el merge.
+- **Destructivo** (borrar o renombrar una columna, volverla obligatoria): rompe
+  `main` hasta el merge. Hacerlo en dos pasos: primero el código deja de usarla y
+  llega a `main`; después otra migración la borra. `db:migration` avisa cuando
+  detecta un cambio de este tipo.
+- **Nunca** `prisma migrate dev`, `prisma migrate reset` ni `prisma db push` con
+  el `.env` apuntando a Supabase: los dos primeros ofrecen borrar la base entera.
 
 ## Pendiente antes de usar datos reales
 
 - Cambiar las contraseñas de los usuarios que crea el seed.
 - Revisar la Data API de Supabase (arriba).
+- Fijar un tope de gasto mensual en las consolas de Anthropic, OpenAI y Google.
