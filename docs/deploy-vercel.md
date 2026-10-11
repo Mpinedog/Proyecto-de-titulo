@@ -40,7 +40,11 @@ bucket necesita CORS (S3 → bucket → Permissions → CORS):
 ```json
 [
   {
-    "AllowedOrigins": ["http://localhost:3000", "https://<tu-proyecto>.vercel.app"],
+    "AllowedOrigins": [
+      "http://localhost:3000",
+      "https://<tu-proyecto>.vercel.app",
+      "https://<tu-proyecto>-*.vercel.app"
+    ],
     "AllowedMethods": ["PUT"],
     "AllowedHeaders": ["Content-Type"],
     "MaxAgeSeconds": 3000
@@ -57,9 +61,8 @@ Vercel falla con archivos de más de 4,5 MB.
 2. Environment Variables: `DATABASE_URL`, `DIRECT_URL`, `ANTHROPIC_API_KEY`,
    `OPENAI_API_KEY`, `GEMINI_API_KEY`, `SESSION_SECRET` (uno nuevo),
    `STORAGE_DRIVER=s3`, `S3_BUCKET`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`,
-   `AWS_SECRET_ACCESS_KEY`, `NEXT_PUBLIC_API_URL` (la URL de Vercel). **No
-   definir `STAGE`.**
-3. Settings → Functions → Region: `gru1` (misma región que Supabase).
+   `AWS_SECRET_ACCESS_KEY`. **No definir `STAGE`.**
+3. La región de las funciones (`gru1`, la misma de Supabase) queda fijada en `vercel.json`.
 4. Deploy. Cada push a `main` despliega producción; otras ramas generan previews.
 
 `postinstall` corre `prisma generate` en cada build. Las rutas que llaman a la
