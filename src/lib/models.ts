@@ -205,6 +205,88 @@ export const MODELS: ModelInfo[] = [
         thinkingHiddenByDefault: true,
         efforts: ["low", "medium", "high"],
     },
+    // 10-oct-2026: Gemini más baratos, para el benchmark. Todos leen PDF
+    // directo y responden en el nivel gratuito de la API (20 peticiones por
+    // día por modelo). Precios del catálogo público al 05-oct-2026.
+    {
+        id: "gemini-3.7-flash",
+        label: "Gemini 3.7 Flash",
+        provider: "google",
+        generation: "actual",
+        pricing: { input: 0.75, output: 3.75, cacheWrite: 0.75, cacheRead: 0.075 },
+        supportsTemperature: false,
+        thinkingStyle: "level",
+        thinksByDefault: true,
+        canDisableThinking: false,
+        thinkingHiddenByDefault: true,
+        efforts: ["low", "medium", "high"],
+    },
+    {
+        id: "gemini-3.6-flash",
+        label: "Gemini 3.6 Flash",
+        provider: "google",
+        generation: "actual",
+        pricing: { input: 0.75, output: 3.75, cacheWrite: 0.75, cacheRead: 0.075 },
+        supportsTemperature: false,
+        thinkingStyle: "level",
+        thinksByDefault: true,
+        canDisableThinking: false,
+        thinkingHiddenByDefault: true,
+        efforts: ["low", "medium", "high"],
+    },
+    {
+        id: "gemini-3.5-flash",
+        label: "Gemini 3.5 Flash",
+        provider: "google",
+        generation: "actual",
+        pricing: { input: 1.5, output: 9, cacheWrite: 1.5, cacheRead: 0.15 },
+        supportsTemperature: false,
+        thinkingStyle: "level",
+        thinksByDefault: true,
+        canDisableThinking: false,
+        thinkingHiddenByDefault: true,
+        efforts: ["low", "medium", "high"],
+    },
+    {
+        id: "gemini-3.5-flash-lite",
+        label: "Gemini 3.5 Flash Lite",
+        provider: "google",
+        generation: "actual",
+        pricing: { input: 0.3, output: 2.5, cacheWrite: 0.3, cacheRead: 0.03 },
+        supportsTemperature: false,
+        thinkingStyle: "level",
+        thinksByDefault: true,
+        canDisableThinking: false,
+        thinkingHiddenByDefault: true,
+        efforts: ["low", "medium", "high"],
+    },
+    {
+        id: "gemini-3.1-flash-lite",
+        label: "Gemini 3.1 Flash Lite",
+        provider: "google",
+        generation: "actual",
+        pricing: { input: 0.25, output: 1.5, cacheWrite: 0.25, cacheRead: 0.025 },
+        supportsTemperature: false,
+        thinkingStyle: "level",
+        thinksByDefault: true,
+        canDisableThinking: false,
+        thinkingHiddenByDefault: true,
+        efforts: ["low", "medium", "high"],
+    },
+    {
+        id: "gemini-3-flash-preview",
+        label: "Gemini 3 Flash (preview)",
+        provider: "google",
+        generation: "actual",
+        preview: true,
+        pricing: { input: 0.5, output: 3, cacheWrite: 0.5, cacheRead: 0.05 },
+        supportsTemperature: false,
+        thinkingStyle: "level",
+        thinksByDefault: true,
+        canDisableThinking: false,
+        thinkingHiddenByDefault: true,
+        efforts: ["low", "medium", "high"],
+    },
 ];
 
 // Modelo por defecto de la app hasta que el benchmark diga otra cosa: el mismo
@@ -212,7 +294,12 @@ export const MODELS: ModelInfo[] = [
 export const DEFAULT_MODEL = "claude-sonnet-4-6";
 
 // Agente de pauta (leer la pauta y clasificar la asignatura).
-export const PAUTA_MODEL = "claude-sonnet-4-6";
+// 11-oct-2026: ya no es un solo modelo fijo. Se prueban en este orden y se usa
+// el primero que responda: si el proveedor del primero falla (sin saldo, cuota,
+// caída), la pauta se lee con el siguiente, de otro proveedor. La variable de
+// entorno PAUTA_MODEL (ids separados por coma) reemplaza esta lista; ver
+// pautaModelChain() en pautaStructure.ts.
+export const PAUTA_MODELS = ["claude-sonnet-4-6", "gemini-3.5-flash", "gemini-3.8-flash"];
 
 // Máximo de tokens de la respuesta por defecto (antes 4096: una corrección
 // real usó 3242 y quedaba al borde de cortarse). El límite por profesor

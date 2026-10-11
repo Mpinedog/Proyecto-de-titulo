@@ -12,7 +12,7 @@ Proyecto de Título: una aplicación que automatiza la corrección de pruebas un
 - **Permisos por recurso** (`src/lib/authz.ts`) — un profesor solo opera sobre los cursos que dicta; el ADMIN, sobre todos.
 - **Almacenamiento privado** (`src/lib/storage.ts`) — pautas y exámenes en un bucket S3 privado (o en disco local), servidos solo por `/api/files` tras verificar permisos. El navegador los sube directo al bucket con una URL firmada (`/api/upload/presign`), así que no aplica el límite de 4,5 MB de Vercel.
 - **Ingesta sin OCR** — la pauta y el examen (PDF o imagen, también escaneados) se envían nativos al modelo.
-- **Agente de pauta** (`src/lib/pautaStructure.ts`) — al subir la pauta extrae las preguntas con su puntaje y clasifica la asignatura (Álgebra Lineal, Cálculo, EDO o General).
+- **Agente de pauta** (`src/lib/pautaStructure.ts`) — al subir la pauta extrae las preguntas con su puntaje y clasifica la asignatura (Álgebra Lineal, Cálculo, EDO o General). Prueba varios modelos en orden (Sonnet 4.6, luego Gemini 3.5 Flash y 3.8 Flash; configurable con `PAUTA_MODEL`), así que funciona aunque un proveedor no tenga saldo. Si no logra leer las preguntas, la evaluación lo avisa y no se puede corregir hasta volver a leer la pauta o definirlas a mano.
 - **Agente Router** (`src/lib/router.ts`) — según la asignatura, toma de la tabla de ruteo (`RoutingPolicy`) el agente corrector: modelo, razonamiento extendido, esfuerzo, temperatura y guía de corrección. Enruta por evaluación.
 - **Agente Grader** (`src/lib/grader.ts`) — una llamada holística por entrega con la pauta y el examen adjuntos; la nota es la suma de los puntajes por pregunta, en escala chilena 1,0–7,0.
 - **Multimodelo** (`src/lib/models.ts`, `src/lib/llmRun.ts`) — catálogo de modelos de Anthropic (Claude), OpenAI (GPT-6, API Responses) y Google (Gemini 3), con precios y los parámetros que acepta cada uno.
@@ -35,7 +35,7 @@ Proyecto de Título: una aplicación que automatiza la corrección de pruebas un
 ### Requisitos Previos
 - Node.js 22 (ver `.nvmrc`) y npm
 - Docker Desktop en ejecución (PostgreSQL local vía `docker compose`, y `npm run db:backup`)
-- Al menos una clave de API de modelos: `ANTHROPIC_API_KEY` (necesaria para el Agente de pauta) y, opcionalmente, `OPENAI_API_KEY` y `GEMINI_API_KEY`
+- Al menos una clave de API de modelos: `ANTHROPIC_API_KEY` o `GEMINI_API_KEY` (el Agente de pauta usa la primera que funcione) y, opcionalmente, `OPENAI_API_KEY`
 
 ### Instalación
 

@@ -66,7 +66,7 @@ Vercel falla con archivos de más de 4,5 MB.
 
 1. Add New → Project → importar `Mpinedog/Proyecto-de-titulo` (Next.js, raíz del repo).
 2. Environment Variables: `DATABASE_URL`, `DIRECT_URL`, `ANTHROPIC_API_KEY`,
-   `OPENAI_API_KEY`, `GEMINI_API_KEY`, `SESSION_SECRET` (uno nuevo),
+   `OPENAI_API_KEY`, `GEMINI_API_KEY`, `SESSION_SECRET` (uno nuevo), `PAUTA_MODEL` (opcional: orden de modelos del Agente de pauta),
    `STORAGE_DRIVER=s3`, `S3_BUCKET`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`,
    `AWS_SECRET_ACCESS_KEY`. **No definir `STAGE`.**
 3. La región de las funciones (`gru1`, la misma de Supabase) queda fijada en `vercel.json`.
@@ -127,10 +127,11 @@ login de Vercel).
 
 ## Pendiente antes de usar datos reales
 
-- Aplicar las migraciones en Supabase (una sola vez):
-  `npx prisma migrate resolve --applied 0_init` y después `npm run db:deploy`
-  (crea `login_attempts` e `invitations`). Sin esto el panel de usuarios y las
-  invitaciones fallan en producción.
+- ~~Aplicar las migraciones en Supabase~~: hecho (verificado el 11-oct-2026, las tres
+  figuran aplicadas en `_prisma_migrations`).
+- Cargar saldo en Anthropic o definir `PAUTA_MODEL` y cambiar la tabla de ruteo: sin
+  saldo el Agente de pauta usa Gemini de respaldo, pero las correcciones siguen
+  enrutadas a Sonnet 4.6 y fallan.
 - Cambiar las contraseñas de los usuarios que crea el seed.
 - Revisar la Data API de Supabase (arriba).
 - Fijar un tope de gasto mensual en las consolas de Anthropic, OpenAI y Google.

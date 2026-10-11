@@ -119,8 +119,20 @@ App en https://proyecto-de-titulo-wheat.vercel.app: Vercel (funciones en São Pa
 25. [x] App en Vercel con las variables como secretos y sin `STAGE`. Subida directa a S3 con URL firmada (límite de 4,5 MB de Vercel). Ramas `devel`/`main`, CI y Dependabot.
 26. [x] Contraseña por defecto resuelta con el acceso por invitación (punto 16). Límite de intentos de login.
 27. [ ] En la memoria: declarar dónde quedan los datos (base en São Paulo, archivos en Ohio, proveedores de IA en EE.UU.) y el cambio de alcance del portal del alumno (los alumnos no tienen acceso desde el 11-oct).
-28. [ ] Aplicar las migraciones en Supabase una vez: `npx prisma migrate resolve --applied 0_init` y `npm run db:deploy`.
+28. [x] (verificado el 11-oct: `0_init`, `login_attempts` e `invitations` figuran aplicadas) Aplicar las migraciones en Supabase una vez: `npx prisma migrate resolve --applied 0_init` y `npm run db:deploy`.
 29. [ ] Cambiar la contraseña del admin del seed e invitar a los profesores desde `/admin/usuarios`.
+
+### Agente de pauta: respaldo entre modelos y aviso cuando falla (11-oct-2026)
+
+El 11-oct el Agente de pauta falló en producción porque la cuenta de Anthropic no tenía saldo: la evaluación quedó con la pauta subida, sin preguntas y con puntaje máximo 100, y la app dejaba corregir igual. Lo mismo había pasado el 10-oct en el benchmark.
+
+- [x] El Agente de pauta prueba una lista de modelos en orden (Sonnet 4.6, Gemini 3.5 Flash, Gemini 3.8 Flash; `PAUTA_MODEL` la reemplaza) y avisa con cuál leyó la pauta.
+- [x] Sin preguntas no se corrige: el servidor responde 400 y la evaluación muestra un aviso permanente, con "Calificar todo" deshabilitado y un botón para volver a leer la pauta sin subirla de nuevo.
+- [x] Errores del proveedor en lenguaje claro (sin saldo, cuota, saturación).
+- [x] Tests (`pautaStructure.test.ts`) y prueba real: Gemini 3.5 Flash devuelve la misma estructura que Sonnet 4.6 con la pauta de Álgebra Lineal.
+- [ ] Definir `PAUTA_MODEL` en Vercel si se quiere otro orden, y activar la facturación de Gemini: en el nivel gratuito Google puede usar lo enviado y el tope es de 20 peticiones por día por modelo.
+- [ ] Revisar el aviso en el navegador con una evaluación sin preguntas (no se probó en pantalla).
+- [ ] Catálogo: seis modelos Gemini más (3 Flash preview, 3.1 Flash Lite, 3.5 Flash, 3.5 Flash Lite, 3.6 Flash, 3.7 Flash), agregados para el benchmark del 10-oct.
 
 ## Decisiones pendientes
 

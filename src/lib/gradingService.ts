@@ -50,9 +50,15 @@ export async function prepareGrading(assessmentId: string, submissionId: string)
         include: { course: { select: { name: true, professorId: true } }, rubricCriteria: true },
     });
     if (!assessment) throw new GradingError("Evaluación no encontrada", 404);
-    // Corrección holística: se exige la pauta subida (la lista de preguntas es opcional).
     if (!assessment.rubricFileUrl) {
         throw new GradingError("La evaluación no tiene una pauta de corrección subida. Sube la pauta antes de calificar.", 400);
+    }
+    // 11-oct-2026: la lista de preguntas dejó de ser opcional. La nota es la
+    // suma por pregunta y el puntaje máximo sale de esa lista; sin ella (p. ej.
+    // si el Agente de pauta falló al subir la pauta) la corrección se calculaba
+    // sobre el máximo por defecto (100) y la nota no significaba nada.
+    if (assessment.rubricCriteria.length === 0) {
+        throw new GradingError("La pauta está subida, pero la evaluación no tiene preguntas con puntaje. Vuelve a leer la pauta con IA o define las preguntas a mano en la pestaña Rúbrica antes de calificar.", 400);
     }
 
     const submission = await prisma.submission.findFirst({ where: { id: submissionId, assessmentId } });
