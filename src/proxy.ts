@@ -22,10 +22,11 @@ export async function proxy(req: NextRequest) {
         }
     }
 
+    // 11-oct-2026: el portal del alumno queda cerrado — los alumnos no tienen
+    // acceso a la app (solo entran admin y profesores, por invitación). El
+    // código de src/app/student/ se conserva por si se reabre más adelante.
     if (pathname.startsWith("/student")) {
-        if (!session || session.role !== "STUDENT") {
-            return NextResponse.redirect(new URL("/login", req.url));
-        }
+        return NextResponse.redirect(new URL("/login", req.url));
     }
 
     return NextResponse.next();

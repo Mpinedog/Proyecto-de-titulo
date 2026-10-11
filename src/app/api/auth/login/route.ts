@@ -56,12 +56,22 @@ export async function POST(request: NextRequest) {
         }
         await clearLoginFailures(normalizedEmail);
 
+        // 11-oct-2026: los alumnos no tienen acceso a la app (existen solo como
+        // registros de notas). Desde hoy se crean sin contraseña usable; esto
+        // cubre las cuentas viejas que tenían "demo1234".
+        if (user.role === "STUDENT") {
+            return NextResponse.json(
+                { success: false, error: "Los alumnos no tienen acceso a la plataforma." },
+                { status: 403 },
+            );
+        }
+
         if (!isHashedPassword(user.password)) {
             await prisma.user.update({ where: { id: user.id }, data: { password: hashPassword(password) } });
         }
 
         const cookieValue = await buildSessionCookie(user.id, user.role, user.name);
-        const redirectTo = user.role === "STUDENT" ? "/student" : "/inicio";
+        const redirectTo = "/inicio";
 
         const response = NextResponse.json({
             success: true,
