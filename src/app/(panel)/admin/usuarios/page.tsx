@@ -120,10 +120,12 @@ export default function UsuariosPage() {
     async function loadUsers() {
         setLoading(true);
         const [usersRes, invitationsRes] = await Promise.all([fetch("/api/admin/users"), fetch("/api/admin/invitations")]);
-        const usersData = await usersRes.json() as { success: boolean; users: User[] };
-        const invitationsData = await invitationsRes.json() as { success: boolean; invitations: Invitation[] };
-        if (usersData.success) setUsers(usersData.users);
-        if (invitationsData.success) setInvitations(invitationsData.invitations);
+        const usersData = await usersRes.json().catch(() => null) as { success: boolean; users: User[] } | null;
+        // Si la lista de invitaciones falla (p. ej. la migración aún no se
+        // aplicó), la tabla de usuarios se muestra igual.
+        const invitationsData = await invitationsRes.json().catch(() => null) as { success: boolean; invitations: Invitation[] } | null;
+        if (usersData?.success) setUsers(usersData.users);
+        if (invitationsData?.success) setInvitations(invitationsData.invitations);
         setLoading(false);
     }
 
