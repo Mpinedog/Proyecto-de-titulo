@@ -15,6 +15,8 @@ concurrency:
 
 jobs:
   check:
+    # El nombre del job es el status check exigido en el ruleset de main:
+    # si se cambia, hay que actualizarlo también en GitHub.
     name: Lint, tipos y schema
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -42,3 +44,6 @@ jobs:
 
       - name: Tipos (tsc)
         run: npx tsc --noEmit
+
+      - name: Tests (Vitest)
+        run: npm test
