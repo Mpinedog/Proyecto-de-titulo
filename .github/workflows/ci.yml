@@ -20,9 +20,22 @@ jobs:
     name: Lint, tipos y schema
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Postgres desechable, solo para este job: ahí se aplican las migraciones
+    # desde cero. Nunca se toca la base de Supabase.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
-      # prisma generate / validate solo necesitan que las variables existan;
-      # no se conecta a ninguna base.
       DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
       DIRECT_URL: postgresql://ci:ci@localhost:5432/ci
     steps:
@@ -38,6 +51,14 @@ jobs:
 
       - name: Validar schema de Prisma
         run: npx prisma validate
+
+      - name: Las migraciones se aplican desde cero
+        run: npx prisma migrate deploy
+
+      - name: Toda modificación del schema tiene su migración
+        run: |
+          npx prisma migrate diff --from-url "$DIRECT_URL" --to-schema-datamodel prisma/schema.prisma --exit-code \
+            || { echo "::error::schema.prisma tiene cambios sin migración. Corre: npm run db:migration -- <nombre>"; exit 1; }
 
       - name: Lint
         run: npm run lint

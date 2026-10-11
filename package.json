@@ -11,9 +11,11 @@
     "postinstall": "prisma generate",
     "start": "next start",
     "prisma:generate": "prisma generate",
-    "prisma:seed": "prisma db push && node prisma/seed.mjs",
-    "prisma:migrate": "prisma migrate dev",
+    "prisma:seed": "prisma migrate deploy && node prisma/seed.mjs",
     "prisma:studio": "prisma studio",
+    "db:migration": "node scripts/new-migration.mjs",
+    "db:deploy": "prisma migrate deploy",
+    "db:migrations:status": "prisma migrate status",
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -21,7 +23,7 @@
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose down",
     "db:status": "docker compose ps",
-    "db:prepare": "prisma generate && prisma db push && prisma db seed",
+    "db:prepare": "prisma generate && prisma migrate deploy && prisma db seed",
     "db:alumnos-prueba": "node prisma/alumnos-prueba.mjs"
   },
   "prisma": {
