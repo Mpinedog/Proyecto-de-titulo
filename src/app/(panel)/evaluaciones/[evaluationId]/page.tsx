@@ -849,7 +849,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                 <li className="nav-item">
                     <button type="button" className={`nav-link d-flex align-items-center gap-2 ${tab === "rubrica" ? "active" : ""}`} onClick={() => setTab("rubrica")}>
                         Rúbrica
-                        {hasRubric ? <span className="badge text-bg-success">Definida</span> : <span className="badge text-bg-warning">Sin definir</span>}
+                        {missingQuestions ? <span className="badge text-bg-danger">Sin preguntas</span> : hasRubric ? <span className="badge text-bg-success">Definida</span> : <span className="badge text-bg-warning">Sin definir</span>}
                     </button>
                 </li>
                 <li className="nav-item">
