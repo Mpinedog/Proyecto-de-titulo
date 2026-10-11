@@ -16,6 +16,7 @@
     "db:migration": "node scripts/new-migration.mjs",
     "db:deploy": "prisma migrate deploy",
     "db:migrations:status": "prisma migrate status",
+    "db:backup": "node scripts/backup-db.mjs",
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
