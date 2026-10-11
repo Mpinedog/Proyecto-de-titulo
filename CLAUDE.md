@@ -13,6 +13,12 @@ npm run prisma:studio  # explorar la BD
 npm run lint / lint:fix
 ```
 
+## Ramas y deploy (desde 11-oct-2026)
+- **`devel`** es la rama de trabajo: todo commit nuevo va acá (directo o vía PR desde una rama de feature). Cada push genera un **preview** en Vercel.
+- **`main`** es **producción** (https://proyecto-de-titulo-wheat.vercel.app). Solo se actualiza con un PR `devel → main`; nunca commitear directo en `main`.
+- GitHub Actions (`.github/workflows/ci.yml`) corre lint, `tsc` y `prisma validate` en cada push y PR a `devel` y `main`. No mergear a `main` con el CI en rojo.
+- **devel y producción comparten la misma base de Supabase.** Lo que se prueba en el preview de devel queda en los datos reales, y un cambio a `schema.prisma` se aplica a mano con `npx prisma db push` (con el `.env` apuntando a Supabase) antes de pushear el código que lo usa. Solo cambios aditivos (tablas/columnas nuevas, opcionales o con default); borrar o renombrar columnas rompe `main` hasta el merge — coordinarlo. Detalle en `docs/deploy-vercel.md`.
+
 ## `src/lib/` — responsabilidad de cada archivo
 - `auth.ts` — `getSession()`: lee la cookie `examai_session` y trae el user desde Prisma.
 - `session.ts` — parse/build de la cookie, firmada con HMAC (`SESSION_SECRET`) desde el 26-sep-2026.

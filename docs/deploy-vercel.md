@@ -68,6 +68,27 @@ Vercel falla con archivos de más de 4,5 MB.
 `postinstall` corre `prisma generate` en cada build. Las rutas que llaman a la
 IA (`grade`, `rubric/extract`) tienen `maxDuration = 300` (máximo del plan Hobby).
 
+## 4. Ramas: devel y main
+
+| Rama | Para qué | Deploy en Vercel |
+|---|---|---|
+| `devel` | trabajo diario (rama por defecto en GitHub) | Preview, con URL fija `proyecto-de-titulo-git-devel-….vercel.app` |
+| `main` | producción | https://proyecto-de-titulo-wheat.vercel.app |
+
+Flujo:
+
+1. Trabajar y commitear en `devel` (o en una rama `feature/...` con PR hacia `devel`).
+2. Revisar el preview de devel y que el CI (GitHub → Actions) esté en verde.
+3. Pasar a producción: PR `devel → main` en GitHub → *Merge*. Vercel despliega solo.
+
+**Cambios al schema.** devel y producción usan la misma base de Supabase
+(decisión del 11-oct-2026). Antes de pushear código que usa un cambio de
+`schema.prisma`, aplicarlo a mano con `npx prisma db push` (el `.env` apuntando a
+Supabase). Los cambios aditivos (tabla o columna nueva, opcional o con default)
+no rompen `main`. Borrar o renombrar una columna sí rompe `main` hasta el merge:
+hacerlo en dos pasos (primero el código deja de usarla y llega a `main`, después
+se borra del schema).
+
 ## Pendiente antes de usar datos reales
 
 - Cambiar las contraseñas de los usuarios que crea el seed.
