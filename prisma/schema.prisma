@@ -364,3 +364,19 @@ model EvaluationTrace {
   @@index([createdAt])
   @@map("evaluation_traces")
 }
+
+// 11-oct-2026: intentos de login fallidos, para frenar la fuerza bruta contra
+// /api/auth/login (ver src/lib/loginRateLimit.ts). Se cuentan por correo y por
+// IP en una ventana de 15 minutos; un login exitoso borra los del correo y las
+// filas de más de un día se limpian solas.
+model LoginAttempt {
+  id        String   @id @default(uuid())
+  email     String
+  ip        String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([email, createdAt])
+  @@index([ip, createdAt])
+  @@index([createdAt])
+  @@map("login_attempts")
+}
