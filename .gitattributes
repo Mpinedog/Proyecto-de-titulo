@@ -1,0 +1,6 @@
+# 11-oct-2026: las migraciones de Prisma se guardan siempre con fin de línea LF.
+# Prisma calcula un checksum de cada migration.sql; si git las convierte a CRLF
+# en Windows (core.autocrlf=true), el checksum cambia y Prisma reclama que la
+# migración "fue modificada después de aplicarse".
+prisma/migrations/**/*.sql text eol=lf
+prisma/migrations/migration_lock.toml text eol=lf
