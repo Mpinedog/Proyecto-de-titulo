@@ -1,10 +1,18 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Plus, Pencil, Trash2, Search, Infinity } from "lucide-react";
+import { Pencil, Trash2, Search, Infinity, UserPlus, Copy, Check, Mail, RefreshCw, Ban } from "lucide-react";
 import { AdminTabs } from "../AdminTabs";
 import { DEFAULT_MAX_TOKENS } from "@/lib/models";
 
+// 11-oct-2026: la app solo es accesible por invitación. El ADMIN ya no crea
+// cuentas con contraseña por defecto: invita (correo + rol), copia el link y se
+// lo manda a la persona, que elige su contraseña al aceptar
+// (/invitacion/[token], ver src/lib/invitations.ts). Los alumnos no tienen
+// acceso: existen solo como registros que matricula el profesor.
+
 type Role = "STUDENT" | "PROFESSOR" | "ADMIN";
+type InviteRole = "PROFESSOR" | "ADMIN";
+type InvitationStatus = "pending" | "accepted" | "revoked" | "expired";
 
 type User = {
     id: string;
@@ -15,6 +23,17 @@ type User = {
     correctionLimit: number | null;
     maxTokensPerCorrection: number | null;
     _count: { courses: number; submissions: number };
+};
+
+type Invitation = {
+    id: string;
+    email: string;
+    name: string | null;
+    role: InviteRole;
+    createdAt: string;
+    expiresAt: string;
+    status: InvitationStatus;
+    invitedBy: { name: string } | null;
 };
 
 type FormState = {
@@ -38,17 +57,50 @@ const ROLE_BADGE: Record<Role, string> = {
     ADMIN: "bg-danger-subtle text-danger",
 };
 
+const STATUS_LABELS: Record<InvitationStatus, string> = {
+    pending: "Pendiente",
+    accepted: "Aceptada",
+    revoked: "Anulada",
+    expired: "Vencida",
+};
+
+const STATUS_BADGE: Record<InvitationStatus, string> = {
+    pending: "bg-warning-subtle text-warning-emphasis",
+    accepted: "bg-success-subtle text-success",
+    revoked: "bg-secondary-subtle text-secondary",
+    expired: "bg-secondary-subtle text-secondary",
+};
+
 const EMPTY_FORM: FormState = { name: "", email: "", password: "", role: "PROFESSOR", correctionLimit: "", maxTokensPerCorrection: "" };
+
+function formatDate(iso: string): string {
+    return new Date(iso).toLocaleDateString("es-CL", { day: "numeric", month: "short", year: "numeric" });
+}
+
+function mailtoFor(email: string, name: string | null, link: string, expiresAt: string): string {
+    const subject = "Invitación a ExamAI";
+    const body = [
+        `Hola${name ? ` ${name.split(" ")[0]}` : ""}:`,
+        "",
+        "Te invito a ExamAI, la plataforma de corrección de exámenes asistida por IA.",
+        `Para crear tu cuenta, entra a este link (vence el ${formatDate(expiresAt)}):`,
+        "",
+        link,
+        "",
+        "Saludos.",
+    ].join("\n");
+    return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
 
 export default function UsuariosPage() {
     const [users, setUsers] = useState<User[]>([]);
+    const [invitations, setInvitations] = useState<Invitation[]>([]);
     const [loading, setLoading] = useState(true);
     const [search, setSearch] = useState("");
     const [roleFilter, setRoleFilter] = useState<Role | "ALL">("ALL");
+    const [showClosedInvites, setShowClosedInvites] = useState(false);
 
-    const [modal, setModal] = useState<{ open: boolean; mode: "create" | "edit"; user: User | null }>({
-        open: false, mode: "create", user: null,
-    });
+    const [editUser, setEditUser] = useState<User | null>(null);
     const [form, setForm] = useState<FormState>(EMPTY_FORM);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState("");
@@ -56,11 +108,24 @@ export default function UsuariosPage() {
     const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
     const [deleting, setDeleting] = useState(false);
 
+    // Invitar: formulario y, una vez creada, el link para copiar.
+    const [inviteOpen, setInviteOpen] = useState(false);
+    const [inviteForm, setInviteForm] = useState<{ email: string; name: string; role: InviteRole }>({ email: "", name: "", role: "PROFESSOR" });
+    const [inviteError, setInviteError] = useState("");
+    const [inviting, setInviting] = useState(false);
+    const [inviteLink, setInviteLink] = useState<{ email: string; name: string | null; link: string; expiresAt: string } | null>(null);
+    const [copied, setCopied] = useState(false);
+    const [busyInvitation, setBusyInvitation] = useState<string | null>(null);
+
     async function loadUsers() {
         setLoading(true);
-        const res = await fetch("/api/admin/users");
-        const data = await res.json() as { success: boolean; users: User[] };
-        if (data.success) setUsers(data.users);
+        const [usersRes, invitationsRes] = await Promise.all([fetch("/api/admin/users"), fetch("/api/admin/invitations")]);
+        const usersData = await usersRes.json().catch(() => null) as { success: boolean; users: User[] } | null;
+        // Si la lista de invitaciones falla (p. ej. la migración aún no se
+        // aplicó), la tabla de usuarios se muestra igual.
+        const invitationsData = await invitationsRes.json().catch(() => null) as { success: boolean; invitations: Invitation[] } | null;
+        if (usersData?.success) setUsers(usersData.users);
+        if (invitationsData?.success) setInvitations(invitationsData.invitations);
         setLoading(false);
     }
 
@@ -71,10 +136,79 @@ export default function UsuariosPage() {
     // React para fetch-on-mount, sin cambiar el comportamiento observable.
     useEffect(() => { void Promise.resolve().then(loadUsers); }, []);
 
-    function openCreate() {
-        setForm(EMPTY_FORM);
-        setError("");
-        setModal({ open: true, mode: "create", user: null });
+    function openInvite() {
+        setInviteForm({ email: "", name: "", role: "PROFESSOR" });
+        setInviteError("");
+        setInviteLink(null);
+        setCopied(false);
+        setInviteOpen(true);
+    }
+
+    function closeInvite() {
+        setInviteOpen(false);
+        setInviteLink(null);
+    }
+
+    async function handleInvite() {
+        if (!inviteForm.email.trim()) {
+            setInviteError("El correo es obligatorio.");
+            return;
+        }
+        setInviting(true);
+        setInviteError("");
+        const res = await fetch("/api/admin/invitations", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(inviteForm),
+        });
+        const data = await res.json() as {
+            success?: boolean; error?: string; link?: string;
+            invitation?: { email: string; name: string | null; expiresAt: string };
+        };
+        setInviting(false);
+        if (!res.ok || !data.success || !data.link || !data.invitation) {
+            setInviteError(data.error ?? "No se pudo crear la invitación.");
+            return;
+        }
+        setInviteLink({ ...data.invitation, link: data.link });
+        setCopied(false);
+        void loadUsers();
+    }
+
+    async function regenerate(inv: Invitation) {
+        setBusyInvitation(inv.id);
+        const res = await fetch(`/api/admin/invitations/${inv.id}`, { method: "POST" });
+        const data = await res.json() as { success?: boolean; error?: string; link?: string; expiresAt?: string };
+        setBusyInvitation(null);
+        if (!res.ok || !data.success || !data.link || !data.expiresAt) {
+            alert(data.error ?? "No se pudo generar un link nuevo.");
+            return;
+        }
+        setInviteLink({ email: inv.email, name: inv.name, link: data.link, expiresAt: data.expiresAt });
+        setCopied(false);
+        setInviteOpen(true);
+        void loadUsers();
+    }
+
+    async function revoke(inv: Invitation) {
+        if (!confirm(`¿Anular la invitación de ${inv.email}? El link deja de servir.`)) return;
+        setBusyInvitation(inv.id);
+        const res = await fetch(`/api/admin/invitations/${inv.id}`, { method: "DELETE" });
+        const data = await res.json() as { success?: boolean; error?: string };
+        setBusyInvitation(null);
+        if (!res.ok || !data.success) alert(data.error ?? "No se pudo anular la invitación.");
+        void loadUsers();
+    }
+
+    async function copyLink() {
+        if (!inviteLink) return;
+        try {
+            await navigator.clipboard.writeText(inviteLink.link);
+            setCopied(true);
+        } catch {
+            setCopied(false);
+            alert("No se pudo copiar automáticamente: selecciona el link y cópialo a mano.");
+        }
     }
 
     function openEdit(u: User) {
@@ -87,15 +221,16 @@ export default function UsuariosPage() {
             maxTokensPerCorrection: u.maxTokensPerCorrection?.toString() ?? "",
         });
         setError("");
-        setModal({ open: true, mode: "edit", user: u });
+        setEditUser(u);
     }
 
-    function closeModal() {
-        setModal({ open: false, mode: "create", user: null });
+    function closeEdit() {
+        setEditUser(null);
         setError("");
     }
 
     async function handleSave() {
+        if (!editUser) return;
         if (!form.name.trim() || !form.email.trim()) {
             setError("Nombre y email son requeridos");
             return;
@@ -112,26 +247,16 @@ export default function UsuariosPage() {
         };
         if (form.password.trim()) body.password = form.password.trim();
 
-        let res: Response;
-        if (modal.mode === "create") {
-            res = await fetch("/api/admin/users", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(body),
-            });
-        } else {
-            res = await fetch(`/api/admin/users/${modal.user!.id}`, {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(body),
-            });
-        }
-
+        const res = await fetch(`/api/admin/users/${editUser.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+        });
         const data = await res.json() as { success?: boolean; error?: string };
         if (!res.ok || !data.success) {
             setError(data.error ?? "Error al guardar");
         } else {
-            closeModal();
+            closeEdit();
             void loadUsers();
         }
         setSaving(false);
@@ -158,21 +283,112 @@ export default function UsuariosPage() {
         return matchRole && matchSearch;
     });
 
+    const visibleInvitations = invitations.filter((inv) => showClosedInvites || inv.status === "pending");
+    const pendingCount = invitations.filter((inv) => inv.status === "pending").length;
+
     return (
         <div className="container-fluid px-0">
             {/* Header */}
             <div className="mb-3">
                 <h1 className="h2 fw-bold mb-1">Panel de Administración</h1>
-                <p className="text-secondary mb-0">Cuentas de profesores, alumnos y administradores.</p>
+                <p className="text-secondary mb-0">
+                    Acceso solo por invitación: profesores y administradores entran con la cuenta que crean al aceptar tu invitación.
+                </p>
             </div>
             <AdminTabs active="usuarios" />
             <div className="d-flex align-items-center gap-3 mb-4">
                 <div className="flex-grow-1">
                     <h2 className="h5 fw-semibold mb-0">Gestión de usuarios</h2>
                 </div>
-                <button type="button" className="btn btn-primary d-flex align-items-center gap-2" onClick={openCreate}>
-                    <Plus size={16} /> Nuevo usuario
+                <button type="button" className="btn btn-primary d-flex align-items-center gap-2" onClick={openInvite}>
+                    <UserPlus size={16} /> Invitar persona
                 </button>
+            </div>
+
+            {/* Invitaciones */}
+            <div className="card app-card border-0 mb-4">
+                <div className="card-body">
+                    <div className="d-flex flex-wrap align-items-center gap-2 mb-3">
+                        <h3 className="h6 fw-semibold mb-0 flex-grow-1">
+                            Invitaciones
+                            {pendingCount > 0 && <span className="badge text-bg-warning ms-2">{pendingCount} pendiente{pendingCount === 1 ? "" : "s"}</span>}
+                        </h3>
+                        <div className="form-check form-switch mb-0">
+                            <input
+                                id="show-closed-invites"
+                                className="form-check-input"
+                                type="checkbox"
+                                checked={showClosedInvites}
+                                onChange={(e) => setShowClosedInvites(e.target.checked)}
+                            />
+                            <label className="form-check-label small text-secondary" htmlFor="show-closed-invites">
+                                Mostrar aceptadas, vencidas y anuladas
+                            </label>
+                        </div>
+                    </div>
+                    {visibleInvitations.length === 0 ? (
+                        <p className="text-secondary small mb-0">
+                            {invitations.length === 0
+                                ? "Todavía no has invitado a nadie. Usa \"Invitar persona\" para dar acceso a un profesor."
+                                : "No hay invitaciones pendientes."}
+                        </p>
+                    ) : (
+                        <div className="table-responsive">
+                            <table className="table table-sm align-middle mb-0">
+                                <thead>
+                                    <tr>
+                                        <th>Correo</th>
+                                        <th>Rol</th>
+                                        <th>Estado</th>
+                                        <th>Vence</th>
+                                        <th>Invitó</th>
+                                        <th className="text-end">Acciones</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {visibleInvitations.map((inv) => (
+                                        <tr key={inv.id}>
+                                            <td>
+                                                <div className="small fw-medium">{inv.email}</div>
+                                                {inv.name && <div className="small text-secondary">{inv.name}</div>}
+                                            </td>
+                                            <td><span className={`app-soft-badge ${ROLE_BADGE[inv.role]}`}>{ROLE_LABELS[inv.role]}</span></td>
+                                            <td><span className={`app-soft-badge ${STATUS_BADGE[inv.status]}`}>{STATUS_LABELS[inv.status]}</span></td>
+                                            <td className="small text-secondary text-nowrap">{inv.status === "accepted" ? "—" : formatDate(inv.expiresAt)}</td>
+                                            <td className="small text-secondary">{inv.invitedBy?.name ?? "—"}</td>
+                                            <td className="text-end">
+                                                {inv.status !== "accepted" && (
+                                                    <div className="d-flex gap-1 justify-content-end">
+                                                        <button
+                                                            type="button"
+                                                            className="btn btn-outline-secondary btn-sm d-flex align-items-center gap-1"
+                                                            onClick={() => void regenerate(inv)}
+                                                            disabled={busyInvitation === inv.id}
+                                                            title="Generar un link nuevo (el anterior deja de servir)"
+                                                        >
+                                                            <RefreshCw size={13} /> Nuevo link
+                                                        </button>
+                                                        {inv.status === "pending" && (
+                                                            <button
+                                                                type="button"
+                                                                className="btn btn-outline-danger btn-sm"
+                                                                onClick={() => void revoke(inv)}
+                                                                disabled={busyInvitation === inv.id}
+                                                                title="Anular invitación"
+                                                            >
+                                                                <Ban size={13} />
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </div>
             </div>
 
             {/* Filters */}
@@ -203,6 +419,11 @@ export default function UsuariosPage() {
                     ))}
                 </div>
             </div>
+            {roleFilter === "STUDENT" && (
+                <p className="text-secondary small">
+                    Los alumnos los matricula cada profesor en sus cursos. No tienen acceso a la plataforma: existen solo para registrar sus entregas y notas.
+                </p>
+            )}
 
             {/* Table */}
             <div className="card app-card border-0">
@@ -288,17 +509,124 @@ export default function UsuariosPage() {
                 </div>
             </div>
 
-            {/* Create / Edit Modal */}
-            {modal.open && (
+            {/* Invite modal: formulario y, después, el link para copiar */}
+            {inviteOpen && (
                 <>
                     <div className="modal fade show d-block" tabIndex={-1} role="dialog">
                         <div className="modal-dialog modal-dialog-centered">
                             <div className="modal-content border-0 app-card">
                                 <div className="modal-header border-0 pb-0">
                                     <h2 className="modal-title fs-5 fw-bold">
-                                        {modal.mode === "create" ? "Nuevo usuario" : "Editar usuario"}
+                                        {inviteLink ? "Invitación lista" : "Invitar persona"}
                                     </h2>
-                                    <button type="button" className="btn-close" onClick={closeModal} aria-label="Cerrar" title="Cerrar" />
+                                    <button type="button" className="btn-close" onClick={closeInvite} aria-label="Cerrar" title="Cerrar" />
+                                </div>
+                                {inviteLink ? (
+                                    <>
+                                        <div className="modal-body">
+                                            <p className="small mb-3">
+                                                Mándale este link a <strong>{inviteLink.email}</strong>. Con él elige su contraseña y queda con la cuenta creada.
+                                                Sirve una sola vez y vence el {formatDate(inviteLink.expiresAt)}.
+                                            </p>
+                                            <div className="input-group mb-2">
+                                                <input
+                                                    type="text"
+                                                    className="form-control form-control-sm font-monospace"
+                                                    value={inviteLink.link}
+                                                    readOnly
+                                                    aria-label="Link de invitación"
+                                                    onFocus={(e) => e.target.select()}
+                                                />
+                                                <button type="button" className="btn btn-outline-primary btn-sm d-flex align-items-center gap-1" onClick={() => void copyLink()}>
+                                                    {copied ? <Check size={14} /> : <Copy size={14} />}
+                                                    {copied ? "Copiado" : "Copiar"}
+                                                </button>
+                                            </div>
+                                            <p className="text-secondary small mb-0">
+                                                Por seguridad el link se muestra solo ahora. Si se pierde, usa &quot;Nuevo link&quot; en la lista de invitaciones.
+                                            </p>
+                                        </div>
+                                        <div className="modal-footer border-0 pt-0">
+                                            <a
+                                                className="btn btn-outline-secondary d-flex align-items-center gap-2"
+                                                href={mailtoFor(inviteLink.email, inviteLink.name, inviteLink.link, inviteLink.expiresAt)}
+                                            >
+                                                <Mail size={15} /> Abrir en mi correo
+                                            </a>
+                                            <button type="button" className="btn btn-primary" onClick={closeInvite}>Listo</button>
+                                        </div>
+                                    </>
+                                ) : (
+                                    <>
+                                        <div className="modal-body">
+                                            {inviteError && <div className="alert alert-danger py-2 mb-3">{inviteError}</div>}
+                                            <div className="mb-3">
+                                                <label htmlFor="invite-email" className="form-label fw-medium">Correo *</label>
+                                                <input
+                                                    id="invite-email"
+                                                    autoFocus
+                                                    type="email"
+                                                    className="form-control"
+                                                    placeholder="profesor@uandes.cl"
+                                                    value={inviteForm.email}
+                                                    onChange={(e) => setInviteForm({ ...inviteForm, email: e.target.value })}
+                                                />
+                                            </div>
+                                            <div className="mb-3">
+                                                <label htmlFor="invite-name" className="form-label fw-medium">
+                                                    Nombre <span className="text-secondary fw-normal">(opcional; la persona lo puede corregir)</span>
+                                                </label>
+                                                <input
+                                                    id="invite-name"
+                                                    type="text"
+                                                    className="form-control"
+                                                    value={inviteForm.name}
+                                                    onChange={(e) => setInviteForm({ ...inviteForm, name: e.target.value })}
+                                                />
+                                            </div>
+                                            <div className="mb-1">
+                                                <label htmlFor="invite-role" className="form-label fw-medium">Rol *</label>
+                                                <select
+                                                    id="invite-role"
+                                                    className="form-select"
+                                                    value={inviteForm.role}
+                                                    onChange={(e) => setInviteForm({ ...inviteForm, role: e.target.value as InviteRole })}
+                                                >
+                                                    <option value="PROFESSOR">Profesor</option>
+                                                    <option value="ADMIN">Administrador</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                        <div className="modal-footer border-0 pt-0">
+                                            <button type="button" className="btn btn-outline-secondary" onClick={closeInvite}>Cancelar</button>
+                                            <button
+                                                type="button"
+                                                className="btn btn-primary d-flex align-items-center gap-2"
+                                                onClick={() => void handleInvite()}
+                                                disabled={inviting}
+                                            >
+                                                {inviting ? <span className="spinner-border spinner-border-sm" /> : <UserPlus size={15} />}
+                                                Crear invitación
+                                            </button>
+                                        </div>
+                                    </>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                    <div className="modal-backdrop fade show" onClick={closeInvite} />
+                </>
+            )}
+
+            {/* Edit Modal */}
+            {editUser && (
+                <>
+                    <div className="modal fade show d-block" tabIndex={-1} role="dialog">
+                        <div className="modal-dialog modal-dialog-centered">
+                            <div className="modal-content border-0 app-card">
+                                <div className="modal-header border-0 pb-0">
+                                    <h2 className="modal-title fs-5 fw-bold">Editar usuario</h2>
+                                    <button type="button" className="btn-close" onClick={closeEdit} aria-label="Cerrar" title="Cerrar" />
                                 </div>
                                 <div className="modal-body">
                                     {error && (
@@ -327,19 +655,23 @@ export default function UsuariosPage() {
                                             onChange={(e) => setForm({ ...form, email: e.target.value })}
                                         />
                                     </div>
-                                    <div className="mb-3">
-                                        <label htmlFor="user-password" className="form-label fw-medium">
-                                            Contraseña {modal.mode === "edit" && <span className="text-secondary fw-normal">(vacío = sin cambio)</span>}
-                                        </label>
-                                        <input
-                                            id="user-password"
-                                            type="password"
-                                            className="form-control"
-                                            placeholder={modal.mode === "edit" ? "••••••••" : "demo1234"}
-                                            value={form.password}
-                                            onChange={(e) => setForm({ ...form, password: e.target.value })}
-                                        />
-                                    </div>
+                                    {editUser.role !== "STUDENT" && (
+                                        <div className="mb-3">
+                                            <label htmlFor="user-password" className="form-label fw-medium">
+                                                Nueva contraseña <span className="text-secondary fw-normal">(vacío = sin cambio)</span>
+                                            </label>
+                                            <input
+                                                id="user-password"
+                                                type="password"
+                                                className="form-control"
+                                                placeholder="••••••••"
+                                                autoComplete="new-password"
+                                                value={form.password}
+                                                onChange={(e) => setForm({ ...form, password: e.target.value })}
+                                            />
+                                            <div className="form-text">Para cuando alguien olvida su contraseña: pónsela y pídele que la cambie en Configuración.</div>
+                                        </div>
+                                    )}
                                     <div className="row g-3">
                                         <div className={form.role === "PROFESSOR" ? "col-12" : "col-6"}>
                                             <label htmlFor="user-role" className="form-label fw-medium">Rol *</label>
@@ -348,9 +680,10 @@ export default function UsuariosPage() {
                                                 className="form-select"
                                                 title="Seleccionar rol"
                                                 value={form.role}
+                                                disabled={editUser.role === "STUDENT"}
                                                 onChange={(e) => setForm({ ...form, role: e.target.value as Role })}
                                             >
-                                                <option value="STUDENT">Estudiante</option>
+                                                {editUser.role === "STUDENT" && <option value="STUDENT">Estudiante</option>}
                                                 <option value="PROFESSOR">Profesor</option>
                                                 <option value="ADMIN">Admin</option>
                                             </select>
@@ -393,7 +726,7 @@ export default function UsuariosPage() {
                                     </div>
                                 </div>
                                 <div className="modal-footer border-0 pt-0">
-                                    <button type="button" className="btn btn-outline-secondary" onClick={closeModal}>
+                                    <button type="button" className="btn btn-outline-secondary" onClick={closeEdit}>
                                         Cancelar
                                     </button>
                                     <button
@@ -403,13 +736,13 @@ export default function UsuariosPage() {
                                         disabled={saving}
                                     >
                                         {saving && <span className="spinner-border spinner-border-sm" />}
-                                        {modal.mode === "create" ? "Crear usuario" : "Guardar cambios"}
+                                        Guardar cambios
                                     </button>
                                 </div>
                             </div>
                         </div>
                     </div>
-                    <div className="modal-backdrop fade show" onClick={closeModal} />
+                    <div className="modal-backdrop fade show" onClick={closeEdit} />
                 </>
             )}
 

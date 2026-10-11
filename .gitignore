@@ -60,3 +60,6 @@ next-env.d.ts
 !/Model_studie/dataset_humano/plantilla_notas_humano_vs_ia.csv
 /Model_studie/__pycache__/
 *.pyc
+
+# 11-oct-2026: respaldos de la base (npm run db:backup). Traen datos reales: nunca al repo.
+/backups/

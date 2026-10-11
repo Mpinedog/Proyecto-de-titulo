@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { buildSessionCookie, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS } from "@/lib/session";
 import { hashPassword, isHashedPassword, verifyHashedPassword } from "@/lib/password";
+import { clearLoginFailures, clientIp, loginBlockedFor, recordLoginFailure } from "@/lib/loginRateLimit";
 
 export async function POST(request: NextRequest) {
     try {
@@ -11,12 +12,29 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ success: false, error: "Email y contraseña requeridos" }, { status: 400 });
         }
 
+        // 11-oct-2026: límite de intentos fallidos por correo y por IP (ver
+        // src/lib/loginRateLimit.ts).
+        const normalizedEmail = email.toLowerCase().trim();
+        const ip = clientIp(request.headers);
+        const waitSeconds = await loginBlockedFor(normalizedEmail, ip);
+        if (waitSeconds > 0) {
+            const minutes = Math.ceil(waitSeconds / 60);
+            return NextResponse.json(
+                {
+                    success: false,
+                    error: `Demasiados intentos fallidos. Espera ${minutes} ${minutes === 1 ? "minuto" : "minutos"} e inténtalo de nuevo.`,
+                },
+                { status: 429, headers: { "Retry-After": String(waitSeconds) } },
+            );
+        }
+
         const user = await prisma.user.findUnique({
-            where: { email: email.toLowerCase().trim() },
+            where: { email: normalizedEmail },
             select: { id: true, name: true, email: true, role: true, password: true },
         });
 
         if (!user) {
+            await recordLoginFailure(normalizedEmail, ip);
             return NextResponse.json({ success: false, error: "Credenciales inválidas" }, { status: 401 });
         }
 
@@ -33,7 +51,19 @@ export async function POST(request: NextRequest) {
             : user.password === password;
 
         if (!passwordOk) {
+            await recordLoginFailure(normalizedEmail, ip);
             return NextResponse.json({ success: false, error: "Credenciales inválidas" }, { status: 401 });
+        }
+        await clearLoginFailures(normalizedEmail);
+
+        // 11-oct-2026: los alumnos no tienen acceso a la app (existen solo como
+        // registros de notas). Desde hoy se crean sin contraseña usable; esto
+        // cubre las cuentas viejas que tenían "demo1234".
+        if (user.role === "STUDENT") {
+            return NextResponse.json(
+                { success: false, error: "Los alumnos no tienen acceso a la plataforma." },
+                { status: 403 },
+            );
         }
 
         if (!isHashedPassword(user.password)) {
@@ -41,7 +71,7 @@ export async function POST(request: NextRequest) {
         }
 
         const cookieValue = await buildSessionCookie(user.id, user.role, user.name);
-        const redirectTo = user.role === "STUDENT" ? "/student" : "/inicio";
+        const redirectTo = "/inicio";
 
         const response = NextResponse.json({
             success: true,

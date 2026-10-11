@@ -45,3 +45,29 @@ export function verifyHashedPassword(plain: string, stored: string): boolean {
     if (candidate.length !== expected.length) return false;
     return timingSafeEqual(candidate, expected);
 }
+
+// 11-oct-2026: política de contraseñas, compartida por el cambio de contraseña
+// (/api/account/password) y la aceptación de invitaciones (/invitacion/[token]).
+export const PASSWORD_MIN_LENGTH = 8;
+const WEAK_PASSWORDS = new Set(["demo1234", "12345678", "123456789", "password", "contraseña", "qwerty123", "examai123"]);
+
+/** Mensaje de error si la contraseña no sirve, o null si cumple la política. */
+export function passwordProblem(password: string, email?: string): string | null {
+    if (password.length < PASSWORD_MIN_LENGTH) {
+        return `La contraseña debe tener al menos ${PASSWORD_MIN_LENGTH} caracteres.`;
+    }
+    const lower = password.toLowerCase();
+    if (WEAK_PASSWORDS.has(lower)) return "Esa contraseña es demasiado común; elige otra.";
+    const localPart = email?.split("@")[0]?.toLowerCase();
+    if (localPart && localPart.length >= 4 && lower.includes(localPart)) {
+        return "La contraseña no puede contener tu correo.";
+    }
+    return null;
+}
+
+// 11-oct-2026: contraseña que nadie conoce, para cuentas que existen solo como
+// registro (alumnos matriculados: no tienen acceso a la app). Antes se les
+// ponía "demo1234", y cualquiera que supiera su correo podía entrar.
+export function unusablePassword(): string {
+    return hashPassword(randomBytes(32).toString("hex"));
+}

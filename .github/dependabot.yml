@@ -1,0 +1,28 @@
+# 11-oct-2026: PRs semanales con actualizaciones de dependencias, hacia devel
+# (main solo recibe cambios vía PR devel → main). Las actualizaciones menores y
+# de parche se agrupan en un solo PR para no llenar la bandeja; las mayores
+# (p. ej. Prisma 7, Next 17) llegan por separado porque suelen romper algo.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    target-branch: devel
+    schedule:
+      interval: weekly
+      day: monday
+      time: "08:00"
+      timezone: America/Santiago
+    open-pull-requests-limit: 5
+    groups:
+      menores-y-parches:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: deps
+
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: devel
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: ci

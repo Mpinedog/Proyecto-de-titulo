@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireCourseAccess } from "@/lib/authz";
 import { normalizeRut, normalizeEmail, isValidEmail, formatStudentName } from "@/lib/studentIdentity";
-import { hashPassword } from "@/lib/password";
+import { unusablePassword } from "@/lib/password";
 import { isDevStage } from "@/lib/stage";
 
 // 10-sep-2026: los `catch {}` de estas rutas devolvían un mensaje genérico y se
@@ -112,7 +112,7 @@ export async function POST(
             // 21-sep-2026: contraseña default hasheada, no en texto plano
             // — ver src/lib/password.ts.
             const created = await prisma.user.create({
-                data: { email, name, rut, role: "STUDENT", password: hashPassword("demo1234") },
+                data: { email, name, rut, role: "STUDENT", password: unusablePassword() },
                 select: { id: true },
             });
             studentId = created.id;

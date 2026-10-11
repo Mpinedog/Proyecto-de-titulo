@@ -52,6 +52,7 @@ model User {
   auditedGradings Grading[]    @relation("AuditedGradings")
   rubricTemplates RubricTemplate[]
   traces          EvaluationTrace[] @relation("TraceProfessor")
+  invitationsSent Invitation[] @relation("InvitationsSent")
 
   @@map("users")
 }
@@ -363,4 +364,44 @@ model EvaluationTrace {
   @@index([professorId])
   @@index([createdAt])
   @@map("evaluation_traces")
+}
+
+// 11-oct-2026: intentos de login fallidos, para frenar la fuerza bruta contra
+// /api/auth/login (ver src/lib/loginRateLimit.ts). Se cuentan por correo y por
+// IP en una ventana de 15 minutos; un login exitoso borra los del correo y las
+// filas de más de un día se limpian solas.
+model LoginAttempt {
+  id        String   @id @default(uuid())
+  email     String
+  ip        String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([email, createdAt])
+  @@index([ip, createdAt])
+  @@index([createdAt])
+  @@map("login_attempts")
+}
+
+// 11-oct-2026: invitaciones. La app solo es accesible para cuentas que el ADMIN
+// invita: nadie se registra solo (ver src/lib/invitations.ts). El link de la
+// invitación lleva un token aleatorio; acá se guarda solo su hash SHA-256, así
+// que un respaldo o una lectura de la base no basta para usar una invitación.
+model Invitation {
+  id          String    @id @default(uuid())
+  email       String
+  name        String?
+  role        Role      @default(PROFESSOR)
+  tokenHash   String    @unique @map("token_hash")
+  expiresAt   DateTime  @map("expires_at")
+  acceptedAt  DateTime? @map("accepted_at")
+  revokedAt   DateTime? @map("revoked_at")
+  // Cuenta creada al aceptar la invitación.
+  userId      String?   @map("user_id")
+  invitedById String?   @map("invited_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  invitedBy   User?     @relation("InvitationsSent", fields: [invitedById], references: [id], onDelete: SetNull)
+
+  @@index([email])
+  @@index([createdAt])
+  @@map("invitations")
 }

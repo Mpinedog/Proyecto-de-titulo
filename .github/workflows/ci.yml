@@ -1,0 +1,70 @@
+# 11-oct-2026: chequeos de cada push y PR a devel y main.
+# El build lo hace Vercel en cada deploy (preview para devel, producción para
+# main); acá solo se verifica que el código y el schema estén sanos.
+name: CI
+
+on:
+  push:
+    branches: [devel, main]
+  pull_request:
+    branches: [devel, main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # El nombre del job es el status check exigido en el ruleset de main:
+    # si se cambia, hay que actualizarlo también en GitHub.
+    name: Lint, tipos y schema
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Postgres desechable, solo para este job: ahí se aplican las migraciones
+    # desde cero. Nunca se toca la base de Supabase.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+      DIRECT_URL: postgresql://ci:ci@localhost:5432/ci
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Instalar dependencias (incluye prisma generate)
+        run: npm ci
+
+      - name: Validar schema de Prisma
+        run: npx prisma validate
+
+      - name: Las migraciones se aplican desde cero
+        run: npx prisma migrate deploy
+
+      - name: Toda modificación del schema tiene su migración
+        run: |
+          npx prisma migrate diff --from-url "$DIRECT_URL" --to-schema-datamodel prisma/schema.prisma --exit-code \
+            || { echo "::error::schema.prisma tiene cambios sin migración. Corre: npm run db:migration -- <nombre>"; exit 1; }
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Tipos (tsc)
+        run: npx tsc --noEmit
+
+      - name: Tests (Vitest)
+        run: npm test

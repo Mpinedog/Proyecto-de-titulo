@@ -102,23 +102,25 @@ Detalle y tablas en Notion ("Primera comparación IA vs. corrección humana"). R
 
 ### P3 — Deuda y documentación
 
-16. [ ] Contraseña por defecto `demo1234` para cuentas nuevas (matrícula manual, import CSV, admin) — postergado a pedido. Desde el 27-sep cada usuario puede cambiarla en Configuración; falta obligar a cambiarla en el primer ingreso.
+16. [x] Contraseña por defecto `demo1234` para cuentas nuevas — resuelto el 11-oct: acceso solo por invitación (las cuentas se crean con la contraseña que elige la persona) y los alumnos matriculados se crean sin contraseña usable. Solo queda el admin del seed: cambiarla.
 17. [x] `.env.example` versionado (excepción `!.env.example` en `.gitignore`), sin secretos, con las claves de los tres proveedores. (27-sep)
 18. [x] README, `PROJECT_STRUCTURE.md`, `sa/CLAUDE.md` y el `CLAUDE.md` de la raíz actualizados al estado del 27-sep (sesión firmada, permisos, S3, registro de ejecuciones, Router por asignatura, tres proveedores).
 19. [ ] Probar "Re-calificar con IA" sobre una entrega auditada (requiere una llamada real a la API).
-20. [ ] Opcional: migraciones versionadas de Prisma en vez de `db push`.
+20. [x] Migraciones versionadas de Prisma en vez de `db push` (11-oct; ver `docs/deploy-vercel.md`).
 21. [ ] Al actualizar `@anthropic-ai/sdk` (hoy 0.105): pasar el respaldo de Opus 5 a `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`), que Anthropic recomienda porque elige el respaldo según el motivo del rechazo. Hoy va fijo a Opus 4.8 porque el SDK no tipa la forma nueva.
 
-### P4 — Despliegue en la nube (antes de que otras personas usen la app)
+### P4 — Despliegue en la nube — hecho el 10 y 11-oct-2026
 
-Hoy la app y la base de datos corren en local (Postgres en Docker); solo los archivos están en la nube (S3). Local basta para desarrollar y para el benchmark (compara con un CSV de notas de ayudantes, no necesita que ellos entren a la app). Pasa a ser necesario si el profesor guía, Raimundo o los ayudantes van a usar la consola, y fortalece el "computación en la nube" del objetivo general.
+App en https://proyecto-de-titulo-wheat.vercel.app: Vercel (funciones en São Paulo) + Supabase (Postgres, São Paulo) + el bucket S3 privado. Guía en `docs/deploy-vercel.md`.
 
-22. [ ] Mientras siga en local: respaldo periódico de la base (`pg_dump` al bucket S3). Hoy los resultados de la memoria (correcciones, versiones, registro de ejecuciones) viven en un solo computador sin respaldo.
-23. [ ] Migraciones versionadas de Prisma (`prisma migrate`) en vez de `db push`, requisito antes de tener una base de producción (ver punto 20).
-24. [ ] Base administrada: **AWS RDS PostgreSQL en `us-east-2`**, misma región y proveedor que el bucket, con respaldos automáticos y cifrado. Alternativa más simple: Neon o Supabase (declarar la ubicación de los datos).
-25. [ ] Desplegar la app (AWS App Runner o Vercel), con las variables de entorno como secretos y `STAGE` sin `dev`.
-26. [ ] Resolver antes la contraseña por defecto `demo1234` (punto 16): con la app expuesta a internet deja de ser aceptable.
-27. [ ] En la memoria: declarar dónde quedan los datos de los alumnos (S3 y RDS en EE.UU., más los proveedores de IA: Anthropic, OpenAI y Google) o, si no se despliega, describir la plataforma como "preparada para la nube, validada en local".
+22. [x] Respaldo de la base: `npm run db:backup` (Supabase Free no hace respaldos). Correrlo antes de cada migración.
+23. [x] Migraciones versionadas de Prisma; línea base `0_init` verificada contra Supabase; el CI las aplica desde cero.
+24. [x] Base administrada: Supabase `sa-east-1` (en vez de RDS: gratis y en la misma región que las funciones de Vercel). Data API desactivada.
+25. [x] App en Vercel con las variables como secretos y sin `STAGE`. Subida directa a S3 con URL firmada (límite de 4,5 MB de Vercel). Ramas `devel`/`main`, CI y Dependabot.
+26. [x] Contraseña por defecto resuelta con el acceso por invitación (punto 16). Límite de intentos de login.
+27. [ ] En la memoria: declarar dónde quedan los datos (base en São Paulo, archivos en Ohio, proveedores de IA en EE.UU.) y el cambio de alcance del portal del alumno (los alumnos no tienen acceso desde el 11-oct).
+28. [ ] Aplicar las migraciones en Supabase una vez: `npx prisma migrate resolve --applied 0_init` y `npm run db:deploy`.
+29. [ ] Cambiar la contraseña del admin del seed e invitar a los profesores desde `/admin/usuarios`.
 
 ## Decisiones pendientes
 
@@ -131,5 +133,5 @@ Hoy la app y la base de datos corren en local (Postgres en Docker); solo los arc
 ## Fuera del código
 
 - [ ] **Pedir las pruebas corregidas por ayudantes** (Álgebra Lineal, Cálculo 1, EDO), con puntaje por pregunta, anonimizadas y con autorización. Idealmente un subconjunto corregido por dos ayudantes (techo de acuerdo humano).
-- [ ] **Acordar con el profesor guía** el cambio de alcance: Solver redefinido como Agente de pauta, RAG a trabajo futuro, Router por asignatura en vez de por pregunta.
+- [ ] **Acordar con el profesor guía** el cambio de alcance: Solver redefinido como Agente de pauta, RAG a trabajo futuro, Router por asignatura en vez de por pregunta, y los alumnos sin acceso a la plataforma (11-oct).
 - [ ] La entrega de prueba de la evaluación "p1" es un examen real sin anonimizar (también quedó en el bucket S3): reemplazarla por una anonimizada y borrar la original del bucket.

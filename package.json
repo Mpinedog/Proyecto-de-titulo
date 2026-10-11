@@ -2,21 +2,29 @@
   "name": "sa",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "set NODE_OPTIONS=--max-old-space-size=4096 && set NEXT_DISABLE_TURBOPACK=1 && set TURBOPACK=0 && next dev ",
     "build": "next build",
     "postinstall": "prisma generate",
     "start": "next start",
     "prisma:generate": "prisma generate",
-    "prisma:seed": "prisma db push && node prisma/seed.mjs",
-    "prisma:migrate": "prisma migrate dev",
+    "prisma:seed": "prisma migrate deploy && node prisma/seed.mjs",
     "prisma:studio": "prisma studio",
+    "db:migration": "node scripts/new-migration.mjs",
+    "db:deploy": "prisma migrate deploy",
+    "db:migrations:status": "prisma migrate status",
+    "db:backup": "node scripts/backup-db.mjs",
     "lint": "eslint",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "lint:fix": "eslint --fix .",
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose down",
     "db:status": "docker compose ps",
-    "db:prepare": "prisma generate && prisma db push && prisma db seed",
+    "db:prepare": "prisma generate && prisma migrate deploy && prisma db seed",
     "db:alumnos-prueba": "node prisma/alumnos-prueba.mjs"
   },
   "prisma": {
@@ -30,7 +38,7 @@
     "@prisma/client": "^6.19.2",
     "bootstrap": "^5.3.8",
     "lucide-react": "^0.563.0",
-    "next": "^16.3.5",
+    "next": "^16.3.8",
     "openai": "^7.23.0",
     "prisma": "^6.19.3",
     "react": "19.2.3",
@@ -47,6 +55,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.1.6",
     "tailwindcss": "^4",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^3.2.7"
   }
 }
