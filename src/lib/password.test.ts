@@ -1,5 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { hashPassword, isHashedPassword, verifyHashedPassword } from "./password";
+import { hashPassword, isHashedPassword, passwordProblem, unusablePassword, verifyHashedPassword } from "./password";
+
+describe("passwordProblem", () => {
+    it("exige largo mínimo y rechaza contraseñas comunes", () => {
+        expect(passwordProblem("corta")).toMatch(/al menos 8/);
+        expect(passwordProblem("demo1234")).toMatch(/común/);
+        expect(passwordProblem("Demo1234")).toMatch(/común/);
+    });
+
+    it("rechaza contraseñas que contienen el correo", () => {
+        expect(passwordProblem("jperez2026!", "jperez@uandes.cl")).toMatch(/correo/);
+    });
+
+    it("acepta una contraseña razonable", () => {
+        expect(passwordProblem("caballo-bateria-grapa", "jperez@uandes.cl")).toBeNull();
+    });
+});
+
+describe("unusablePassword", () => {
+    it("es un hash válido que no corresponde a demo1234", () => {
+        const stored = unusablePassword();
+        expect(isHashedPassword(stored)).toBe(true);
+        expect(verifyHashedPassword("demo1234", stored)).toBe(false);
+    });
+});
 
 describe("password (scrypt)", () => {
     it("genera hashes con formato scrypt:<salt>:<hash> y salt distinta cada vez", () => {
