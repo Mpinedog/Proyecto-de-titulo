@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractJsonText, parseLlmJson, repairInvalidEscapes } from "./llmJson";
+import { extractJsonText, findJsonObject, parseLlmJson, repairInvalidEscapes } from "./llmJson";
 
 describe("parseLlmJson", () => {
     it("lee JSON plano y JSON dentro de un bloque de código", () => {
@@ -25,6 +25,17 @@ describe("parseLlmJson", () => {
 
     it("repara un \\u que no es un código Unicode", () => {
         expect(parseLlmJson<{ a: string }>('{"a": "\\underline{x}"}').a).toBe("\\underline{x}");
+    });
+
+    it("extrae el JSON cuando viene rodeado de otro texto", () => {
+        // Amazon Nova: razonamiento antes del JSON.
+        const nova = '<thinking>La herramienta indica {diferencias} en la columna 2.</thinking>\n{"puntaje_total": 5.5, "c": "usa {llaves} y \\"comillas\\""}';
+        expect(parseLlmJson<{ puntaje_total: number; c: string }>(nova)).toEqual({ puntaje_total: 5.5, c: 'usa {llaves} y "comillas"' });
+        // Llama 4 Maverick: el JSON asignado a una variable, como código.
+        const llama = 'import json\n# Definir la respuesta\nrespuesta = {"puntaje_total": 6.6, "detalle": {"P1": 2}}\nprint(json.dumps(respuesta))';
+        expect(parseLlmJson<{ puntaje_total: number }>(llama).puntaje_total).toBe(6.6);
+        expect(findJsonObject("sin objeto")).toBeNull();
+        expect(findJsonObject('{"a": 1} y después {"b": 2}')).toBe('{"a": 1}');
     });
 
     it("sigue fallando si el texto no es JSON", () => {
