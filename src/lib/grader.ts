@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { parseLlmJson } from "@/lib/llmJson";
 import { DEFAULT_PASSING_PCT, percentageToGrade } from "@/lib/grading";
 import { markTraceFailed, runLlm } from "@/lib/llmRun";
 import type { RoutingDecision } from "@/lib/router";
@@ -305,16 +306,14 @@ export async function gradeSubmission(
     });
     const rawText = run.text;
 
-    // Extract JSON from the response (may be wrapped in markdown code block)
-    const jsonMatch = rawText.match(/```json\s*([\s\S]*?)```/) ??
-        rawText.match(/```\s*([\s\S]*?)```/) ?? [null, rawText];
-    const jsonText = (jsonMatch[1] ?? rawText).trim();
-
+    // 11-oct-2026: lectura tolerante en un solo lugar (llmJson.ts): acepta el
+    // bloque ```json y repara el LaTeX con una sola barra invertida, que antes
+    // hacía perder la corrección completa.
     let parsed: ClaudeGradingResponse;
     try {
-        parsed = JSON.parse(jsonText) as ClaudeGradingResponse;
+        parsed = parseLlmJson<ClaudeGradingResponse>(rawText);
     } catch {
-        const message = `Claude returned invalid JSON: ${rawText.slice(0, 200)}`;
+        const message = `La IA devolvió una respuesta que no es JSON válido: ${rawText.slice(0, 200)}`;
         await markTraceFailed(run.traceId, "json_invalido", message);
         throw new Error(message);
     }

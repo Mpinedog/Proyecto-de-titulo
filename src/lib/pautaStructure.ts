@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { PautaInput } from "@/lib/grader";
+import { parseLlmJson } from "@/lib/llmJson";
 import { markTraceFailed, runLlm } from "@/lib/llmRun";
 import { DEFAULT_MAX_TOKENS, PAUTA_MODELS, PROVIDERS, getModel, modelLabel } from "@/lib/models";
 
@@ -190,14 +191,10 @@ export async function extractRubricStructureFromPauta(
         }
         const rawText = run.text;
 
-        // Mismo fallback en cascada que usa grader.ts para extraer el bloque JSON.
-        const jsonMatch = rawText.match(/```json\s*([\s\S]*?)```/) ??
-            rawText.match(/```\s*([\s\S]*?)```/) ?? [null, rawText];
-        const jsonText = (jsonMatch[1] ?? rawText).trim();
-
+        // Misma lectura tolerante que usa grader.ts (llmJson.ts).
         let candidate: ClaudeExtractionResponse;
         try {
-            candidate = JSON.parse(jsonText) as ClaudeExtractionResponse;
+            candidate = parseLlmJson<ClaudeExtractionResponse>(rawText);
         } catch {
             await markTraceFailed(run.traceId, "json_invalido", `No se pudo interpretar la respuesta de la IA al leer la pauta: ${rawText.slice(0, 200)}`);
             failures.push(`${modelLabel(model)}: la respuesta no se pudo interpretar`);
