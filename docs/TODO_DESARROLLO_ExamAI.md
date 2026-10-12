@@ -134,6 +134,20 @@ El 11-oct el Agente de pauta falló en producción porque la cuenta de Anthropic
 - [ ] Revisar el aviso en el navegador con una evaluación sin preguntas (no se probó en pantalla).
 - [ ] Catálogo: seis modelos Gemini más (3 Flash preview, 3.1 Flash Lite, 3.5 Flash, 3.5 Flash Lite, 3.6 Flash, 3.7 Flash), agregados para el benchmark del 10-oct.
 
+### Benchmark y calibración (10 al 12-oct-2026)
+
+Todas las mediciones (tablas, CSV, transcripciones, crudos y scripts) están en `SA/Memoria/Datos validacion 2026-10/` (fuera del repo) y en Notion ("Datos y medidas del benchmark (consolidado, 12-oct-2026)"). Son datos de calibración: 8 pruebas, un corrector.
+
+- Gemini 3.5 Flash es el modelo más cercano al corrector en la configuración base (error por pregunta 0,49 de 6 puntos); Sonnet 5, 0,86; Sonnet 4.6, 1,08; Haiku 4.5, 3,02.
+- El modelo discrepa consigo mismo casi tanto como con el corrector (el total cambia 1,2 puntos entre corridas). El Kappa de aprobado no discrimina con 8 pruebas.
+- Guía de corrección ajustada y PDF en resolución alta: sin mejora. Corrección en dos pasos (transcribir y puntuar) más herramientas de cálculo exacto: menor error del total (0,47 contra 0,78) y sin sesgo, en una sola corrida.
+- Modelos de Amazon Bedrock (Nova, Llama 4, Gemma 3): no sirven ni como puntuadores ni como transcriptores.
+- Código nuevo, experimental y sin conectar al flujo: `mathTools.ts`, `gradingTools.ts`, `toolLoop.ts`, `toolLoopGemini.ts`, `toolLoopBedrock.ts`; `llmJson.ts` (lectura tolerante del JSON, sí en uso).
+- [ ] **Privacidad:** la última página del examen A2 (rotada) quedó con el nombre y RUT del alumno sin tapar y se envió así a los proveedores. Corregido en el archivo local, las transcripciones y la base local; falta reemplazar o borrar las 14 copias subidas al almacenamiento.
+- [ ] Agregar a la anonimización una búsqueda automática de nombres y RUT en lo que devuelve la IA.
+- [ ] Repetir la corrida de dos pasos con herramientas (medir su variación) y decidir si entra a la app.
+- [ ] Revisar `OPENAI_BASE_URL` en el `.env`: apunta a Bedrock y el cliente de OpenAI de la app lo toma solo.
+
 ## Decisiones pendientes
 
 - ~~**"Confianza IA":**~~ Resuelto el 27-sep: se quitó de la interfaz; se sigue guardando para analizar en el benchmark si se relaciona con los errores.
