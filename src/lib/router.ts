@@ -36,6 +36,8 @@ export interface RoutingDecision {
     effort: Effort | null;
     temperature: number | null;
     guidance: string;
+    // 18-oct-2026: corrección en dos pasos (Agente de Ingesta + Grader).
+    twoStep: boolean;
     reasoning: string;
 }
 
@@ -73,6 +75,13 @@ export function routeAssessment(input: RoutingInput, policies: RoutingPolicy[]):
     const temperature = input.temperatureOverride ?? policy.temperature;
     if (input.temperatureOverride != null) reasons.push(`Temperatura ${temperature} fijada por el profesor.`);
 
+    const twoStep = policy.twoStep;
+    reasons.push(
+        twoStep
+            ? "Corrección en dos pasos: el Agente de Ingesta transcribe el examen y el Grader corrige sobre la transcripción."
+            : "Corrección en un paso: el Grader lee el archivo del examen.",
+    );
+
     return {
         subject: policy.subject,
         subjectLabel: policy.label,
@@ -83,6 +92,7 @@ export function routeAssessment(input: RoutingInput, policies: RoutingPolicy[]):
         effort,
         temperature,
         guidance: policy.guidance,
+        twoStep,
         reasoning: reasons.join(" "),
     };
 }

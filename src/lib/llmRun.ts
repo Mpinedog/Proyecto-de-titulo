@@ -34,7 +34,7 @@ import {
 // cada proveedor y la respuesta vuelve a una forma común (ProviderResponse),
 // así el registro, el costo y el Grader no cambian según el proveedor.
 
-export type AgentRole = "Grader" | "Pauta";
+export type AgentRole = "Grader" | "Pauta" | "Ingesta";
 
 export type TraceStatus = "ok" | "error" | "json_invalido" | "sin_resultado" | "truncado" | "rechazado";
 
@@ -68,6 +68,8 @@ export interface LlmRunResult {
     executionTimeMs: number;
     // Lo que efectivamente se envió al modelo.
     effective: { thinking: ThinkingMode; effort: Effort | null; temperature: number | null };
+    // La respuesta se cortó al llegar a maxTokens (el registro queda como "truncado").
+    truncated?: boolean;
 }
 
 // Forma común de la respuesta, venga del proveedor que venga.
@@ -390,6 +392,7 @@ export async function runLlm(input: LlmRunInput): Promise<LlmRunResult> {
         ...usage,
         executionTimeMs,
         effective: params.effective,
+        truncated: status === "truncado",
     };
 }
 

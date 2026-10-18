@@ -301,6 +301,14 @@ export const DEFAULT_MODEL = "claude-sonnet-4-6";
 // pautaModelChain() en pautaStructure.ts.
 export const PAUTA_MODELS = ["claude-sonnet-4-6", "gemini-3.5-flash", "gemini-3.8-flash"];
 
+// Agente de Ingesta (corrección en dos pasos, src/lib/transcriber.ts).
+// 18-oct-2026: un solo modelo, sin lista de respaldo: en el benchmark del 12-oct
+// fue el único que copió exactos los 7 resultados verificados a mano; los demás
+// encontraron 2 de 7 o menos. Si falla, la corrección se hace en un paso con el
+// archivo del examen, no con un transcriptor peor. La variable de entorno
+// TRANSCRIBE_MODEL lo reemplaza.
+export const TRANSCRIBE_MODEL = "gemini-3.5-flash";
+
 // Máximo de tokens de la respuesta por defecto (antes 4096: una corrección
 // real usó 3242 y quedaba al borde de cortarse). El límite por profesor
 // (User.maxTokensPerCorrection) solo puede bajarlo: sobre ~21.000 tokens el SDK

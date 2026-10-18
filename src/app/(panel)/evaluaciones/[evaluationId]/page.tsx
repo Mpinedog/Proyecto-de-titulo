@@ -110,6 +110,7 @@ type RoutingPolicyView = {
     effort: string | null;
     temperature: number | null;
     guidance: string;
+    twoStep: boolean;
     source: string;
 };
 
@@ -1323,6 +1324,12 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                       ? "Google recomienda no cambiarla en Gemini 3"
                                                       : `${modelLabel(routeModel)} no la acepta`})</span>
                                                 : <strong>{routeTemperature ?? "la del modelo"}</strong>}
+                                        </li>
+                                        <li>
+                                            Lectura del examen:{" "}
+                                            {routePolicy.twoStep
+                                                ? <><strong>en dos pasos</strong> <span className="text-secondary">(el Agente de Ingesta transcribe el examen y el modelo corrige sobre la transcripción)</span></>
+                                                : <><strong>en un paso</strong> <span className="text-secondary">(el modelo lee el archivo del examen)</span></>}
                                         </li>
                                     </ul>
                                     <div className="text-secondary">
