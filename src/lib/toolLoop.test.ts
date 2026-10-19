@@ -22,6 +22,14 @@ const INVERSA_PAUTA = [["1", "-1/2", "1"], ["5/2", "-3/2", "1/2"], ["-3/2", "1",
 const INVERSA_A8 = [["1", "3/2", "1"], ["5/2", "-1/2", "1/2"], ["-3/2", "0", "-1/2"]];
 
 describe("runToolLoop", () => {
+    it("un turno cortado o rechazado termina el ciclo aunque pida herramientas", async () => {
+        const { session } = scripted([
+            { text: "", toolCalls: [{ name: "comparar_matrices", args: { alumno: A, pauta: A } }], usage: usage(100, 20), finish: "truncado" },
+        ]);
+        const out = await runToolLoop({ session, runTool: runGradingTool });
+        expect(out).toMatchObject({ finish: "truncado", turns: 1, toolCallCount: 0, stoppedBy: "respuesta" });
+    });
+
     it("sin llamadas a herramientas termina en un turno", async () => {
         const { session, received } = scripted([{ text: '{"puntaje_total": 3}', toolCalls: [], usage: usage(100, 20) }]);
         const out = await runToolLoop({ session, runTool: runGradingTool });

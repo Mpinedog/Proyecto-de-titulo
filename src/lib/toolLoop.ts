@@ -9,9 +9,9 @@
 // que es el adaptador de cada proveedor (ver toolLoopGemini.ts). Así se puede
 // probar con un modelo simulado, sin gastar (toolLoop.test.ts).
 //
-// Estado: experimental, todavía no conectado a gradingService.ts ni al
-// registro de ejecuciones (EvaluationTrace). Al integrarlo, cada paso debería
-// quedar registrado igual que las llamadas de runLlm().
+// 18-oct-2026: conectado a runLlm() (llmRun.ts, input.tools): el ciclo completo
+// queda como una ejecución en EvaluationTrace, con cada llamada a herramienta
+// en toolCalls. Lo usa el Grader cuando la política de la asignatura lo pide.
 
 export interface ToolCall {
     id?: string; // identificador de la llamada, si el proveedor lo entrega
@@ -34,6 +34,8 @@ export interface ModelTurn {
     text: string;
     toolCalls: ToolCall[];
     usage: TokenUsageDelta;
+    // Cómo terminó el turno, si el adaptador lo sabe (por defecto "ok").
+    finish?: "ok" | "truncado" | "rechazado";
 }
 
 /**
@@ -58,6 +60,8 @@ export interface ToolLoopResult {
     usage: TokenUsageDelta; // suma de todos los turnos
     // "respuesta": el modelo terminó solo. "max_pasos": se cortó por el tope.
     stoppedBy: "respuesta" | "max_pasos";
+    // Cómo terminó el último turno del modelo.
+    finish: "ok" | "truncado" | "rechazado";
 }
 
 export interface ToolLoopOptions {
@@ -80,13 +84,14 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<ToolLoopRes
         turns++;
         usage.promptTokens += turn.usage.promptTokens;
         usage.completionTokens += turn.usage.completionTokens;
-        if (turn.toolCalls.length === 0) {
-            return { text: turn.text, steps, toolCallCount: count(steps), turns, usage, stoppedBy: "respuesta" };
+        const finish = turn.finish ?? "ok";
+        if (turn.toolCalls.length === 0 || finish !== "ok") {
+            return { text: turn.text, steps, toolCallCount: count(steps), turns, usage, stoppedBy: "respuesta", finish };
         }
         if (steps.length >= maxSteps) {
             // El modelo sigue pidiendo herramientas: se corta y se devuelve lo
             // último que dijo (puede venir vacío; quien llama decide qué hacer).
-            return { text: turn.text, steps, toolCallCount: count(steps), turns, usage, stoppedBy: "max_pasos" };
+            return { text: turn.text, steps, toolCallCount: count(steps), turns, usage, stoppedBy: "max_pasos", finish };
         }
         const results: ToolResult[] = [];
         for (const call of turn.toolCalls) {

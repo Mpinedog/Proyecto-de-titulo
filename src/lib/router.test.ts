@@ -13,6 +13,7 @@ function policy(subject: string, overrides: Partial<RoutingPolicy> = {}): Routin
         temperature: 0,
         guidance: `guía de ${subject}`,
         twoStep: false,
+        tools: false,
         source: "default",
         notes: null,
         updatedAt: new Date(0),
@@ -50,6 +51,19 @@ describe("routeAssessment (Agente Router)", () => {
         );
         expect(twoStep.twoStep).toBe(true);
         expect(twoStep.reasoning).toContain("Agente de Ingesta");
+    });
+
+    it("las herramientas solo se activan en dos pasos y con Gemini", () => {
+        const route = (overrides: Partial<RoutingPolicy>, modelOverride: string | null = null) =>
+            routeAssessment(input({ subjectCategory: "algebra_lineal", modelOverride }), [policy("general"), policy("algebra_lineal", overrides)]);
+        expect(route({ tools: true, twoStep: true, model: "gemini-3.5-flash" }).tools).toBe(true);
+        const oneStep = route({ tools: true, twoStep: false, model: "gemini-3.5-flash" });
+        expect(oneStep.tools).toBe(false);
+        expect(oneStep.reasoning).toContain("solo se usan en dos pasos");
+        const claude = route({ tools: true, twoStep: true, model: "gemini-3.5-flash" }, "claude-sonnet-4-6");
+        expect(claude.tools).toBe(false);
+        expect(claude.reasoning).toContain("solo funcionan con modelos de Gemini");
+        expect(route({ tools: false, twoStep: true }).tools).toBe(false);
     });
 
     it("indica cuando la asignatura la fijó el profesor", () => {

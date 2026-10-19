@@ -1,5 +1,5 @@
 import type { RoutingPolicy } from "@prisma/client";
-import { modelLabel, type Effort, type ThinkingMode } from "./models";
+import { getModel, modelLabel, type Effort, type ThinkingMode } from "./models";
 import { GENERAL_SUBJECT } from "./routingPolicies";
 
 // Agente Router. 27-sep-2026: enruta por ASIGNATURA hacia el agente corrector
@@ -38,6 +38,9 @@ export interface RoutingDecision {
     guidance: string;
     // 18-oct-2026: corrección en dos pasos (Agente de Ingesta + Grader).
     twoStep: boolean;
+    // 18-oct-2026: el Grader puede llamar herramientas de cálculo exacto. Solo en
+    // dos pasos (necesitan los números como texto) y con modelos de Gemini.
+    tools: boolean;
     reasoning: string;
 }
 
@@ -82,6 +85,18 @@ export function routeAssessment(input: RoutingInput, policies: RoutingPolicy[]):
             : "Corrección en un paso: el Grader lee el archivo del examen.",
     );
 
+    let tools = false;
+    if (policy.tools) {
+        if (!twoStep) {
+            reasons.push("Las herramientas de cálculo solo se usan en dos pasos: esta corrección va sin ellas.");
+        } else if (getModel(model)?.provider !== "google") {
+            reasons.push(`Las herramientas de cálculo solo funcionan con modelos de Gemini: con ${modelLabel(model)} la corrección va sin ellas.`);
+        } else {
+            tools = true;
+            reasons.push("El Grader puede usar herramientas de cálculo exacto (comparar matrices, verificar productos, aplicar operaciones entre filas).");
+        }
+    }
+
     return {
         subject: policy.subject,
         subjectLabel: policy.label,
@@ -93,6 +108,7 @@ export function routeAssessment(input: RoutingInput, policies: RoutingPolicy[]):
         temperature,
         guidance: policy.guidance,
         twoStep,
+        tools,
         reasoning: reasons.join(" "),
     };
 }

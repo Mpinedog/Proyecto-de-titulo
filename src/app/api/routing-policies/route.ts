@@ -32,6 +32,7 @@ export async function GET() {
                 temperature: p.temperature,
                 guidance: p.guidance,
                 twoStep: p.twoStep,
+                tools: p.tools,
                 source: p.source,
                 notes: p.notes,
                 updatedAt: p.updatedAt,

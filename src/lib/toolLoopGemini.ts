@@ -1,20 +1,24 @@
 // 11-oct-2026: adaptador de Gemini para el ciclo de herramientas (toolLoop.ts).
 //
-// Estado: experimental y SIN PROBAR contra la API real (se escribió sin gastar;
-// solo pasa la verificación de tipos). Antes de usarlo hay que correr una
-// llamada real y confirmar que el modelo recibe los resultados de las
-// herramientas.
+// Probado contra la API real en el benchmark del 11 y 12-oct-2026 (11 llamadas
+// a herramientas en 8 correcciones). Desde el 18-oct lo usa runLlm() con el
+// mismo cliente y configuración que una llamada normal (input.client/config).
 //
 // Detalle de Gemini 3: la respuesta del modelo trae "firmas de pensamiento"
 // dentro de sus partes, y la API exige devolverlas intactas en el turno
 // siguiente. Por eso el historial guarda el `content` del modelo tal como
 // llegó, sin reconstruirlo.
-import { GoogleGenAI, ThinkingLevel, type Content, type Part } from "@google/genai";
+import { FinishReason, GoogleGenAI, ThinkingLevel, type Content, type GenerateContentConfig, type Part } from "@google/genai";
 import type { GradingTool } from "@/lib/gradingTools";
 import type { ModelTurn, ToolResult, ToolSession } from "@/lib/toolLoop";
 
 export interface GeminiToolSessionInput {
-    apiKey: string;
+    // Uno de los dos: un cliente ya creado (runLlm) o la clave para crear uno.
+    client?: GoogleGenAI;
+    apiKey?: string;
+    // Configuración base (razonamiento, resolución de adjuntos); el adaptador
+    // agrega las instrucciones del sistema, el máximo de tokens y las herramientas.
+    config?: GenerateContentConfig;
     model: string;
     system: string;
     // Mensaje inicial: adjuntos (pauta, examen o su transcripción) y el texto de instrucciones.
@@ -25,7 +29,7 @@ export interface GeminiToolSessionInput {
 }
 
 export function createGeminiToolSession(input: GeminiToolSessionInput): ToolSession {
-    const client = new GoogleGenAI({ apiKey: input.apiKey });
+    const client = input.client ?? new GoogleGenAI({ apiKey: input.apiKey });
     const contents: Content[] = [{ role: "user", parts: input.parts }];
 
     return {
@@ -42,6 +46,7 @@ export function createGeminiToolSession(input: GeminiToolSessionInput): ToolSess
                 model: input.model,
                 contents,
                 config: {
+                    ...input.config,
                     systemInstruction: input.system,
                     maxOutputTokens: input.maxOutputTokens,
                     tools: [{
@@ -57,7 +62,11 @@ export function createGeminiToolSession(input: GeminiToolSessionInput): ToolSess
                 },
             });
 
-            const content = response.candidates?.[0]?.content;
+            const candidate = response.candidates?.[0];
+            const content = candidate?.content;
+            const reason = candidate?.finishReason;
+            const refused = !!response.promptFeedback?.blockReason
+                || reason === FinishReason.SAFETY || reason === FinishReason.PROHIBITED_CONTENT || reason === FinishReason.BLOCKLIST;
             // Se conserva el turno del modelo tal cual (incluye las firmas de pensamiento).
             if (content) contents.push(content);
             const parts = content?.parts ?? [];
@@ -71,6 +80,7 @@ export function createGeminiToolSession(input: GeminiToolSessionInput): ToolSess
                     promptTokens: usage?.promptTokenCount ?? 0,
                     completionTokens: (usage?.candidatesTokenCount ?? 0) + (usage?.thoughtsTokenCount ?? 0),
                 },
+                finish: refused ? "rechazado" : reason === FinishReason.MAX_TOKENS ? "truncado" : "ok",
             };
         },
     };
