@@ -5,7 +5,7 @@ import { getRoutingPolicies } from "./routingPolicies";
 import { loadStudentInput } from "./studentImage";
 import { archiveHumanAudit } from "./gradingReset";
 import { linkTrace } from "./llmRun";
-import { transcribeExam } from "./transcriber";
+import { transcribeExam, type Transcription } from "./transcriber";
 import { describeProviderError } from "./pautaStructure";
 
 // 27-sep-2026: servicio único de corrección. Antes esta lógica vivía entera
@@ -41,8 +41,9 @@ export interface PreparedGrading {
         aiExtraContext: string | null;
         criteria: Array<{ id: string; name: string; maxScore: number }>;
     };
-    // transcription: la guardada en la entrega, solo si salió del archivo actual.
-    submission: { id: string; fileUrl: string; transcription: string | null };
+    // transcription: la guardada en la entrega, solo si salió del archivo actual;
+    // transcriptionEdited: si el profesor la corrigió en la consola.
+    submission: { id: string; fileUrl: string; transcription: string | null; transcriptionEdited: boolean };
     studentInput: StudentInput;
     pautaInput: PautaInput;
     decision: RoutingDecision;
@@ -114,6 +115,7 @@ export async function prepareGrading(assessmentId: string, submissionId: string)
             id: submission.id,
             fileUrl: submission.fileUrl,
             transcription: submission.transcriptionFileUrl === submission.fileUrl ? submission.transcription : null,
+            transcriptionEdited: submission.transcriptionFileUrl === submission.fileUrl && !!submission.transcriptionEditedAt,
         },
         studentInput,
         pautaInput,
@@ -128,6 +130,26 @@ export interface ServiceGradingResult extends GradingResult {
     ingestaTraceId: string | null;
     // Por qué se corrigió en un paso aunque la política pedía dos.
     ingestaFallback: string | null;
+    // La transcripción usada la había corregido el profesor.
+    transcriptionEdited: boolean;
+}
+
+/**
+ * Guarda una transcripción nueva del Agente de Ingesta en la entrega. Reemplaza
+ * la anterior, también si el profesor la había corregido.
+ */
+export async function storeTranscription(submissionId: string, fileUrl: string, transcription: Transcription): Promise<void> {
+    await prisma.submission.update({
+        where: { id: submissionId },
+        data: {
+            transcription: transcription.text,
+            transcriptionFileUrl: fileUrl,
+            transcriptionModel: transcription.modelUsed,
+            transcribedAt: new Date(),
+            transcriptionEditedAt: null,
+            transcriptionEditedById: null,
+        },
+    });
 }
 
 /**
@@ -155,15 +177,7 @@ async function ensureTranscription(
         };
     }
     try {
-        await prisma.submission.update({
-            where: { id: prepared.submission.id },
-            data: {
-                transcription: transcription.text,
-                transcriptionFileUrl: prepared.submission.fileUrl,
-                transcriptionModel: transcription.modelUsed,
-                transcribedAt: new Date(),
-            },
-        });
+        await storeTranscription(prepared.submission.id, prepared.submission.fileUrl, transcription);
     } catch (e) {
         // Sin guardar, la próxima corrección vuelve a transcribir; esta sigue igual.
         console.error("[gradingService] no se pudo guardar la transcripción", e);
@@ -201,7 +215,13 @@ export async function runGrading(
         },
         prepared.decision,
     );
-    return { ...result, ingestaTraceId: ingesta.traceId, ingestaFallback: ingesta.fallback };
+    return {
+        ...result,
+        ingestaTraceId: ingesta.traceId,
+        ingestaFallback: ingesta.fallback,
+        // Solo si se reutilizó la guardada (una recién transcrita no tiene ediciones).
+        transcriptionEdited: !!ingesta.text && !ingesta.traceId && prepared.submission.transcriptionEdited,
+    };
 }
 
 /** Guarda la corrección vigente, su versión inmutable y el registro del Router. */
@@ -269,6 +289,7 @@ export async function saveGrading(prepared: PreparedGrading, result: ServiceGrad
                 holisticTotalScore: result.holisticTotalScore,
                 totalSource: result.totalSource,
                 transcriptionUsed: result.transcriptionUsed,
+                transcriptionEdited: result.transcriptionEdited,
                 grade: result.nota,
                 generalFeedback: result.generalFeedback,
                 confidenceScore: result.confidenceScore,

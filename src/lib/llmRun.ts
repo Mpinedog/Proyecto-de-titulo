@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
-import { FinishReason, GoogleGenAI, ThinkingLevel, type Part } from "@google/genai";
+import { FinishReason, GoogleGenAI, MediaResolution, ThinkingLevel, type Part } from "@google/genai";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import {
@@ -53,6 +53,10 @@ export interface LlmRunInput {
     assessmentId?: string | null;
     submissionId?: string | null;
     routingPolicyId?: string | null;
+    // 18-oct-2026: "high" pide a Gemini leer los adjuntos en resolución alta
+    // (MEDIA_RESOLUTION_HIGH): más tokens de entrada, mejor lectura de la letra
+    // manuscrita (VARIACION_TRANSCRIPCION.md). Los otros proveedores lo ignoran.
+    mediaResolution?: "high";
 }
 
 export interface LlmRunResult {
@@ -279,6 +283,7 @@ async function callGoogle(input: LlmRunInput, params: GenerationParams): Promise
         config: {
             systemInstruction: input.system,
             maxOutputTokens: input.maxTokens,
+            ...(input.mediaResolution === "high" ? { mediaResolution: MediaResolution.MEDIA_RESOLUTION_HIGH } : {}),
             ...(params.thinkingConfig
                 ? {
                       thinkingConfig: {
@@ -321,6 +326,10 @@ export async function runLlm(input: LlmRunInput): Promise<LlmRunResult> {
         temperature: input.temperature ?? null,
         maxTokens: input.maxTokens,
     });
+    const runNotes =
+        input.mediaResolution === "high" && getModel(input.model)?.provider === "google"
+            ? [...params.notes, "Adjuntos leídos en resolución alta."]
+            : params.notes;
     const base = {
         agentRole: input.agentRole,
         modelUsed: input.model,
@@ -328,7 +337,7 @@ export async function runLlm(input: LlmRunInput): Promise<LlmRunResult> {
         maxTokens: input.maxTokens,
         thinkingMode: params.effective.thinking,
         effort: params.effective.effort,
-        notes: params.notes.length > 0 ? params.notes.join(" ") : null,
+        notes: runNotes.length > 0 ? runNotes.join(" ") : null,
         systemPrompt: input.system,
         userPrompt: input.userPrompt,
         assessmentId: input.assessmentId ?? null,
@@ -367,8 +376,8 @@ export async function runLlm(input: LlmRunInput): Promise<LlmRunResult> {
     // el que realmente respondió (se cobra a su tarifa).
     const servedBy = response.servedBy && response.servedBy !== input.model ? response.servedBy : null;
     const notes = servedBy
-        ? [...params.notes, `${modelLabel(input.model)} declinó la solicitud; respondió ${modelLabel(servedBy)} (respaldo).`]
-        : params.notes;
+        ? [...runNotes, `${modelLabel(input.model)} declinó la solicitud; respondió ${modelLabel(servedBy)} (respaldo).`]
+        : runNotes;
 
     const traceId = await writeTrace({
         ...base,

@@ -92,6 +92,10 @@ export async function transcribeExam(
         model,
         temperature: 0,
         maxTokens: 16000,
+        // 18-oct-2026: en resolución alta encontró 17 de 21 resultados verificados
+        // a mano, contra 13 de 21 en la resolución por defecto (3 corridas × 8
+        // exámenes, Memoria/Datos validacion 2026-10/VARIACION_TRANSCRIPCION.md).
+        mediaResolution: "high",
         system: SYSTEM,
         userPrompt: PROMPT,
         content: [examBlock, { type: "text", text: PROMPT }],
