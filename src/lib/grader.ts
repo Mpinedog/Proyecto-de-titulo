@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { parseLlmJson } from "@/lib/llmJson";
 import { DEFAULT_PASSING_PCT, percentageToGrade } from "@/lib/grading";
 import { markTraceFailed, runLlm } from "@/lib/llmRun";
 import type { RoutingDecision } from "@/lib/router";
@@ -65,6 +66,10 @@ export interface GradingContext {
     // vacía o no viene, la corrección sigue funcionando igual, solo sin
     // desglose (compatibilidad con evaluaciones sin estructura extraída).
     criteria?: Array<{ id: string; name: string; maxScore: number }>;
+    // 18-oct-2026: corrección en dos pasos. Si viene, el Grader corrige sobre
+    // esta transcripción del examen (Agente de Ingesta, transcriber.ts) en vez
+    // de leer el archivo; la pauta sigue adjunta como archivo.
+    transcription?: string | null;
 }
 
 export interface GradingResult {
@@ -112,6 +117,8 @@ export interface GradingResult {
     // 26-sep-2026: registro de la llamada en EvaluationTrace, para enlazarlo
     // con el Grading y la GradingVersion que se crean después.
     traceId: string | null;
+    // 18-oct-2026: transcripción sobre la que se corrigió (null = un paso).
+    transcriptionUsed: string | null;
 }
 
 // 27-sep-2026: la guía de corrección ya no se elige entre tres modos fijos
@@ -166,7 +173,9 @@ PUNTAJE MÁXIMO TOTAL: ${ctx.maxTotalScore}
 La pauta de corrección (con las preguntas, las respuestas esperadas y el puntaje de cada una) viene adjunta a este mensaje como archivo, junto con la respuesta del estudiante. Revísala directamente ahí — no hay una lista de criterios aparte.
 ${breakdownSection}
 === RESPUESTA DEL ESTUDIANTE ===
-La respuesta del estudiante también viene adjunta a este mensaje (imagen o PDF del examen, manuscrito u otro). Léela directamente desde el archivo adjunto — no hay transcripción de texto por separado.
+${ctx.transcription
+        ? `La respuesta del estudiante NO viene como archivo: va en este mensaje, en la sección "TRANSCRIPCIÓN DEL EXAMEN", como una transcripción literal de lo que escribió a mano, hecha antes de esta corrección. Corrige sobre esa transcripción. "[tachado]" marca contenido que el alumno tachó, "[ilegible]" lo que no se pudo leer y "[dudoso]" una lectura incierta; "RESULTADO FINAL:" marca lo que el alumno destacó como respuesta. Si una parte que decide el puntaje está marcada "[ilegible]" o "[dudoso]", dilo en el comentario de esa pregunta y baja tu "confianza".`
+        : `La respuesta del estudiante también viene adjunta a este mensaje (imagen o PDF del examen, manuscrito u otro). Léela directamente desde el archivo adjunto — no hay transcripción de texto por separado.`}
 
 === INSTRUCCIONES ===
 Evalúa la respuesta completa del estudiante comparándola contra la pauta adjunta:
@@ -299,22 +308,23 @@ export async function gradeSubmission(
         routingPolicyId: routing.policyId,
         system: systemPrompt,
         userPrompt: finalUserPrompt,
-        content: [pautaBlock, examBlock, { type: "text", text: finalUserPrompt }],
+        // 18-oct-2026: en dos pasos, la transcripción reemplaza al archivo del examen.
+        content: ctx.transcription
+            ? [pautaBlock, { type: "text", text: `=== TRANSCRIPCIÓN DEL EXAMEN ===\n${ctx.transcription}` }, { type: "text", text: finalUserPrompt }]
+            : [pautaBlock, examBlock, { type: "text", text: finalUserPrompt }],
         assessmentId: ctx.assessmentId,
         submissionId: ctx.submissionId,
     });
     const rawText = run.text;
 
-    // Extract JSON from the response (may be wrapped in markdown code block)
-    const jsonMatch = rawText.match(/```json\s*([\s\S]*?)```/) ??
-        rawText.match(/```\s*([\s\S]*?)```/) ?? [null, rawText];
-    const jsonText = (jsonMatch[1] ?? rawText).trim();
-
+    // 11-oct-2026: lectura tolerante en un solo lugar (llmJson.ts): acepta el
+    // bloque ```json y repara el LaTeX con una sola barra invertida, que antes
+    // hacía perder la corrección completa.
     let parsed: ClaudeGradingResponse;
     try {
-        parsed = JSON.parse(jsonText) as ClaudeGradingResponse;
+        parsed = parseLlmJson<ClaudeGradingResponse>(rawText);
     } catch {
-        const message = `Claude returned invalid JSON: ${rawText.slice(0, 200)}`;
+        const message = `La IA devolvió una respuesta que no es JSON válido: ${rawText.slice(0, 200)}`;
         await markTraceFailed(run.traceId, "json_invalido", message);
         throw new Error(message);
     }
@@ -379,5 +389,6 @@ export async function gradeSubmission(
         totalSource,
         holisticTotalScore,
         traceId: run.traceId,
+        transcriptionUsed: ctx.transcription ?? null,
     };
 }

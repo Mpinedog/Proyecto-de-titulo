@@ -110,6 +110,7 @@ type RoutingPolicyView = {
     effort: string | null;
     temperature: number | null;
     guidance: string;
+    twoStep: boolean;
     source: string;
 };
 
@@ -209,6 +210,8 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     const [isSaving, setIsSaving] = useState(false);
     const [uploadingRubric, setUploadingRubric] = useState(false);
     const [pautaWarning, setPautaWarning] = useState<string | null>(null);
+    // 11-oct-2026: aviso informativo (p. ej. la pauta se leyó con un modelo de respaldo).
+    const [pautaNotice, setPautaNotice] = useState<string | null>(null);
     const [gradingAll, setGradingAll] = useState(false);
     const [gradeAllProgress, setGradeAllProgress] = useState<{ done: number; total: number } | null>(null);
     const rubricInputRef = useRef<HTMLInputElement>(null);
@@ -360,9 +363,31 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     async function uploadPauta(file: File) {
         setUploadingRubric(true);
         setPautaWarning(null);
+        setPautaNotice(null);
         const res = await uploadPautaFile(file, evaluationId);
-        const data = await res.json() as { success: boolean; rubricFileUrl?: string; evaluation?: Assessment; structureWarning?: string | null; error?: string };
-        if (!data.success) { setPautaWarning(data.error ?? "Error al subir la pauta."); setUploadingRubric(false); return; }
+        await applyPautaResponse(res);
+        setUploadingRubric(false);
+    }
+
+    // 11-oct-2026: vuelve a correr el Agente de pauta sobre la pauta ya subida
+    // (sin subirla de nuevo), para cuando la lectura falló y no hay preguntas.
+    async function rereadPauta() {
+        if (!assessment?.rubricFileUrl) return;
+        setUploadingRubric(true);
+        setPautaWarning(null);
+        setPautaNotice(null);
+        const res = await fetch(`/api/evaluations/${evaluationId}/rubric/extract`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ fileUrl: assessment.rubricFileUrl }),
+        });
+        await applyPautaResponse(res);
+        setUploadingRubric(false);
+    }
+
+    async function applyPautaResponse(res: Response) {
+        const data = await res.json().catch(() => ({ success: false })) as { success: boolean; rubricFileUrl?: string; evaluation?: Assessment; structureWarning?: string | null; structureNotice?: string | null; error?: string };
+        if (!data.success) { setPautaWarning(data.error ?? "Error al leer la pauta."); return; }
         if (data.evaluation) {
             // 27-sep-2026: al leer la pauta, el Agente de pauta también propone
             // la asignatura (y recalcula el puntaje máximo).
@@ -382,7 +407,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
             setAssessment((prev) => prev ? { ...prev, rubricFileUrl: data.rubricFileUrl! } : prev);
         }
         if (data.structureWarning) setPautaWarning(data.structureWarning);
-        setUploadingRubric(false);
+        if (data.structureNotice) setPautaNotice(data.structureNotice);
     }
 
     async function saveAIConfig() {
@@ -572,6 +597,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
 
     async function gradeOne(submission: Submission) {
         if (!assessment?.rubricFileUrl) { alert("Sube la pauta de corrección antes de calificar con IA (pestaña Rúbrica)."); return; }
+        if (assessment.rubricCriteria.length === 0) { alert("La pauta está subida, pero la evaluación no tiene preguntas con puntaje. Vuelve a leer la pauta con IA o define las preguntas en la pestaña Rúbrica antes de calificar."); return; }
         if (!isGradableFile(submission.fileUrl)) { alert("Esta entrega no tiene un archivo calificable (solo JPG/PNG/WEBP/GIF y PDF por ahora). Vuelve a ingresar el examen como foto o PDF."); return; }
         if (submission.grading && submission.grading.status !== "AI_GRADED") {
             const statusTxt = submission.grading.status === "PUBLISHED" ? "publicada" : "revisada";
@@ -615,6 +641,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     // correcciones del profesor (429), se detiene el lote.
     async function gradeAll() {
         if (!assessment?.rubricFileUrl) { alert("Sube la pauta de corrección antes de calificar con IA (pestaña Rúbrica)."); return; }
+        if (assessment.rubricCriteria.length === 0) { alert("La pauta está subida, pero la evaluación no tiene preguntas con puntaje. Vuelve a leer la pauta con IA o define las preguntas en la pestaña Rúbrica antes de calificar."); return; }
         const pending = submissions.filter((s) => !s.grading || s.grading.status === "PENDING");
         const regradeAll = pending.length === 0;
         const candidates = regradeAll ? submissions : pending;
@@ -715,6 +742,9 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     // pauta subida", ya no "hay criterios definidos" (criteria queda solo
     // para mostrar/editar entregas calificadas antes de este cambio).
     const hasRubric = !!assessment.rubricFileUrl;
+    // 11-oct-2026: pauta subida pero sin preguntas (el Agente de pauta falló):
+    // se avisa en toda la evaluación y no se deja corregir.
+    const missingQuestions = hasRubric && criteria.length === 0;
     const colSpanTotal = criteria.length + 4;
 
     // 27-sep-2026: vista previa de la ruta del Agente Router con lo que está
@@ -757,8 +787,8 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                             type="button"
                             className="btn btn-outline-primary btn-sm d-flex align-items-center gap-2"
                             onClick={() => void gradeAll()}
-                            disabled={gradingAll || submissions.length === 0}
-                            title={!hasRubric ? "Define una rúbrica primero" : "Calificar todas las entregas pendientes con IA"}
+                            disabled={gradingAll || submissions.length === 0 || missingQuestions}
+                            title={!hasRubric ? "Sube la pauta primero" : missingQuestions ? "La evaluación no tiene preguntas con puntaje (pestaña Rúbrica)" : "Calificar todas las entregas pendientes con IA"}
                         >
                             {gradingAll
                                 ? <><span className="spinner-border spinner-border-sm" role="status" /> Calificando{gradeAllProgress ? ` ${gradeAllProgress.done}/${gradeAllProgress.total}` : ""}...</>
@@ -802,6 +832,12 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                 </div>
             </div>
 
+            {missingQuestions && (
+                <div className="alert alert-danger small py-2 px-3 mb-3" role="alert">
+                    <strong>La pauta está subida, pero no se pudieron leer sus preguntas.</strong> Esta evaluación no se puede corregir hasta resolverlo en la pestaña Rúbrica (volver a leer la pauta con IA o definir las preguntas a mano).
+                </div>
+            )}
+
             <ul className="nav nav-tabs mb-4">
                 <li className="nav-item">
                     <button type="button" className={`nav-link ${tab === "resultados" ? "active" : ""}`} onClick={() => setTab("resultados")}>Resultados</button>
@@ -814,7 +850,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                 <li className="nav-item">
                     <button type="button" className={`nav-link d-flex align-items-center gap-2 ${tab === "rubrica" ? "active" : ""}`} onClick={() => setTab("rubrica")}>
                         Rúbrica
-                        {hasRubric ? <span className="badge text-bg-success">Definida</span> : <span className="badge text-bg-warning">Sin definir</span>}
+                        {missingQuestions ? <span className="badge text-bg-danger">Sin preguntas</span> : hasRubric ? <span className="badge text-bg-success">Definida</span> : <span className="badge text-bg-warning">Sin definir</span>}
                     </button>
                 </li>
                 <li className="nav-item">
@@ -1115,6 +1151,21 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                     {pautaWarning}
                                 </div>
                             )}
+                            {pautaNotice && (
+                                <div className="alert alert-info small py-2 px-3 mb-2" role="status">
+                                    {pautaNotice}
+                                </div>
+                            )}
+                            {missingQuestions && (
+                                <div className="alert alert-danger small py-2 px-3 mb-2 d-flex flex-wrap align-items-center justify-content-between gap-2" role="alert">
+                                    <span>
+                                        <strong>Esta evaluación no tiene preguntas con puntaje.</strong> No se puede corregir hasta que la pauta se lea de nuevo o definas las preguntas a mano más abajo.
+                                    </span>
+                                    <button type="button" className="btn btn-danger btn-sm flex-shrink-0" disabled={uploadingRubric} onClick={() => void rereadPauta()}>
+                                        {uploadingRubric ? "Leyendo…" : "Volver a leer la pauta con IA"}
+                                    </button>
+                                </div>
+                            )}
                             {assessment?.rubricFileUrl ? (() => {
                                 const url = assessment.rubricFileUrl!;
                                 const filename = url.split("/").pop() ?? url;
@@ -1273,6 +1324,12 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                       ? "Google recomienda no cambiarla en Gemini 3"
                                                       : `${modelLabel(routeModel)} no la acepta`})</span>
                                                 : <strong>{routeTemperature ?? "la del modelo"}</strong>}
+                                        </li>
+                                        <li>
+                                            Lectura del examen:{" "}
+                                            {routePolicy.twoStep
+                                                ? <><strong>en dos pasos</strong> <span className="text-secondary">(el Agente de Ingesta transcribe el examen y el modelo corrige sobre la transcripción)</span></>
+                                                : <><strong>en un paso</strong> <span className="text-secondary">(el modelo lee el archivo del examen)</span></>}
                                         </li>
                                     </ul>
                                     <div className="text-secondary">

@@ -138,6 +138,17 @@ model Submission {
   studentId      String     @map("student_id")
   fileUrl        String?    @map("file_url")
   submissionText String?    @map("submission_text")
+  // 18-oct-2026: corrección en dos pasos (Agente de Ingesta, src/lib/transcriber.ts).
+  // Transcripción literal del examen y el archivo del que salió: si se sube otro
+  // archivo para la entrega, deja de coincidir con fileUrl y se vuelve a transcribir.
+  transcription        String?   @map("transcription")
+  transcriptionFileUrl String?   @map("transcription_file_url")
+  transcriptionModel   String?   @map("transcription_model")
+  transcribedAt        DateTime? @map("transcribed_at")
+  // 18-oct-2026: el profesor corrigió la transcripción en la consola antes de
+  // calificar (Human-in-the-Loop en la lectura). Id del usuario, sin relación.
+  transcriptionEditedAt   DateTime? @map("transcription_edited_at")
+  transcriptionEditedById String?   @map("transcription_edited_by_id")
   submittedAt    DateTime   @default(now()) @map("submitted_at")
   assessment     Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
   student        User       @relation(fields: [studentId], references: [id])
@@ -224,6 +235,11 @@ model GradingVersion {
   // guarda el total que declaró la IA, para medir cuánto difieren.
   holisticTotalScore Decimal?             @map("holistic_total_score")
   totalSource        String?              @map("total_source")
+  // 18-oct-2026: transcripción sobre la que corrigió el Grader (corrección en dos
+  // pasos). null = leyó el archivo del examen directo (un paso).
+  transcriptionUsed  String?              @map("transcription_used")
+  // true si esa transcripción la había corregido el profesor.
+  transcriptionEdited Boolean             @default(false) @map("transcription_edited")
   grade            Decimal?
   generalFeedback  String                 @map("general_feedback")
   confidenceScore  Float                  @default(0) @map("confidence_score")
@@ -267,6 +283,9 @@ model RoutingPolicy {
   effort      String?
   temperature Float?
   guidance    String
+  // 18-oct-2026: corrección en dos pasos — el Agente de Ingesta transcribe el
+  // examen y el Grader corrige sobre la transcripción. Apagado por defecto.
+  twoStep     Boolean           @default(false) @map("two_step")
   source      String            @default("default")
   notes       String?
   updatedAt   DateTime          @updatedAt @map("updated_at")

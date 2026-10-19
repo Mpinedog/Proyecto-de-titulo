@@ -5,6 +5,8 @@ import { getRoutingPolicies } from "./routingPolicies";
 import { loadStudentInput } from "./studentImage";
 import { archiveHumanAudit } from "./gradingReset";
 import { linkTrace } from "./llmRun";
+import { transcribeExam, type Transcription } from "./transcriber";
+import { describeProviderError } from "./pautaStructure";
 
 // 27-sep-2026: servicio único de corrección. Antes esta lógica vivía entera
 // dentro de /api/evaluations/[id]/grade; separada en pasos, la usan la ruta
@@ -13,7 +15,9 @@ import { linkTrace } from "./llmRun";
 //
 //   1. prepareGrading(): carga la evaluación, la entrega y los archivos, y
 //      decide la ruta (Agente Router).
-//   2. runGrading(): corrige con el Agente Grader.
+//   2. runGrading(): corrige con el Agente Grader. 18-oct-2026: si la política
+//      de la asignatura pide dos pasos, antes transcribe el examen con el
+//      Agente de Ingesta (transcriber.ts) y el Grader corrige sobre el texto.
 //   3. saveGrading(): guarda la corrección, su versión y el registro.
 
 /** Error con un código HTTP y un mensaje apto para mostrar al profesor. */
@@ -37,7 +41,9 @@ export interface PreparedGrading {
         aiExtraContext: string | null;
         criteria: Array<{ id: string; name: string; maxScore: number }>;
     };
-    submission: { id: string; fileUrl: string };
+    // transcription: la guardada en la entrega, solo si salió del archivo actual;
+    // transcriptionEdited: si el profesor la corrigió en la consola.
+    submission: { id: string; fileUrl: string; transcription: string | null; transcriptionEdited: boolean };
     studentInput: StudentInput;
     pautaInput: PautaInput;
     decision: RoutingDecision;
@@ -50,9 +56,15 @@ export async function prepareGrading(assessmentId: string, submissionId: string)
         include: { course: { select: { name: true, professorId: true } }, rubricCriteria: true },
     });
     if (!assessment) throw new GradingError("Evaluación no encontrada", 404);
-    // Corrección holística: se exige la pauta subida (la lista de preguntas es opcional).
     if (!assessment.rubricFileUrl) {
         throw new GradingError("La evaluación no tiene una pauta de corrección subida. Sube la pauta antes de calificar.", 400);
+    }
+    // 11-oct-2026: la lista de preguntas dejó de ser opcional. La nota es la
+    // suma por pregunta y el puntaje máximo sale de esa lista; sin ella (p. ej.
+    // si el Agente de pauta falló al subir la pauta) la corrección se calculaba
+    // sobre el máximo por defecto (100) y la nota no significaba nada.
+    if (assessment.rubricCriteria.length === 0) {
+        throw new GradingError("La pauta está subida, pero la evaluación no tiene preguntas con puntaje. Vuelve a leer la pauta con IA o define las preguntas a mano en la pestaña Rúbrica antes de calificar.", 400);
     }
 
     const submission = await prisma.submission.findFirst({ where: { id: submissionId, assessmentId } });
@@ -99,7 +111,12 @@ export async function prepareGrading(assessmentId: string, submissionId: string)
             aiExtraContext: assessment.aiExtraContext,
             criteria: assessment.rubricCriteria.map((c) => ({ id: c.id, name: c.name, maxScore: Number(c.maxScore) })),
         },
-        submission: { id: submission.id, fileUrl: submission.fileUrl },
+        submission: {
+            id: submission.id,
+            fileUrl: submission.fileUrl,
+            transcription: submission.transcriptionFileUrl === submission.fileUrl ? submission.transcription : null,
+            transcriptionEdited: submission.transcriptionFileUrl === submission.fileUrl && !!submission.transcriptionEditedAt,
+        },
         studentInput,
         pautaInput,
         decision,
@@ -107,12 +124,76 @@ export async function prepareGrading(assessmentId: string, submissionId: string)
     };
 }
 
+export interface ServiceGradingResult extends GradingResult {
+    // Ejecución del Agente de Ingesta en esta corrección (null si no hubo o si
+    // se reutilizó la transcripción guardada), para enlazarla al guardar.
+    ingestaTraceId: string | null;
+    // Por qué se corrigió en un paso aunque la política pedía dos.
+    ingestaFallback: string | null;
+    // La transcripción usada la había corregido el profesor.
+    transcriptionEdited: boolean;
+}
+
+/**
+ * Guarda una transcripción nueva del Agente de Ingesta en la entrega. Reemplaza
+ * la anterior, también si el profesor la había corregido.
+ */
+export async function storeTranscription(submissionId: string, fileUrl: string, transcription: Transcription): Promise<void> {
+    await prisma.submission.update({
+        where: { id: submissionId },
+        data: {
+            transcription: transcription.text,
+            transcriptionFileUrl: fileUrl,
+            transcriptionModel: transcription.modelUsed,
+            transcribedAt: new Date(),
+            transcriptionEditedAt: null,
+            transcriptionEditedById: null,
+        },
+    });
+}
+
+/**
+ * Transcripción para la corrección en dos pasos: la guardada en la entrega o
+ * una nueva, que se guarda para no pagarla de nuevo al volver a corregir. Si el
+ * Agente de Ingesta falla, la corrección sigue en un paso (devuelve el motivo).
+ */
+async function ensureTranscription(
+    prepared: PreparedGrading,
+): Promise<{ text: string | null; traceId: string | null; fallback: string | null }> {
+    if (prepared.submission.transcription) return { text: prepared.submission.transcription, traceId: null, fallback: null };
+
+    let transcription;
+    try {
+        transcription = await transcribeExam(prepared.studentInput, {
+            assessmentId: prepared.assessment.id,
+            submissionId: prepared.submission.id,
+            routingPolicyId: prepared.decision.policyId,
+        });
+    } catch (e) {
+        return {
+            text: null,
+            traceId: null,
+            fallback: `El Agente de Ingesta no pudo transcribir el examen (${describeProviderError(e)}); se corrigió en un paso con el archivo.`,
+        };
+    }
+    try {
+        await storeTranscription(prepared.submission.id, prepared.submission.fileUrl, transcription);
+    } catch (e) {
+        // Sin guardar, la próxima corrección vuelve a transcribir; esta sigue igual.
+        console.error("[gradingService] no se pudo guardar la transcripción", e);
+    }
+    return { text: transcription.text, traceId: transcription.traceId, fallback: null };
+}
+
 export async function runGrading(
     prepared: PreparedGrading,
     options: { passingPercentage?: number; maxTokens?: number | null } = {},
-): Promise<GradingResult> {
+): Promise<ServiceGradingResult> {
     const { assessment } = prepared;
-    return gradeSubmission(
+    const ingesta = prepared.decision.twoStep
+        ? await ensureTranscription(prepared)
+        : { text: null, traceId: null, fallback: null };
+    const result = await gradeSubmission(
         {
             assessmentTitle: assessment.title,
             assessmentDescription: assessment.description,
@@ -130,13 +211,21 @@ export async function runGrading(
             criteria: assessment.criteria,
             assessmentId: assessment.id,
             submissionId: prepared.submission.id,
+            transcription: ingesta.text,
         },
         prepared.decision,
     );
+    return {
+        ...result,
+        ingestaTraceId: ingesta.traceId,
+        ingestaFallback: ingesta.fallback,
+        // Solo si se reutilizó la guardada (una recién transcrita no tiene ediciones).
+        transcriptionEdited: !!ingesta.text && !ingesta.traceId && prepared.submission.transcriptionEdited,
+    };
 }
 
 /** Guarda la corrección vigente, su versión inmutable y el registro del Router. */
-export async function saveGrading(prepared: PreparedGrading, result: GradingResult, executionTimeMs: number): Promise<void> {
+export async function saveGrading(prepared: PreparedGrading, result: ServiceGradingResult, executionTimeMs: number): Promise<void> {
     const { assessment, submission, decision } = prepared;
     await prisma.$transaction(async (tx) => {
         // Una corrección nueva reemplaza a la anterior también en lo que se
@@ -199,6 +288,8 @@ export async function saveGrading(prepared: PreparedGrading, result: GradingResu
                 totalScore: result.totalScore,
                 holisticTotalScore: result.holisticTotalScore,
                 totalSource: result.totalSource,
+                transcriptionUsed: result.transcriptionUsed,
+                transcriptionEdited: result.transcriptionEdited,
                 grade: result.nota,
                 generalFeedback: result.generalFeedback,
                 confidenceScore: result.confidenceScore,
@@ -228,7 +319,7 @@ export async function saveGrading(prepared: PreparedGrading, result: GradingResu
                 routingPolicyId: decision.policyId,
                 agentRole: "Router",
                 modelUsed: decision.model,
-                chainOfThought: decision.reasoning,
+                chainOfThought: result.ingestaFallback ? `${decision.reasoning} ${result.ingestaFallback}` : decision.reasoning,
                 thinkingMode: decision.thinking,
                 effort: decision.effort,
                 temperature: decision.temperature,
@@ -243,5 +334,8 @@ export async function saveGrading(prepared: PreparedGrading, result: GradingResu
             gradingVersionId: version.id,
             chainOfThought: result.chainOfThought,
         });
+        // Transcripción hecha en esta corrección (si se reutilizó, su ejecución
+        // ya quedó enlazada a la corrección en que se hizo).
+        await linkTrace(tx, result.ingestaTraceId, { gradingId: grading.id, gradingVersionId: version.id });
     });
 }

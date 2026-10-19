@@ -1,7 +1,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { PautaInput } from "@/lib/grader";
+import { parseLlmJson } from "@/lib/llmJson";
 import { markTraceFailed, runLlm } from "@/lib/llmRun";
-import { DEFAULT_MAX_TOKENS, PAUTA_MODEL } from "@/lib/models";
+import { DEFAULT_MAX_TOKENS, PAUTA_MODELS, PROVIDERS, getModel, modelLabel } from "@/lib/models";
 
 // Estructura de la pauta (09-sep-2026): a diferencia del extractor viejo
 // (pautaExtractor.ts, eliminado — trabajaba sobre texto ya extraído con
@@ -45,6 +46,40 @@ export interface PautaStructure {
     criteria: ExtractedCriterion[];
     subject: string | null;
     subjectReason: string | null;
+    // 11-oct-2026: modelo que leyó la pauta y, si no fue el primero de la
+    // lista, por qué no respondieron los anteriores.
+    modelUsed: string;
+    fallbackNote: string | null;
+}
+
+/**
+ * Modelos con que se intenta leer la pauta, en orden. Sale de PAUTA_MODEL
+ * (ids del catálogo separados por coma) o, si no está, de PAUTA_MODELS. Se
+ * descartan los ids que no están en el catálogo y los de proveedores sin clave
+ * de API configurada.
+ */
+export function pautaModelChain(): string[] {
+    const fromEnv = (process.env.PAUTA_MODEL ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    const wanted = fromEnv.length > 0 ? fromEnv : PAUTA_MODELS;
+    const chain: string[] = [];
+    for (const id of wanted) {
+        const model = getModel(id);
+        if (!model || chain.includes(model.id)) continue;
+        if (!process.env[PROVIDERS[model.provider].envKey]?.trim()) continue;
+        chain.push(model.id);
+    }
+    return chain;
+}
+
+// Resume el error de un proveedor en una frase que el profesor pueda entender.
+export function describeProviderError(e: unknown): string {
+    const raw = e instanceof Error ? e.message : String(e);
+    if (/credit balance|no credits|insufficient_quota|billing/i.test(raw)) return "la cuenta del proveedor no tiene saldo";
+    if (/quota|rate limit|429|RESOURCE_EXHAUSTED/i.test(raw)) return "se alcanzó el límite de uso del proveedor";
+    if (/401|403|api key|authentication|permission/i.test(raw)) return "la clave de API fue rechazada";
+    if (/503|529|overloaded|UNAVAILABLE|high demand/i.test(raw)) return "el proveedor está saturado";
+    if (/timeout|timed out|ETIMEDOUT|ECONNRESET|fetch failed/i.test(raw)) return "no hubo respuesta del proveedor";
+    return raw.replace(/\s+/g, " ").slice(0, 160);
 }
 
 function buildSystemPrompt(): string {
@@ -99,11 +134,12 @@ interface ClaudeExtractionResponse {
 
 /**
  * Lee la pauta adjunta (imagen o PDF, con o sin texto embebido) y devuelve
- * la lista de preguntas/puntajes que propone la IA. Lanza un Error legible
- * si la pauta no trae preguntas identificables o la respuesta no es JSON
- * válido — quien llame a esta función decide si eso debe bloquear la subida
- * de la pauta o solo mostrarse como advertencia (la pauta igual sirve para
- * calificar aunque esta extracción falle, ver rubric/extract/route.ts).
+ * la lista de preguntas/puntajes que propone la IA. Prueba los modelos de
+ * pautaModelChain() en orden: si uno falla por un problema del proveedor o
+ * responde algo que no es JSON, sigue con el siguiente. Lanza un Error legible
+ * si ninguno responde o si la pauta no trae preguntas identificables. Sin
+ * preguntas la evaluación no se puede corregir (gradingService.ts), así que
+ * quien llama debe mostrar el error (ver rubric/extract/route.ts).
  */
 export async function extractRubricStructureFromPauta(
     pautaInput: PautaInput,
@@ -122,41 +158,63 @@ export async function extractRubricStructureFromPauta(
                   source: { type: "base64", media_type: "application/pdf", data: pautaInput.data },
               };
 
-    // 26-sep-2026: la llamada queda registrada en EvaluationTrace como
-    // agente "Pauta" (antes no dejaba ningún rastro).
-    const userPrompt = buildUserPrompt(subjects, context);
-    const run = await runLlm({
-        agentRole: "Pauta",
-        model: PAUTA_MODEL,
-        temperature: 0,
-        // 27-sep-2026: antes 4096; una pauta larga (solución completa de cada
-        // sub-pregunta) podía cortarse. Solo se cobran los tokens generados.
-        maxTokens: DEFAULT_MAX_TOKENS,
-        system: buildSystemPrompt(),
-        userPrompt,
-        content: [pautaBlock, { type: "text", text: userPrompt }],
-        assessmentId,
-    });
-    const rawText = run.text;
-
-    // Mismo fallback en cascada que usa grader.ts para extraer el bloque JSON.
-    const jsonMatch = rawText.match(/```json\s*([\s\S]*?)```/) ??
-        rawText.match(/```\s*([\s\S]*?)```/) ?? [null, rawText];
-    const jsonText = (jsonMatch[1] ?? rawText).trim();
-
-    let parsed: ClaudeExtractionResponse;
-    try {
-        parsed = JSON.parse(jsonText) as ClaudeExtractionResponse;
-    } catch {
-        const message = `No se pudo interpretar la respuesta de la IA al leer la pauta: ${rawText.slice(0, 200)}`;
-        await markTraceFailed(run.traceId, "json_invalido", message);
-        throw new Error(message);
+    const chain = pautaModelChain();
+    if (chain.length === 0) {
+        throw new Error("No hay ningún modelo disponible para leer la pauta: falta la clave de API de los proveedores configurados.");
     }
 
-    if (!Array.isArray(parsed.criterios) || parsed.criterios.length === 0) {
-        const message = "La IA no encontró preguntas con puntaje en esta pauta.";
-        await markTraceFailed(run.traceId, "sin_resultado", message);
-        throw new Error(message);
+    // 26-sep-2026: la llamada queda registrada en EvaluationTrace como
+    // agente "Pauta" (antes no dejaba ningún rastro). 11-oct-2026: cada intento
+    // queda registrado, también los que fallan.
+    const userPrompt = buildUserPrompt(subjects, context);
+    const failures: string[] = [];
+    let parsed: ClaudeExtractionResponse | null = null;
+    let modelUsed = chain[0];
+    for (const model of chain) {
+        let run;
+        try {
+            run = await runLlm({
+                agentRole: "Pauta",
+                model,
+                temperature: 0,
+                // 27-sep-2026: antes 4096; una pauta larga (solución completa de cada
+                // sub-pregunta) podía cortarse. Solo se cobran los tokens generados.
+                maxTokens: DEFAULT_MAX_TOKENS,
+                system: buildSystemPrompt(),
+                userPrompt,
+                content: [pautaBlock, { type: "text", text: userPrompt }],
+                assessmentId,
+            });
+        } catch (e) {
+            failures.push(`${modelLabel(model)}: ${describeProviderError(e)}`);
+            continue;
+        }
+        const rawText = run.text;
+
+        // Misma lectura tolerante que usa grader.ts (llmJson.ts).
+        let candidate: ClaudeExtractionResponse;
+        try {
+            candidate = parseLlmJson<ClaudeExtractionResponse>(rawText);
+        } catch {
+            await markTraceFailed(run.traceId, "json_invalido", `No se pudo interpretar la respuesta de la IA al leer la pauta: ${rawText.slice(0, 200)}`);
+            failures.push(`${modelLabel(model)}: la respuesta no se pudo interpretar`);
+            continue;
+        }
+
+        if (!Array.isArray(candidate.criterios) || candidate.criterios.length === 0) {
+            // La pauta se leyó bien pero no trae preguntas con puntaje: otro
+            // modelo no lo va a arreglar, así que no se gasta en reintentar.
+            const message = "La IA no encontró preguntas con puntaje en esta pauta.";
+            await markTraceFailed(run.traceId, "sin_resultado", message);
+            throw new Error(message);
+        }
+        parsed = candidate;
+        modelUsed = run.modelUsed;
+        break;
+    }
+
+    if (!parsed) {
+        throw new Error(`Ningún modelo pudo leer la pauta (${failures.join("; ")}).`);
     }
 
     const criteria = parsed.criterios
@@ -169,5 +227,11 @@ export async function extractRubricStructureFromPauta(
         }));
     // Solo se acepta una clave de la lista; cualquier otra cosa queda sin asignatura.
     const subject = subjects.some((s) => s.subject === parsed.asignatura) ? parsed.asignatura! : null;
-    return { criteria, subject, subjectReason: subject ? parsed.justificacion_asignatura?.trim() || null : null };
+    return {
+        criteria,
+        subject,
+        subjectReason: subject ? parsed.justificacion_asignatura?.trim() || null : null,
+        modelUsed,
+        fallbackNote: failures.length > 0 ? `La pauta se leyó con ${modelLabel(modelUsed)} porque no respondió ${failures.join("; ")}.` : null,
+    };
 }

@@ -9,7 +9,6 @@ import {
     BookOpen,
     LogOut,
     ShieldCheck,
-    GraduationCap,
     ScanLine,
     Sparkles,
 } from "lucide-react";
@@ -97,14 +96,9 @@ export function Sidebar() {
             label: "Cuenta",
             items: [
                 { href: "/configuracion", label: "Configuración", icon: Settings },
-                ...(me?.role === "ADMIN"
-                    ? [
-                          { href: "/admin", label: "Administración", icon: ShieldCheck },
-                          // 10-sep-2026: el ADMIN también puede entrar al portal del
-                          // estudiante (ver src/app/student/layout.tsx).
-                          { href: "/student", label: "Portal del estudiante", icon: GraduationCap },
-                      ]
-                    : []),
+                // 11-oct-2026: se quitó "Portal del estudiante" del menú: el portal
+                // está cerrado (ver src/proxy.ts) y el enlace llevaba al login.
+                ...(me?.role === "ADMIN" ? [{ href: "/admin", label: "Administración", icon: ShieldCheck }] : []),
             ],
         },
     ];

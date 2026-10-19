@@ -6,6 +6,7 @@ import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, CheckCircle, Download, F
 import { Card } from "@/components/common";
 import { DEFAULT_PASSING_PCT, percentageToGrade } from "@/lib/grading";
 import { effortLabel, modelLabel, thinkingLabel } from "@/lib/models";
+import { TranscriptionPanel } from "./TranscriptionPanel";
 
 type RubricCriteria = { id: string; name: string; maxScore: string | number; description: string | null };
 type GradingDetail = {
@@ -308,6 +309,10 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
                 </div>
 
                 <div className="col-12 col-lg-6">
+                    {/* 18-oct-2026: corrección en dos pasos — la transcripción
+                        queda al lado del PDF para revisarla antes de calificar. */}
+                    <TranscriptionPanel submissionId={submissionId} hasGrading={!!grading} refreshKey={latestVersion?.id ?? null} />
+
                     <Card hover={false} className="border-0 mb-3">
                         <div className="d-flex justify-content-between align-items-center gap-2 mb-3 flex-wrap">
                             <h2 className="h6 fw-semibold mb-0">Propuesta IA</h2>

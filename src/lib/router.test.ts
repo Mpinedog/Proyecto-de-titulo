@@ -12,6 +12,7 @@ function policy(subject: string, overrides: Partial<RoutingPolicy> = {}): Routin
         effort: null,
         temperature: 0,
         guidance: `guía de ${subject}`,
+        twoStep: false,
         source: "default",
         notes: null,
         updatedAt: new Date(0),
@@ -37,6 +38,18 @@ describe("routeAssessment (Agente Router)", () => {
         expect(d.effort).toBe("high");
         expect(d.guidance).toBe("guía de algebra_lineal");
         expect(d.reasoning).toContain("detectada por el Agente de pauta");
+    });
+
+    it("la corrección en dos pasos sale de la política (apagada por defecto)", () => {
+        const oneStep = routeAssessment(input({ subjectCategory: "algebra_lineal" }), POLICIES);
+        expect(oneStep.twoStep).toBe(false);
+        expect(oneStep.reasoning).toContain("un paso");
+        const twoStep = routeAssessment(
+            input({ subjectCategory: "algebra_lineal" }),
+            [policy("general"), policy("algebra_lineal", { twoStep: true })],
+        );
+        expect(twoStep.twoStep).toBe(true);
+        expect(twoStep.reasoning).toContain("Agente de Ingesta");
     });
 
     it("indica cuando la asignatura la fijó el profesor", () => {

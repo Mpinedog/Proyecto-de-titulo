@@ -119,8 +119,34 @@ App en https://proyecto-de-titulo-wheat.vercel.app: Vercel (funciones en São Pa
 25. [x] App en Vercel con las variables como secretos y sin `STAGE`. Subida directa a S3 con URL firmada (límite de 4,5 MB de Vercel). Ramas `devel`/`main`, CI y Dependabot.
 26. [x] Contraseña por defecto resuelta con el acceso por invitación (punto 16). Límite de intentos de login.
 27. [ ] En la memoria: declarar dónde quedan los datos (base en São Paulo, archivos en Ohio, proveedores de IA en EE.UU.) y el cambio de alcance del portal del alumno (los alumnos no tienen acceso desde el 11-oct).
-28. [ ] Aplicar las migraciones en Supabase una vez: `npx prisma migrate resolve --applied 0_init` y `npm run db:deploy`.
+28. [x] (verificado el 11-oct: `0_init`, `login_attempts` e `invitations` figuran aplicadas) Aplicar las migraciones en Supabase una vez: `npx prisma migrate resolve --applied 0_init` y `npm run db:deploy`.
 29. [ ] Cambiar la contraseña del admin del seed e invitar a los profesores desde `/admin/usuarios`.
+
+### Agente de pauta: respaldo entre modelos y aviso cuando falla (11-oct-2026)
+
+El 11-oct el Agente de pauta falló en producción porque la cuenta de Anthropic no tenía saldo: la evaluación quedó con la pauta subida, sin preguntas y con puntaje máximo 100, y la app dejaba corregir igual. Lo mismo había pasado el 10-oct en el benchmark.
+
+- [x] El Agente de pauta prueba una lista de modelos en orden (Sonnet 4.6, Gemini 3.5 Flash, Gemini 3.8 Flash; `PAUTA_MODEL` la reemplaza) y avisa con cuál leyó la pauta.
+- [x] Sin preguntas no se corrige: el servidor responde 400 y la evaluación muestra un aviso permanente, con "Calificar todo" deshabilitado y un botón para volver a leer la pauta sin subirla de nuevo.
+- [x] Errores del proveedor en lenguaje claro (sin saldo, cuota, saturación).
+- [x] Tests (`pautaStructure.test.ts`) y prueba real: Gemini 3.5 Flash devuelve la misma estructura que Sonnet 4.6 con la pauta de Álgebra Lineal.
+- [ ] Definir `PAUTA_MODEL` en Vercel si se quiere otro orden, y activar la facturación de Gemini: en el nivel gratuito Google puede usar lo enviado y el tope es de 20 peticiones por día por modelo.
+- [ ] Revisar el aviso en el navegador con una evaluación sin preguntas (no se probó en pantalla).
+- [ ] Catálogo: seis modelos Gemini más (3 Flash preview, 3.1 Flash Lite, 3.5 Flash, 3.5 Flash Lite, 3.6 Flash, 3.7 Flash), agregados para el benchmark del 10-oct.
+
+### Benchmark y calibración (10 al 12-oct-2026)
+
+Todas las mediciones (tablas, CSV, transcripciones, crudos y scripts) están en `SA/Memoria/Datos validacion 2026-10/` (fuera del repo) y en Notion ("Datos y medidas del benchmark (consolidado, 12-oct-2026)"). Son datos de calibración: 8 pruebas, un corrector.
+
+- Gemini 3.5 Flash es el modelo más cercano al corrector en la configuración base (error por pregunta 0,49 de 6 puntos); Sonnet 5, 0,86; Sonnet 4.6, 1,08; Haiku 4.5, 3,02.
+- El modelo discrepa consigo mismo casi tanto como con el corrector (el total cambia 1,2 puntos entre corridas). El Kappa de aprobado no discrimina con 8 pruebas.
+- Guía de corrección ajustada y PDF en resolución alta: sin mejora. Corrección en dos pasos (transcribir y puntuar) más herramientas de cálculo exacto: menor error del total (0,47 contra 0,78) y sin sesgo, en una sola corrida.
+- Modelos de Amazon Bedrock (Nova, Llama 4, Gemma 3): no sirven ni como puntuadores ni como transcriptores.
+- Código nuevo, experimental y sin conectar al flujo: `mathTools.ts`, `gradingTools.ts`, `toolLoop.ts`, `toolLoopGemini.ts`, `toolLoopBedrock.ts`; `llmJson.ts` (lectura tolerante del JSON, sí en uso).
+- [ ] **Privacidad:** la última página del examen A2 (rotada) quedó con el nombre y RUT del alumno sin tapar y se envió así a los proveedores. Corregido en el archivo local, las transcripciones y la base local; falta reemplazar o borrar las 14 copias subidas al almacenamiento.
+- [ ] Agregar a la anonimización una búsqueda automática de nombres y RUT en lo que devuelve la IA.
+- [ ] Repetir la corrida de dos pasos con herramientas (medir su variación) y decidir si entra a la app.
+- [ ] Revisar `OPENAI_BASE_URL` en el `.env`: apunta a Bedrock y el cliente de OpenAI de la app lo toma solo.
 
 ## Decisiones pendientes
 

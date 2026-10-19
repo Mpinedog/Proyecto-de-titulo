@@ -23,11 +23,20 @@ import { getRoutingPolicies } from "@/lib/routingPolicies";
 // la tabla de la pestaña "Resultados" ya sabían leer esto, solo estaban sin
 // datos desde el cambio a corrección holística). Si la extracción falla (la
 // IA no encuentra preguntas con puntaje, o la pauta es ambigua), NO se
-// bloquea la subida — la pauta ya quedó guardada y sirve igual para
-// calificar, solo no habrá desglose por pregunta hasta que el profesor
-// defina los criterios a mano en la pestaña "Rúbrica" (mismo PUT /rubric de
-// siempre). El profesor puede editar/corregir lo que la IA propuso ahí
-// mismo antes de usarlo.
+// bloquea la subida — la pauta ya quedó guardada. El profesor puede
+// editar/corregir lo que la IA propuso en la pestaña "Rúbrica" (mismo PUT
+// /rubric de siempre).
+//
+// 11-oct-2026: sin preguntas la evaluación ya no se puede corregir
+// (gradingService.ts): la nota es la suma por pregunta y el puntaje máximo
+// sale de esa lista, así que corregir sin ella daba notas sobre un máximo
+// equivocado (100). Antes la extracción podía fallar casi en silencio (un
+// aviso que se perdía al recargar). Ahora la respuesta trae `structureWarning`
+// con el motivo, la pantalla de la evaluación avisa mientras falten las
+// preguntas y deja volver a leer la pauta sin subirla otra vez (este mismo
+// endpoint con { fileUrl } de la pauta ya guardada). El Agente de pauta además
+// prueba con un modelo de otro proveedor si el primero falla; en ese caso la
+// respuesta trae `structureNotice`.
 
 // 10-oct-2026: tope de la función en Vercel (Hobby permite hasta 300 s); el
 // Agente de pauta lee el PDF completo de la pauta.
@@ -86,6 +95,8 @@ export async function POST(
         // Extracción de la estructura de preguntas — best-effort, no bloquea
         // la subida de la pauta si falla.
         let structureWarning: string | null = null;
+        let structureNotice: string | null = null;
+        let pautaModel: string | null = null;
         try {
             const pautaInput = await loadStudentInput(rubricFileUrl);
             const policies = await getRoutingPolicies();
@@ -96,6 +107,8 @@ export async function POST(
                 { title: assessment.title, courseName: assessment.course.name, description: assessment.description },
             );
             const extracted = structure.criteria;
+            pautaModel = structure.modelUsed;
+            structureNotice = structure.fallbackNote;
             // 27-sep-2026: asignatura propuesta por el Agente de pauta. No pisa
             // una que el profesor haya fijado a mano.
             if (structure.subject && assessment.subjectCategorySource !== "profesor") {
@@ -126,9 +139,9 @@ export async function POST(
                 prisma.assessment.update({ where: { id }, data: { maxTotalScore } }),
             ]);
         } catch (e) {
-            structureWarning = e instanceof Error
-                ? `La pauta se subió correctamente, pero no se pudo generar el desglose de preguntas automáticamente: ${e.message}. Puedes definirlas a mano en esta misma pestaña.`
-                : "La pauta se subió correctamente, pero no se pudo generar el desglose de preguntas automáticamente. Puedes definirlas a mano en esta misma pestaña.";
+            console.error("[rubric/extract] el Agente de pauta falló", e);
+            const reason = e instanceof Error ? e.message.replace(/[.\s]+$/, "") : "error desconocido";
+            structureWarning = `La pauta quedó guardada, pero no se pudieron leer sus preguntas: ${reason}. Mientras no haya preguntas con puntaje no se puede corregir: vuelve a leer la pauta con IA o define las preguntas a mano en esta pestaña.`;
         }
 
         const updated = await prisma.assessment.findUnique({
@@ -141,6 +154,8 @@ export async function POST(
             rubricFileUrl,
             evaluation: updated,
             structureWarning,
+            structureNotice,
+            pautaModel,
         });
     } catch (error) {
         const message = error instanceof Error ? error.message : "Error al subir la pauta";
