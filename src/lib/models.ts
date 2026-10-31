@@ -303,7 +303,10 @@ export const DEFAULT_MODEL = "gemini-3.5-flash";
 // caída), la pauta se lee con el siguiente, de otro proveedor. La variable de
 // entorno PAUTA_MODEL (ids separados por coma) reemplaza esta lista; ver
 // pautaModelChain() en pautaStructure.ts.
-export const PAUTA_MODELS = ["claude-sonnet-4-6", "gemini-3.5-flash", "gemini-3.8-flash"];
+// 31-oct-2026: Gemini primero (antes Claude Sonnet 4.6). Con la cuenta de
+// Anthropic sin saldo, cada pauta gastaba un intento fallido antes de llegar a
+// Gemini; además la tabla de ruteo ya corrige con Gemini 3.5 Flash.
+export const PAUTA_MODELS = ["gemini-3.5-flash", "gemini-3.8-flash", "claude-sonnet-4-6"];
 
 // Agente de Ingesta (corrección en dos pasos, src/lib/transcriber.ts).
 // 18-oct-2026: un solo modelo, sin lista de respaldo: en el benchmark del 12-oct
