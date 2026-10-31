@@ -16,7 +16,8 @@ import { existsSync, mkdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { PrismaClient } from "@prisma/client";
 
-if (existsSync(".env")) process.loadEnvFile(".env");
+// 31-oct-2026: lo llama scripts/supabase.mjs con las URLs de producción ya cargadas.
+if (process.env.EXAMAI_DB_TARGET !== "supabase" && existsSync(".env")) process.loadEnvFile(".env");
 const url = process.env.DIRECT_URL;
 if (!url) {
     console.error("Falta DIRECT_URL (ver .env.example): el respaldo usa la conexión en modo sesión.");

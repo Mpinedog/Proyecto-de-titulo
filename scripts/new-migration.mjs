@@ -9,7 +9,7 @@
 // `npm run db:deploy`.
 //
 // Por qué no `prisma migrate dev`: si detecta diferencias ofrece BORRAR la base
-// (reset), y el .env de desarrollo apunta a la misma base de producción.
+// (reset). npm run db:migration lo corre contra Supabase (scripts/supabase.mjs).
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,7 +23,8 @@ if (!name) {
     process.exit(1);
 }
 
-if (existsSync(".env")) process.loadEnvFile(".env");
+// 31-oct-2026: lo llama scripts/supabase.mjs con las URLs de producción ya cargadas.
+if (process.env.EXAMAI_DB_TARGET !== "supabase" && existsSync(".env")) process.loadEnvFile(".env");
 const url = process.env.DIRECT_URL;
 if (!url) {
     console.error("Falta DIRECT_URL (ver .env.example).");
