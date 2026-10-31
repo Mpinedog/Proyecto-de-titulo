@@ -16,12 +16,18 @@ directa `db.<ref>.supabase.co`.
 La contraseña es la de la base (Database → Settings), URL-encodeada si tiene
 caracteres especiales.
 
-Cargar el schema y los datos iniciales en una base nueva (desde el PC, con el
-`.env` apuntando a Supabase):
+**Dónde van las URLs (31-oct-2026):** el `.env` local apunta al Postgres de
+Docker; las dos URLs de Supabase van en `.env.supabase` (fuera de git, formato en
+`.env.example`). Los comandos que tocan producción las cargan con
+`scripts/supabase.mjs`: `npm run db:backup`, `npm run db:migration`,
+`npm run db:deploy:prod` y `npm run db:migrations:status:prod`. Cualquier otro
+comando (`db:prepare`, `db:deploy`, `prisma studio`, `npm run dev`) trabaja en local.
+
+Cargar el schema y los datos iniciales en una base nueva de Supabase (desde el PC):
 
 ```
-npm run db:deploy
-node prisma/seed.mjs
+npm run db:deploy:prod
+node scripts/supabase.mjs node prisma/seed.mjs
 ```
 
 La base de producción se creó el 11-oct-2026 con `db push`; ese mismo día se
@@ -90,14 +96,16 @@ Flujo:
 
 ## 5. Cambios al schema (migraciones)
 
-devel y producción usan la misma base de Supabase (decisión del 11-oct-2026), y
-el `.env` local también apunta a ella. Por eso:
+Los previews de devel y producción usan la misma base de Supabase (decisión del
+11-oct-2026). El `.env` local apunta a Docker desde el 31-oct-2026. Para cambiar
+el schema:
 
 1. `npm run db:backup`.
 2. Editar `prisma/schema.prisma`.
 3. `npm run db:migration -- <nombre>` → crea `prisma/migrations/<fecha>_<nombre>/migration.sql`
    comparando la base (solo lectura) con el schema. Revisar el SQL.
-4. `npm run db:deploy` → la aplica en Supabase.
+4. `npm run db:deploy` → la aplica en la base local (Docker) para probar;
+   `npm run db:deploy:prod` → la aplica en Supabase.
 5. Commitear schema + migración + el código que la usa, y pushear a `devel`.
 
 El CI aplica todas las migraciones desde cero en un Postgres desechable y falla
@@ -109,8 +117,9 @@ si el schema tiene cambios sin su migración.
   `main` hasta el merge. Hacerlo en dos pasos: primero el código deja de usarla y
   llega a `main`; después otra migración la borra. `db:migration` avisa cuando
   detecta un cambio de este tipo.
-- **Nunca** `prisma migrate dev`, `prisma migrate reset` ni `prisma db push` con
-  el `.env` apuntando a Supabase: los dos primeros ofrecen borrar la base entera.
+- **Nunca** `prisma migrate dev`, `prisma migrate reset` ni `prisma db push`
+  contra Supabase (por ejemplo con `scripts/supabase.mjs`): los dos primeros
+  ofrecen borrar la base entera.
 
 ## 6. Acceso por invitación
 

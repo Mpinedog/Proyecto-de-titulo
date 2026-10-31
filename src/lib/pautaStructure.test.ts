@@ -45,13 +45,13 @@ describe("Agente de pauta", () => {
     });
 
     describe("pautaModelChain", () => {
-        it("usa la lista por defecto, con Claude primero y Gemini de respaldo", () => {
-            expect(pautaModelChain()).toEqual(["claude-sonnet-4-6", "gemini-3.5-flash", "gemini-3.8-flash"]);
+        it("usa la lista por defecto, con Gemini primero y Claude de respaldo", () => {
+            expect(pautaModelChain()).toEqual(["gemini-3.5-flash", "gemini-3.8-flash", "claude-sonnet-4-6"]);
         });
 
         it("descarta los modelos de proveedores sin clave de API", () => {
-            delete process.env.ANTHROPIC_API_KEY;
-            expect(pautaModelChain()).toEqual(["gemini-3.5-flash", "gemini-3.8-flash"]);
+            delete process.env.GEMINI_API_KEY;
+            expect(pautaModelChain()).toEqual(["claude-sonnet-4-6"]);
         });
 
         it("PAUTA_MODEL reemplaza la lista e ignora ids desconocidos y repetidos", () => {
@@ -70,46 +70,55 @@ describe("Agente de pauta", () => {
 
     describe("extractRubricStructureFromPauta", () => {
         it("con el primer modelo disponible no deja nota de respaldo", async () => {
-            runLlm.mockResolvedValueOnce(answer("claude-sonnet-4-6", VALID));
+            runLlm.mockResolvedValueOnce(answer("gemini-3.5-flash", VALID));
             const out = await extractRubricStructureFromPauta(PAUTA, "ev-1", SUBJECTS, CONTEXT);
             expect(runLlm).toHaveBeenCalledTimes(1);
             expect(out.criteria.map((c) => [c.name, c.maxScore])).toEqual([["P1.a", 2], ["P1.b", 4]]);
             expect(out.subject).toBe("algebra_lineal");
-            expect(out.modelUsed).toBe("claude-sonnet-4-6");
+            expect(out.modelUsed).toBe("gemini-3.5-flash");
             expect(out.fallbackNote).toBeNull();
         });
 
-        it("si el primer proveedor no tiene saldo, lee la pauta con el siguiente y lo dice", async () => {
-            runLlm.mockRejectedValueOnce(new Error("400 Your credit balance is too low to access the Anthropic API."));
-            runLlm.mockResolvedValueOnce(answer("gemini-3.5-flash", "```json\n" + JSON.stringify(VALID) + "\n```"));
+        it("si el primer modelo falla, lee la pauta con el siguiente y lo dice", async () => {
+            runLlm.mockRejectedValueOnce(new Error("503 This model is currently experiencing high demand"));
+            runLlm.mockResolvedValueOnce(answer("gemini-3.8-flash", "```json\n" + JSON.stringify(VALID) + "\n```"));
             const out = await extractRubricStructureFromPauta(PAUTA, "ev-1", SUBJECTS, CONTEXT);
-            expect(runLlm.mock.calls.map((c) => (c[0] as { model: string }).model)).toEqual(["claude-sonnet-4-6", "gemini-3.5-flash"]);
-            expect(out.modelUsed).toBe("gemini-3.5-flash");
+            expect(runLlm.mock.calls.map((c) => (c[0] as { model: string }).model)).toEqual(["gemini-3.5-flash", "gemini-3.8-flash"]);
+            expect(out.modelUsed).toBe("gemini-3.8-flash");
             expect(out.criteria).toHaveLength(2);
-            expect(out.fallbackNote).toContain("Gemini 3.5 Flash");
-            expect(out.fallbackNote).toContain("no tiene saldo");
+            expect(out.fallbackNote).toContain("Gemini 3.8 Flash");
+            expect(out.fallbackNote).toContain("saturado");
+        });
+
+        it("si Google falla entero, termina en Claude", async () => {
+            runLlm.mockRejectedValueOnce(new Error("429 You exceeded your current quota"));
+            runLlm.mockRejectedValueOnce(new Error("429 You exceeded your current quota"));
+            runLlm.mockResolvedValueOnce(answer("claude-sonnet-4-6", VALID));
+            const out = await extractRubricStructureFromPauta(PAUTA, "ev-1", SUBJECTS, CONTEXT);
+            expect(out.modelUsed).toBe("claude-sonnet-4-6");
+            expect(out.fallbackNote).toContain("Claude Sonnet 4.6");
         });
 
         it("si la respuesta no es JSON, prueba con el siguiente modelo", async () => {
-            runLlm.mockResolvedValueOnce(answer("claude-sonnet-4-6", "no pude leer el archivo"));
-            runLlm.mockResolvedValueOnce(answer("gemini-3.5-flash", VALID));
+            runLlm.mockResolvedValueOnce(answer("gemini-3.5-flash", "no pude leer el archivo"));
+            runLlm.mockResolvedValueOnce(answer("gemini-3.8-flash", VALID));
             const out = await extractRubricStructureFromPauta(PAUTA, "ev-1", SUBJECTS, CONTEXT);
-            expect(markTraceFailed).toHaveBeenCalledWith("trace-claude-sonnet-4-6", "json_invalido", expect.any(String));
-            expect(out.modelUsed).toBe("gemini-3.5-flash");
+            expect(markTraceFailed).toHaveBeenCalledWith("trace-gemini-3.5-flash", "json_invalido", expect.any(String));
+            expect(out.modelUsed).toBe("gemini-3.8-flash");
         });
 
         it("si ningún modelo responde, el error nombra el motivo de cada uno", async () => {
             runLlm.mockRejectedValue(new Error("429 You exceeded your current quota"));
             await expect(extractRubricStructureFromPauta(PAUTA, "ev-1", SUBJECTS, CONTEXT))
-                .rejects.toThrow(/Ningún modelo pudo leer la pauta.*Claude Sonnet 4\.6.*Gemini 3\.5 Flash.*Gemini 3\.8 Flash/);
+                .rejects.toThrow(/Ningún modelo pudo leer la pauta.*Gemini 3\.5 Flash.*Gemini 3\.8 Flash.*Claude Sonnet 4\.6/);
             expect(runLlm).toHaveBeenCalledTimes(3);
         });
 
         it("una pauta sin preguntas falla sin gastar en otro modelo", async () => {
-            runLlm.mockResolvedValueOnce(answer("claude-sonnet-4-6", { asignatura: "general", criterios: [] }));
+            runLlm.mockResolvedValueOnce(answer("gemini-3.5-flash", { asignatura: "general", criterios: [] }));
             await expect(extractRubricStructureFromPauta(PAUTA, "ev-1", SUBJECTS, CONTEXT)).rejects.toThrow("no encontró preguntas");
             expect(runLlm).toHaveBeenCalledTimes(1);
-            expect(markTraceFailed).toHaveBeenCalledWith("trace-claude-sonnet-4-6", "sin_resultado", expect.any(String));
+            expect(markTraceFailed).toHaveBeenCalledWith("trace-gemini-3.5-flash", "sin_resultado", expect.any(String));
         });
 
         it("sin ninguna clave de API avisa que no hay modelo disponible", async () => {

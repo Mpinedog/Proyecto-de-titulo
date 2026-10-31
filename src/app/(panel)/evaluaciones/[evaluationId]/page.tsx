@@ -111,6 +111,7 @@ type RoutingPolicyView = {
     temperature: number | null;
     guidance: string;
     twoStep: boolean;
+    tools: boolean;
     source: string;
 };
 
@@ -1331,6 +1332,14 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                 ? <><strong>en dos pasos</strong> <span className="text-secondary">(el Agente de Ingesta transcribe el examen y el modelo corrige sobre la transcripción)</span></>
                                                 : <><strong>en un paso</strong> <span className="text-secondary">(el modelo lee el archivo del examen)</span></>}
                                         </li>
+                                        {routePolicy.tools && (
+                                            <li>
+                                                Herramientas de cálculo:{" "}
+                                                {routePolicy.twoStep && getModel(routeModel)?.provider === "google"
+                                                    ? <><strong>sí</strong> <span className="text-secondary">(compara matrices y verifica productos con fracciones exactas antes de puntuar)</span></>
+                                                    : <span className="text-secondary">no se usan ({routePolicy.twoStep ? "solo funcionan con modelos de Gemini" : "solo en dos pasos"})</span>}
+                                            </li>
+                                        )}
                                     </ul>
                                     <div className="text-secondary">
                                         {routePolicy.source === "benchmark"

@@ -286,6 +286,9 @@ model RoutingPolicy {
   // 18-oct-2026: corrección en dos pasos — el Agente de Ingesta transcribe el
   // examen y el Grader corrige sobre la transcripción. Apagado por defecto.
   twoStep     Boolean           @default(false) @map("two_step")
+  // 18-oct-2026: el Grader puede llamar herramientas de cálculo exacto
+  // (gradingTools.ts). Solo aplica en dos pasos y con modelos de Gemini.
+  tools       Boolean           @default(false) @map("tools")
   source      String            @default("default")
   notes       String?
   updatedAt   DateTime          @updatedAt @map("updated_at")
@@ -361,6 +364,9 @@ model EvaluationTrace {
   systemPrompt        String?         @map("system_prompt")
   userPrompt          String?         @map("user_prompt")
   rawResponse         String?         @map("raw_response")
+  // 18-oct-2026: llamadas a herramientas de cálculo en esta ejecución, en orden:
+  // [{ turno, nombre, argumentos, resultado }] (ver gradingTools.ts).
+  toolCalls           Json?           @map("tool_calls")
   chainOfThought      String?         @map("chain_of_thought")
   // Resumen del razonamiento extendido, si el modelo razonó y lo devolvió.
   thinking            String?

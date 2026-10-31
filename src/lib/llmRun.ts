@@ -1,8 +1,11 @@
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
-import { FinishReason, GoogleGenAI, MediaResolution, ThinkingLevel, type Part } from "@google/genai";
+import { FinishReason, GoogleGenAI, MediaResolution, ThinkingLevel, type GenerateContentConfig, type Part } from "@google/genai";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
+import type { GradingTool } from "./gradingTools";
+import { DEFAULT_MAX_TOOL_STEPS, runToolLoop } from "./toolLoop";
+import { createGeminiToolSession } from "./toolLoopGemini";
 import {
     PROVIDERS,
     getModel,
@@ -57,6 +60,24 @@ export interface LlmRunInput {
     // (MEDIA_RESOLUTION_HIGH): más tokens de entrada, mejor lectura de la letra
     // manuscrita (VARIACION_TRANSCRIPCION.md). Los otros proveedores lo ignoran.
     mediaResolution?: "high";
+    // 18-oct-2026: herramientas que el modelo puede llamar (ciclo de toolLoop.ts).
+    // Solo con modelos de Gemini, que es el adaptador que existe; con otro
+    // proveedor la llamada se hace sin herramientas y el registro lo anota.
+    tools?: LlmTools;
+}
+
+export interface LlmTools {
+    definitions: GradingTool[];
+    run: (name: string, args: unknown) => Record<string, unknown>;
+    maxSteps?: number;
+}
+
+// Una llamada a herramienta, como queda en EvaluationTrace.toolCalls.
+export interface ToolCallLog {
+    turno: number;
+    nombre: string;
+    argumentos: unknown;
+    resultado: Record<string, unknown>;
 }
 
 export interface LlmRunResult {
@@ -74,6 +95,8 @@ export interface LlmRunResult {
     effective: { thinking: ThinkingMode; effort: Effort | null; temperature: number | null };
     // La respuesta se cortó al llegar a maxTokens (el registro queda como "truncado").
     truncated?: boolean;
+    // Llamadas a herramientas en esta ejecución (vacío si no hubo).
+    toolCalls?: ToolCallLog[];
 }
 
 // Forma común de la respuesta, venga del proveedor que venga.
@@ -88,6 +111,9 @@ interface ProviderResponse {
     // Mismo criterio en los tres proveedores: promptTokens es la entrada que se
     // cobra a precio completo (sin la caché) y completionTokens incluye el razonamiento.
     usage: { promptTokens: number; completionTokens: number; cacheCreationTokens: number; cacheReadTokens: number };
+    // Ciclo de herramientas: cada llamada y una nota para el registro.
+    toolCalls?: ToolCallLog[];
+    toolNote?: string;
 }
 
 type GenerationParams = ReturnType<typeof resolveGenerationParams>;
@@ -141,7 +167,7 @@ async function writeTrace(data: Prisma.EvaluationTraceUncheckedCreateInput): Pro
 function callModel(input: LlmRunInput, params: GenerationParams): Promise<ProviderResponse> {
     const provider = getModel(input.model)?.provider ?? "anthropic";
     if (provider === "openai") return callOpenAI(input, params);
-    if (provider === "google") return callGoogle(input, params);
+    if (provider === "google") return input.tools ? callGoogleWithTools(input, params, input.tools) : callGoogle(input, params);
     return callAnthropic(input, params);
 }
 
@@ -276,25 +302,30 @@ function toGeminiParts(blocks: Anthropic.ContentBlockParam[]): Part[] {
     });
 }
 
+// Configuración común de una llamada a Gemini (también la del ciclo de herramientas).
+function googleConfig(input: LlmRunInput, params: GenerationParams): GenerateContentConfig {
+    return {
+        systemInstruction: input.system,
+        maxOutputTokens: input.maxTokens,
+        ...(input.mediaResolution === "high" ? { mediaResolution: MediaResolution.MEDIA_RESOLUTION_HIGH } : {}),
+        ...(params.thinkingConfig
+            ? {
+                  thinkingConfig: {
+                      includeThoughts: params.thinkingConfig.includeThoughts,
+                      ...(params.thinkingConfig.thinkingLevel
+                          ? { thinkingLevel: ThinkingLevel[params.thinkingConfig.thinkingLevel] }
+                          : {}),
+                  },
+              }
+            : {}),
+    };
+}
+
 async function callGoogle(input: LlmRunInput, params: GenerationParams): Promise<ProviderResponse> {
     const response = await getGoogle().models.generateContent({
         model: input.model,
         contents: [{ role: "user", parts: toGeminiParts(input.content) }],
-        config: {
-            systemInstruction: input.system,
-            maxOutputTokens: input.maxTokens,
-            ...(input.mediaResolution === "high" ? { mediaResolution: MediaResolution.MEDIA_RESOLUTION_HIGH } : {}),
-            ...(params.thinkingConfig
-                ? {
-                      thinkingConfig: {
-                          includeThoughts: params.thinkingConfig.includeThoughts,
-                          ...(params.thinkingConfig.thinkingLevel
-                              ? { thinkingLevel: ThinkingLevel[params.thinkingConfig.thinkingLevel] }
-                              : {}),
-                      },
-                  }
-                : {}),
-        },
+        config: googleConfig(input, params),
     });
 
     const candidate = response.candidates?.[0];
@@ -319,6 +350,39 @@ async function callGoogle(input: LlmRunInput, params: GenerationParams): Promise
     };
 }
 
+// 18-oct-2026: la misma llamada, pero el modelo puede pedir herramientas; la app
+// las ejecuta y le devuelve los resultados hasta que entrega su respuesta final
+// (toolLoop.ts). Los tokens son la suma de todos los turnos.
+async function callGoogleWithTools(input: LlmRunInput, params: GenerationParams, tools: LlmTools): Promise<ProviderResponse> {
+    const config = googleConfig(input, params);
+    const session = createGeminiToolSession({
+        client: getGoogle(),
+        model: input.model,
+        system: input.system,
+        parts: toGeminiParts(input.content),
+        tools: tools.definitions,
+        maxOutputTokens: input.maxTokens,
+        config: { mediaResolution: config.mediaResolution, thinkingConfig: config.thinkingConfig },
+    });
+    const loop = await runToolLoop({ session, runTool: tools.run, maxSteps: tools.maxSteps ?? DEFAULT_MAX_TOOL_STEPS });
+    const toolCalls: ToolCallLog[] = loop.steps.flatMap((step, i) =>
+        step.results.map((r) => ({ turno: i + 1, nombre: r.call.name, argumentos: r.call.args, resultado: r.result })),
+    );
+    const names = [...new Set(toolCalls.map((c) => c.nombre))];
+    const plural = loop.toolCallCount === 1 ? "llamada" : "llamadas";
+    return {
+        text: loop.text,
+        thinking: "",
+        outcome: loop.finish,
+        refusalDetail: loop.finish === "rechazado" ? "bloqueado durante el ciclo de herramientas" : null,
+        servedBy: null,
+        usage: { promptTokens: loop.usage.promptTokens, completionTokens: loop.usage.completionTokens, cacheCreationTokens: 0, cacheReadTokens: 0 },
+        toolCalls,
+        toolNote: `Herramientas: ${loop.toolCallCount} ${plural} en ${loop.turns} turnos del modelo${names.length ? ` (${names.join(", ")})` : ""}.`
+            + (loop.stoppedBy === "max_pasos" ? " Se cortó por el tope de pasos." : ""),
+    };
+}
+
 export async function runLlm(input: LlmRunInput): Promise<LlmRunResult> {
     const params = resolveGenerationParams(input.model, {
         thinking: input.thinking ?? "off",
@@ -326,10 +390,12 @@ export async function runLlm(input: LlmRunInput): Promise<LlmRunResult> {
         temperature: input.temperature ?? null,
         maxTokens: input.maxTokens,
     });
-    const runNotes =
-        input.mediaResolution === "high" && getModel(input.model)?.provider === "google"
-            ? [...params.notes, "Adjuntos leídos en resolución alta."]
-            : params.notes;
+    const isGoogle = getModel(input.model)?.provider === "google";
+    const runNotes = [
+        ...params.notes,
+        ...(input.mediaResolution === "high" && isGoogle ? ["Adjuntos leídos en resolución alta."] : []),
+        ...(input.tools && !isGoogle ? [`${modelLabel(input.model)} no tiene adaptador de herramientas: se llamó sin ellas.`] : []),
+    ];
     const base = {
         agentRole: input.agentRole,
         modelUsed: input.model,
@@ -375,9 +441,11 @@ export async function runLlm(input: LlmRunInput): Promise<LlmRunResult> {
     // Si el modelo pedido declinó y respondió el de respaldo, el registro guarda
     // el que realmente respondió (se cobra a su tarifa).
     const servedBy = response.servedBy && response.servedBy !== input.model ? response.servedBy : null;
-    const notes = servedBy
-        ? [...runNotes, `${modelLabel(input.model)} declinó la solicitud; respondió ${modelLabel(servedBy)} (respaldo).`]
-        : runNotes;
+    const notes = [
+        ...runNotes,
+        ...(servedBy ? [`${modelLabel(input.model)} declinó la solicitud; respondió ${modelLabel(servedBy)} (respaldo).`] : []),
+        ...(response.toolNote ? [response.toolNote] : []),
+    ];
 
     const traceId = await writeTrace({
         ...base,
@@ -388,6 +456,7 @@ export async function runLlm(input: LlmRunInput): Promise<LlmRunResult> {
         errorMessage,
         rawResponse: text,
         thinking: thinking || null,
+        ...(response.toolCalls ? { toolCalls: response.toolCalls as unknown as Prisma.InputJsonValue } : {}),
         executionTimeMs,
     });
 
@@ -402,6 +471,7 @@ export async function runLlm(input: LlmRunInput): Promise<LlmRunResult> {
         executionTimeMs,
         effective: params.effective,
         truncated: status === "truncado",
+        toolCalls: response.toolCalls ?? [],
     };
 }
 

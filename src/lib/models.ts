@@ -289,9 +289,13 @@ export const MODELS: ModelInfo[] = [
     },
 ];
 
-// Modelo por defecto de la app hasta que el benchmark diga otra cosa: el mismo
-// con que se corrigió hasta ahora, para que los resultados sigan siendo comparables.
-export const DEFAULT_MODEL = "claude-sonnet-4-6";
+// Modelo con que nacen las políticas de la tabla de ruteo (routingPolicies.ts).
+// 31-oct-2026: pasa de Claude Sonnet 4.6 a Gemini 3.5 Flash, el más cercano al
+// corrector humano en el benchmark del 10 al 12-oct (Álgebra Lineal, 8 pruebas:
+// error por pregunta 0,49 frente a 1,08 de Sonnet 4.6) y que no depende del
+// saldo de Anthropic. Solo afecta a políticas nuevas: las que ya están en la
+// base se cambian ahí (source = "benchmark").
+export const DEFAULT_MODEL = "gemini-3.5-flash";
 
 // Agente de pauta (leer la pauta y clasificar la asignatura).
 // 11-oct-2026: ya no es un solo modelo fijo. Se prueban en este orden y se usa
@@ -299,7 +303,10 @@ export const DEFAULT_MODEL = "claude-sonnet-4-6";
 // caída), la pauta se lee con el siguiente, de otro proveedor. La variable de
 // entorno PAUTA_MODEL (ids separados por coma) reemplaza esta lista; ver
 // pautaModelChain() en pautaStructure.ts.
-export const PAUTA_MODELS = ["claude-sonnet-4-6", "gemini-3.5-flash", "gemini-3.8-flash"];
+// 31-oct-2026: Gemini primero (antes Claude Sonnet 4.6). Con la cuenta de
+// Anthropic sin saldo, cada pauta gastaba un intento fallido antes de llegar a
+// Gemini; además la tabla de ruteo ya corrige con Gemini 3.5 Flash.
+export const PAUTA_MODELS = ["gemini-3.5-flash", "gemini-3.8-flash", "claude-sonnet-4-6"];
 
 // Agente de Ingesta (corrección en dos pasos, src/lib/transcriber.ts).
 // 18-oct-2026: un solo modelo, sin lista de respaldo: en el benchmark del 12-oct

@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { parseLlmJson } from "@/lib/llmJson";
 import { DEFAULT_PASSING_PCT, percentageToGrade } from "@/lib/grading";
+import { GRADING_TOOLS, runGradingTool } from "@/lib/gradingTools";
 import { markTraceFailed, runLlm } from "@/lib/llmRun";
 import type { RoutingDecision } from "@/lib/router";
 import { DEFAULT_MAX_TOKENS, type Effort, type ThinkingMode } from "@/lib/models";
@@ -130,7 +131,18 @@ function buildSystemPrompt(guidance: string): string {
 ${guidance}`;
 }
 
-function buildUserPrompt(ctx: GradingContext, subjectLabel: string): string {
+// 18-oct-2026: instrucciones de las herramientas de cálculo (gradingTools.ts),
+// las mismas del benchmark del 11-oct (dos pasos + herramientas).
+const TOOLS_SECTION = `
+=== HERRAMIENTAS DE CÁLCULO ===
+Dispones de herramientas de cálculo exacto. Úsalas para comprobar hechos antes de puntuar:
+- Antes de afirmar que un resultado numérico del alumno (una inversa, L, U, una matriz escalonada, un vector) es correcto o incorrecto, compáralo con el de la pauta usando comparar_matrices.
+- Para comprobar una inversa o una factorización, usa verificar_producto.
+- Si necesitas saber en qué paso del escalonamiento se equivocó el alumno, usa aplicar_operaciones_fila.
+Las herramientas solo aceptan números: si una matriz tiene parámetros (a, k, p), razona esa parte sin ellas. Cuando termines de comprobar, responde únicamente con el JSON pedido.
+`;
+
+function buildUserPrompt(ctx: GradingContext, subjectLabel: string, withTools: boolean): string {
 
     // 09-sep-2026: si la evaluación tiene una lista canónica de preguntas
     // (ctx.criteria, ver GradingContext más arriba), se le pide a la IA que
@@ -171,7 +183,7 @@ PUNTAJE MÁXIMO TOTAL: ${ctx.maxTotalScore}
 
 === PAUTA DE CORRECCIÓN ===
 La pauta de corrección (con las preguntas, las respuestas esperadas y el puntaje de cada una) viene adjunta a este mensaje como archivo, junto con la respuesta del estudiante. Revísala directamente ahí — no hay una lista de criterios aparte.
-${breakdownSection}
+${breakdownSection}${withTools ? TOOLS_SECTION : ""}
 === RESPUESTA DEL ESTUDIANTE ===
 ${ctx.transcription
         ? `La respuesta del estudiante NO viene como archivo: va en este mensaje, en la sección "TRANSCRIPCIÓN DEL EXAMEN", como una transcripción literal de lo que escribió a mano, hecha antes de esta corrección. Corrige sobre esa transcripción. "[tachado]" marca contenido que el alumno tachó, "[ilegible]" lo que no se pudo leer y "[dudoso]" una lectura incierta; "RESULTADO FINAL:" marca lo que el alumno destacó como respuesta. Si una parte que decide el puntaje está marcada "[ilegible]" o "[dudoso]", dilo en el comentario de esa pregunta y baja tu "confianza".`
@@ -228,7 +240,9 @@ export async function gradeSubmission(
     // Si el profesor fija un system prompt propio, tiene prioridad sobre la
     // guía de la asignatura (se asume que ya cubre lo que necesita).
     const systemPrompt = cfg?.systemPrompt?.trim() || buildSystemPrompt(routing.guidance);
-    const userPrompt = buildUserPrompt(ctx, routing.subjectLabel);
+    // Las herramientas necesitan los números como texto: solo con transcripción.
+    const withTools = routing.tools && !!ctx.transcription;
+    const userPrompt = buildUserPrompt(ctx, routing.subjectLabel, withTools);
 
     // Append extra context to user prompt if configured
     const finalUserPrompt = cfg?.extraContext?.trim()
@@ -314,6 +328,7 @@ export async function gradeSubmission(
             : [pautaBlock, examBlock, { type: "text", text: finalUserPrompt }],
         assessmentId: ctx.assessmentId,
         submissionId: ctx.submissionId,
+        tools: withTools ? { definitions: GRADING_TOOLS, run: runGradingTool } : undefined,
     });
     const rawText = run.text;
 
