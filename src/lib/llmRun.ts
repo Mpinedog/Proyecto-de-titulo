@@ -60,6 +60,8 @@ export interface LlmRunInput {
     // (MEDIA_RESOLUTION_HIGH): más tokens de entrada, mejor lectura de la letra
     // manuscrita (VARIACION_TRANSCRIPCION.md). Los otros proveedores lo ignoran.
     mediaResolution?: "high";
+    // 31-oct-2026: razonamiento mínimo para tareas de copia (Agente de Ingesta).
+    minimalThinking?: boolean;
     // 18-oct-2026: herramientas que el modelo puede llamar (ciclo de toolLoop.ts).
     // Solo con modelos de Gemini, que es el adaptador que existe; con otro
     // proveedor la llamada se hace sin herramientas y el registro lo anota.
@@ -114,6 +116,8 @@ interface ProviderResponse {
     // Ciclo de herramientas: cada llamada y una nota para el registro.
     toolCalls?: ToolCallLog[];
     toolNote?: string;
+    // Datos del proveedor para el registro (versión que respondió, tokens de razonamiento).
+    providerNote?: string;
 }
 
 type GenerationParams = ReturnType<typeof resolveGenerationParams>;
@@ -336,6 +340,8 @@ async function callGoogle(input: LlmRunInput, params: GenerationParams): Promise
     const usage = response.usageMetadata;
     const cached = usage?.cachedContentTokenCount ?? 0;
     return {
+        // 31-oct-2026: un identificador puede atenderlo otro modelo (3.5 Flash → 3.6 Flash).
+        providerNote: `Versión que respondió: ${response.modelVersion ?? "sin dato"}. Razonamiento: ${usage?.thoughtsTokenCount ?? 0} tokens.`,
         text: parts.flatMap((p) => (p.text && !p.thought ? [p.text] : [])).join(""),
         thinking: parts.flatMap((p) => (p.text && p.thought ? [p.text] : [])).join("\n"),
         outcome: refused ? "rechazado" : finish === FinishReason.MAX_TOKENS ? "truncado" : "ok",
@@ -389,6 +395,7 @@ export async function runLlm(input: LlmRunInput): Promise<LlmRunResult> {
         effort: input.effort ?? null,
         temperature: input.temperature ?? null,
         maxTokens: input.maxTokens,
+        minimalThinking: input.minimalThinking,
     });
     const isGoogle = getModel(input.model)?.provider === "google";
     const runNotes = [
@@ -445,6 +452,7 @@ export async function runLlm(input: LlmRunInput): Promise<LlmRunResult> {
         ...runNotes,
         ...(servedBy ? [`${modelLabel(input.model)} declinó la solicitud; respondió ${modelLabel(servedBy)} (respaldo).`] : []),
         ...(response.toolNote ? [response.toolNote] : []),
+        ...(response.providerNote ? [response.providerNote] : []),
     ];
 
     const traceId = await writeTrace({

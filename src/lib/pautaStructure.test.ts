@@ -46,7 +46,7 @@ describe("Agente de pauta", () => {
 
     describe("pautaModelChain", () => {
         it("usa la lista por defecto, con Gemini primero y Claude de respaldo", () => {
-            expect(pautaModelChain()).toEqual(["gemini-3.5-flash", "gemini-3.8-flash", "claude-sonnet-4-6"]);
+            expect(pautaModelChain()).toEqual(["gemini-3.6-flash", "gemini-3.8-flash", "claude-sonnet-4-6"]);
         });
 
         it("descarta los modelos de proveedores sin clave de API", () => {
@@ -70,12 +70,12 @@ describe("Agente de pauta", () => {
 
     describe("extractRubricStructureFromPauta", () => {
         it("con el primer modelo disponible no deja nota de respaldo", async () => {
-            runLlm.mockResolvedValueOnce(answer("gemini-3.5-flash", VALID));
+            runLlm.mockResolvedValueOnce(answer("gemini-3.6-flash", VALID));
             const out = await extractRubricStructureFromPauta(PAUTA, "ev-1", SUBJECTS, CONTEXT);
             expect(runLlm).toHaveBeenCalledTimes(1);
             expect(out.criteria.map((c) => [c.name, c.maxScore])).toEqual([["P1.a", 2], ["P1.b", 4]]);
             expect(out.subject).toBe("algebra_lineal");
-            expect(out.modelUsed).toBe("gemini-3.5-flash");
+            expect(out.modelUsed).toBe("gemini-3.6-flash");
             expect(out.fallbackNote).toBeNull();
         });
 
@@ -83,7 +83,7 @@ describe("Agente de pauta", () => {
             runLlm.mockRejectedValueOnce(new Error("503 This model is currently experiencing high demand"));
             runLlm.mockResolvedValueOnce(answer("gemini-3.8-flash", "```json\n" + JSON.stringify(VALID) + "\n```"));
             const out = await extractRubricStructureFromPauta(PAUTA, "ev-1", SUBJECTS, CONTEXT);
-            expect(runLlm.mock.calls.map((c) => (c[0] as { model: string }).model)).toEqual(["gemini-3.5-flash", "gemini-3.8-flash"]);
+            expect(runLlm.mock.calls.map((c) => (c[0] as { model: string }).model)).toEqual(["gemini-3.6-flash", "gemini-3.8-flash"]);
             expect(out.modelUsed).toBe("gemini-3.8-flash");
             expect(out.criteria).toHaveLength(2);
             expect(out.fallbackNote).toContain("Gemini 3.8 Flash");
@@ -100,25 +100,25 @@ describe("Agente de pauta", () => {
         });
 
         it("si la respuesta no es JSON, prueba con el siguiente modelo", async () => {
-            runLlm.mockResolvedValueOnce(answer("gemini-3.5-flash", "no pude leer el archivo"));
+            runLlm.mockResolvedValueOnce(answer("gemini-3.6-flash", "no pude leer el archivo"));
             runLlm.mockResolvedValueOnce(answer("gemini-3.8-flash", VALID));
             const out = await extractRubricStructureFromPauta(PAUTA, "ev-1", SUBJECTS, CONTEXT);
-            expect(markTraceFailed).toHaveBeenCalledWith("trace-gemini-3.5-flash", "json_invalido", expect.any(String));
+            expect(markTraceFailed).toHaveBeenCalledWith("trace-gemini-3.6-flash", "json_invalido", expect.any(String));
             expect(out.modelUsed).toBe("gemini-3.8-flash");
         });
 
         it("si ningún modelo responde, el error nombra el motivo de cada uno", async () => {
             runLlm.mockRejectedValue(new Error("429 You exceeded your current quota"));
             await expect(extractRubricStructureFromPauta(PAUTA, "ev-1", SUBJECTS, CONTEXT))
-                .rejects.toThrow(/Ningún modelo pudo leer la pauta.*Gemini 3\.5 Flash.*Gemini 3\.8 Flash.*Claude Sonnet 4\.6/);
+                .rejects.toThrow(/Ningún modelo pudo leer la pauta.*Gemini 3\.6 Flash.*Gemini 3\.8 Flash.*Claude Sonnet 4\.6/);
             expect(runLlm).toHaveBeenCalledTimes(3);
         });
 
         it("una pauta sin preguntas falla sin gastar en otro modelo", async () => {
-            runLlm.mockResolvedValueOnce(answer("gemini-3.5-flash", { asignatura: "general", criterios: [] }));
+            runLlm.mockResolvedValueOnce(answer("gemini-3.6-flash", { asignatura: "general", criterios: [] }));
             await expect(extractRubricStructureFromPauta(PAUTA, "ev-1", SUBJECTS, CONTEXT)).rejects.toThrow("no encontró preguntas");
             expect(runLlm).toHaveBeenCalledTimes(1);
-            expect(markTraceFailed).toHaveBeenCalledWith("trace-gemini-3.5-flash", "sin_resultado", expect.any(String));
+            expect(markTraceFailed).toHaveBeenCalledWith("trace-gemini-3.6-flash", "sin_resultado", expect.any(String));
         });
 
         it("sin ninguna clave de API avisa que no hay modelo disponible", async () => {
