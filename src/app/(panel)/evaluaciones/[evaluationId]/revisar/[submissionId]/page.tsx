@@ -48,6 +48,7 @@ type Grading = {
     aiTotalScore: string | number;
     aiGrade: string | number | null;
     aiGeneralFeedback: string;
+    finalGeneralFeedback: string | null;
     finalTotalScore: string | number | null;
     finalGrade: string | number | null;
     status: string;
@@ -135,10 +136,13 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
             setSubmission(data.submission);
             const scores: Record<string, number> = {};
             data.submission.grading?.gradingDetails.forEach((d) => {
-                scores[d.id] = num(d.aiScore);
+                // Lo que ya revisó el profesor gana sobre la propuesta de la IA: si no,
+                // al reabrir y guardar se sobrescribe su revisión. Recorregir limpia
+                // estos campos (gradingService.ts), así que no quedan valores viejos.
+                scores[d.id] = num(d.finalScore ?? d.aiScore);
             });
             setCriteriaScores(scores);
-            setGeneralFeedback(data.submission.grading?.aiGeneralFeedback ?? "");
+            setGeneralFeedback(data.submission.grading?.finalGeneralFeedback ?? data.submission.grading?.aiGeneralFeedback ?? "");
             setTotalScoreInput(num(data.submission.grading?.finalTotalScore ?? data.submission.grading?.aiTotalScore ?? 0));
         }
         setLoading(false);
@@ -379,7 +383,7 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
                             <div className="d-flex flex-column gap-2">
                                 {details.map((detail) => {
                                     const maxScore = num(detail.rubricCriteria.maxScore);
-                                    const currentScore = criteriaScores[detail.id] ?? num(detail.aiScore);
+                                    const currentScore = criteriaScores[detail.id] ?? num(detail.finalScore ?? detail.aiScore);
 
                                     return (
                                         <div key={detail.id} className="border rounded-3 p-3">
