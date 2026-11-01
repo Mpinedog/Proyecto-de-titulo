@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Scripts de medición: registro de lo corrido, no parte de la app.
+    "Model_studie/**",
   ]),
   // 31-oct-2026: eslint-plugin-react-hooks 7 (bump de Dependabot) suma las
   // reglas de pureza del React Compiler a "recommended", error por defecto.
