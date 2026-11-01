@@ -13,7 +13,7 @@ MC_OUT=<carpeta> MC_ANON_DIR=<Pruebas/anonimizados> MC_RUNS=3 MC_BUDGET_USD=1.2 
   npx vitest run --config Model_studie/benchmark/vitest.config.ts medicion_costos
 ```
 
-Cada script indica sus variables en el encabezado. Los análisis son Python sin dependencias, salvo `cruce.py`, `exportar.py` e `informe.py`. Algunas rutas absolutas corresponden al equipo donde se corrieron y hay que ajustarlas.
+Cada script indica sus variables en el encabezado. Los análisis son Python sin dependencias, salvo `anonimizar.py` y `cruce.py`. Algunas rutas absolutas corresponden al equipo donde se corrieron y hay que ajustarlas.
 
 Los scripts más antiguos se escribieron contra el código de su fecha y pueden no compilar con el actual. Por eso esta carpeta queda fuera de `tsc` y ESLint.
 
