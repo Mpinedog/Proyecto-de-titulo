@@ -10,6 +10,8 @@ export default defineConfig({
     test: {
         environment: "node",
         include: ["src/**/*.test.ts"],
+        // Scripts locales de benchmark: llaman a APIs pagadas y no deben correr con npm test.
+        exclude: ["**/node_modules/**", "src/**/*.tmp.test.ts"],
         env: {
             // El cliente de Prisma se instancia al importar algunos módulos;
             // no se conecta a nada en estos tests.
