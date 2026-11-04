@@ -12,7 +12,11 @@ const LOCAL = "postgresql://postgres:postgres@localhost:5432/examai";
 const HITO = process.env.BENCH_DIR!;
 const MODEL = process.env.BENCH_MODEL!;
 const RUNS = Number(process.env.BENCH_RUNS ?? 3);
-const PAUSE_MS = 13000; // nivel gratuito de Gemini: 5 peticiones por minuto
+const PAUSE_MS = Number(process.env.BENCH_PAUSE_MS ?? 13000); // 13 s: nivel gratuito de Gemini (5 por minuto)
+// 03-nov-2026: BENCH_FRESH_TRANSCRIPTION=1 borra la transcripción guardada de la
+// entrega (base local) antes de cada corrección, para que en dos pasos cada
+// corrida vuelva a transcribir el examen en vez de reutilizar la misma lectura.
+const FRESH = process.env.BENCH_FRESH_TRANSCRIPTION === "1";
 
 it(`benchmark sin semilla ${MODEL}`, async () => {
     process.env.DATABASE_URL = LOCAL;
@@ -69,6 +73,12 @@ it(`benchmark sin semilla ${MODEL}`, async () => {
             const t0 = Date.now();
             for (let attempt = 1; attempt <= 4; attempt++) {
             try {
+                if (FRESH) {
+                    await prisma.submission.update({
+                        where: { id: current[code].id },
+                        data: { transcription: null, transcriptionFileUrl: null, transcriptionModel: null, transcribedAt: null, transcriptionEditedAt: null, transcriptionEditedById: null },
+                    });
+                }
                 const prepared = await prepareGrading(evalId, current[code].id);
                 const result = await runGrading(prepared, {});
                 await saveGrading(prepared, result, Date.now() - t0);

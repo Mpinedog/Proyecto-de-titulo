@@ -21,7 +21,7 @@ sa/
 │   │   │   ├── evaluaciones/[evaluationId]/
 │   │   │   │   ├── page.tsx                  # Resultados, Rúbrica, Config IA (asignatura, modelo, ruta), Analítica
 │   │   │   │   ├── AnalyticsTab.tsx
-│   │   │   │   ├── ingresar/                 # Ingresar exámenes (con confirmación de re-ingreso)
+│   │   │   │   ├── ingresar/                 # Ingresar exámenes: alumno como texto libre (agrega al curso los nuevos), confirmación de re-ingreso
 │   │   │   │   └── revisar/[submissionId]/   # Consola de revisión HITL (ruta usada, razonamiento, prompt)
 │   │   │   ├── entregas/                     # Todas las entregas con filtros e indicadores; [id] = detalle
 │   │   │   ├── configuracion/                # Perfil y cambio de contraseña (/api/account)
@@ -65,7 +65,7 @@ sa/
 │       ├── llmRun.ts                         # Llamada a cada proveedor + registro de ejecuciones
 │       ├── gradingReset.ts                   # Archiva la auditoría al re-corregir o re-ingresar
 │       ├── grading.ts                        # percentageToGrade: escala chilena 1.0–7.0
-│       ├── correctionLimit.ts · studentIdentity.ts · studentImage.ts
+│       ├── correctionLimit.ts · studentIdentity.ts · studentPlaceholder.ts · studentImage.ts
 │       ├── prisma.ts · types.ts · dashboard-data.ts · excelExport.ts
 │       └── *.test.ts                         # Tests de Vitest (nota, contraseñas, storage, Router, login)
 │

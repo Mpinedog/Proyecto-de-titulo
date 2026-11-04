@@ -4,6 +4,7 @@ import { requireCourseAccess } from "@/lib/authz";
 import { normalizeRut, normalizeEmail, isValidEmail, formatStudentName } from "@/lib/studentIdentity";
 import { unusablePassword } from "@/lib/password";
 import { isDevStage } from "@/lib/stage";
+import { findPlaceholderInCourse } from "@/lib/studentPlaceholder";
 
 // 10-sep-2026: los `catch {}` de estas rutas devolvían un mensaje genérico y se
 // tragaban la causa real (p.ej. "Unknown argument `rut`" cuando falta correr
@@ -108,6 +109,21 @@ export async function POST(
                         { status: 409 },
                     );
                 }
+            }
+            // 04-nov-2026: si el curso ya tiene un alumno sin correo con este
+            // nombre (creado al ingresar exámenes, src/lib/studentPlaceholder.ts),
+            // se completa ese registro, con sus entregas, en vez de duplicarlo.
+            const placeholder = await findPlaceholderInCourse(courseId, name);
+            if (placeholder) {
+                const enrollment = await prisma.$transaction(async (tx) => {
+                    // El nombre ya calza (sin tildes ni mayúsculas): se conserva el que tenía.
+                    await tx.user.update({ where: { id: placeholder.id }, data: { email, rut } });
+                    return tx.enrollment.findUnique({
+                        where: { studentId_courseId: { studentId: placeholder.id, courseId } },
+                        include: { student: { select: { id: true, name: true, email: true } } },
+                    });
+                });
+                return NextResponse.json({ success: true, enrollment, createdUser: false, completedPlaceholder: true });
             }
             // 21-sep-2026: contraseña default hasheada, no en texto plano
             // — ver src/lib/password.ts.

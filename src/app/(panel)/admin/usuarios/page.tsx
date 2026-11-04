@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Pencil, Trash2, Search, Infinity, UserPlus, Copy, Check, Mail, RefreshCw, Ban } from "lucide-react";
 import { AdminTabs } from "../AdminTabs";
 import { DEFAULT_MAX_TOKENS } from "@/lib/models";
+import { displayStudentEmail } from "@/lib/studentIdentity";
 
 // 11-oct-2026: la app solo es accesible por invitación. El ADMIN ya no crea
 // cuentas con contraseña por defecto: invita (correo + rol), copia el link y se
@@ -458,7 +459,9 @@ export default function UsuariosPage() {
                                     {filtered.map((u) => (
                                         <tr key={u.id}>
                                             <td className="fw-medium">{u.name}</td>
-                                            <td className="text-secondary small">{u.email}</td>
+                                            <td className="text-secondary small">
+                                                {displayStudentEmail(u.email) || <span className="fst-italic">Sin correo</span>}
+                                            </td>
                                             <td>
                                                 <span className={`app-soft-badge ${ROLE_BADGE[u.role]}`}>
                                                     {ROLE_LABELS[u.role]}
