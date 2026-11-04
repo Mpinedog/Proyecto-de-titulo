@@ -96,6 +96,8 @@ export async function transcribeExam(
         // a mano, contra 13 de 21 en la resolución por defecto (3 corridas × 8
         // exámenes, Memoria/Datos validacion 2026-10/VARIACION_TRANSCRIPCION.md).
         mediaResolution: "high",
+        // 31-oct-2026: copiar no requiere juicio y el razonamiento se cobra como salida.
+        minimalThinking: true,
         system: SYSTEM,
         userPrompt: PROMPT,
         content: [examBlock, { type: "text", text: PROMPT }],

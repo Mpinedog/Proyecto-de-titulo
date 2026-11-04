@@ -7,7 +7,7 @@ import { DEFAULT_MODEL } from "./models";
 // el benchmark (OE7) las ajusta por asignatura (source = "benchmark") y este
 // archivo nunca sobrescribe una fila existente.
 //
-// Todas parten con DEFAULT_MODEL (Gemini 3.5 Flash desde el 31-oct-2026; antes
+// Todas parten con DEFAULT_MODEL (Gemini 3.6 Flash desde el 31-oct-2026; antes
 // Claude Sonnet 4.6) y sin razonamiento extendido, que en Gemini equivale al
 // nivel mínimo ("low"), como en el benchmark. Las guías son una primera versión: hay que validarlas con los
 // ayudantes de cada ramo (TODO P1.10).

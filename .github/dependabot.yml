@@ -16,6 +16,18 @@ updates:
     groups:
       menores-y-parches:
         update-types: [minor, patch]
+    # 03-nov-2026: majors que no se toman hasta después de la entrega del informe.
+    # - Prisma 7 saca url/directUrl de schema.prisma: exige prisma.config.ts y
+    #   crear PrismaClient con un adapter (@prisma/adapter-pg). Rompe el build (#15).
+    # - TypeScript 7: typescript-eslint (vía eslint-config-next) no lo soporta;
+    #   npm run lint se cae (#18).
+    ignore:
+      - dependency-name: prisma
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@prisma/client"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: deps
 

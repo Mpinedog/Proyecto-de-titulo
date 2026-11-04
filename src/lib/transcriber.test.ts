@@ -31,7 +31,7 @@ describe("transcribeModel", () => {
     it("usa Gemini 3.5 Flash si hay clave de Google", () => {
         delete process.env.TRANSCRIBE_MODEL;
         process.env.GEMINI_API_KEY = "x";
-        expect(transcribeModel()).toBe("gemini-3.5-flash");
+        expect(transcribeModel()).toBe("gemini-3.6-flash");
     });
 
     it("sin clave del proveedor o con un id fuera del catálogo no hay transcriptor", () => {

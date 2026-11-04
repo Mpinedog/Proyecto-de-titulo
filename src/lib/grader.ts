@@ -249,9 +249,8 @@ export async function gradeSubmission(
         ? `${userPrompt}\n\n=== INSTRUCCIONES ADICIONALES ===\n${cfg.extraContext.trim()}`
         : userPrompt;
 
-    // Entrada multimodal: pauta y examen (imagen o PDF, sin OCR) van
-    // primero (recomendado por Anthropic para mejor comprensión) y el texto
-    // de instrucciones al final, en el mismo mensaje de usuario.
+    // Entrada multimodal: pauta y examen (imagen o PDF, sin OCR) e instrucciones
+    // van en el mismo mensaje de usuario.
     // OJO: la anotación de tipo explícita acá es necesaria, no cosmética —
     // sin ella TS infiere estos bloques con los string literals ("image",
     // "base64", etc.) ensanchados a `string` (falta de contexto en un
@@ -260,15 +259,10 @@ export async function gradeSubmission(
     // con tsc --strict real, no solo el chequeo de sintaxis). Ver también
     // el bug de narrowing de isImageFile en page.tsx — misma familia de
     // problema (TS no infiere lo que "debería" sin ayuda explícita).
-    // 09-sep-2026: cache_control ephemeral en el bloque de la pauta — el
-    // mismo archivo se reenvía en cada corrección de la evaluación (una
-    // pauta, muchos alumnos, sobre todo en "Calificar con IA" sobre todo el
-    // lote, que llama a /grade una entrega tras otra). Con el breakpoint de
-    // cache, Anthropic cobra a precio reducido (~10%) las veces que ese
-    // mismo prefijo se reenvía dentro de la ventana de cache (por defecto
-    // 5 min), sin cambiar qué lee el modelo ni la precisión — sigue siendo
-    // el archivo completo, sin OCR. No sirve de nada cachear el examBlock
-    // (cambia en cada llamada, un examen por alumno).
+    // 31-oct-2026: lo que se repite entre alumnos (sistema, pauta e instrucciones)
+    // va primero y lo propio de cada examen al final. Los tres proveedores cachean
+    // por prefijo, y en Gemini el prefijo con solo la pauta quedaba cerca del mínimo
+    // de 4096 tokens. En Anthropic, el punto de caché es el fin de las instrucciones.
     const pautaBlock: Anthropic.ContentBlockParam =
         ctx.pautaInput.kind === "image"
             ? {
@@ -278,7 +272,6 @@ export async function gradeSubmission(
                       media_type: ctx.pautaInput.mediaType,
                       data: ctx.pautaInput.data,
                   },
-                  cache_control: { type: "ephemeral" },
               }
             : {
                   type: "document",
@@ -287,7 +280,6 @@ export async function gradeSubmission(
                       media_type: "application/pdf",
                       data: ctx.pautaInput.data,
                   },
-                  cache_control: { type: "ephemeral" },
               };
 
     const examBlock: Anthropic.ContentBlockParam =
@@ -309,6 +301,9 @@ export async function gradeSubmission(
                   },
               };
 
+    const instructionsBlock: Anthropic.ContentBlockParam = { type: "text", text: finalUserPrompt, cache_control: { type: "ephemeral" } };
+    const closingBlock: Anthropic.ContentBlockParam = { type: "text", text: "Responde ahora únicamente con el objeto JSON pedido en las instrucciones." };
+
     // 26-sep-2026: la llamada pasa por runLlm(), que la deja registrada en
     // EvaluationTrace (también si falla).
     const run = await runLlm({
@@ -324,8 +319,8 @@ export async function gradeSubmission(
         userPrompt: finalUserPrompt,
         // 18-oct-2026: en dos pasos, la transcripción reemplaza al archivo del examen.
         content: ctx.transcription
-            ? [pautaBlock, { type: "text", text: `=== TRANSCRIPCIÓN DEL EXAMEN ===\n${ctx.transcription}` }, { type: "text", text: finalUserPrompt }]
-            : [pautaBlock, examBlock, { type: "text", text: finalUserPrompt }],
+            ? [pautaBlock, instructionsBlock, { type: "text", text: `=== TRANSCRIPCIÓN DEL EXAMEN ===\n${ctx.transcription}` }, closingBlock]
+            : [pautaBlock, instructionsBlock, examBlock, closingBlock],
         assessmentId: ctx.assessmentId,
         submissionId: ctx.submissionId,
         tools: withTools ? { definitions: GRADING_TOOLS, run: runGradingTool } : undefined,

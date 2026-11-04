@@ -41,6 +41,8 @@ export interface ModelInfo {
     preview?: boolean;
     pricing: { input: number; output: number; cacheWrite: number; cacheRead: number };
     pricingNote?: string;
+    // Gemini: acepta thinkingLevel "MINIMAL" (verificado con la API). Gemini 3.8 Flash no.
+    minimalThinking?: boolean;
     supportsTemperature: boolean;
     // Cómo se pide el razonamiento extendido:
     //   "adaptive": Claude 4.6+, thinking {type: "adaptive"}
@@ -227,6 +229,7 @@ export const MODELS: ModelInfo[] = [
         provider: "google",
         generation: "actual",
         pricing: { input: 0.75, output: 3.75, cacheWrite: 0.75, cacheRead: 0.075 },
+        minimalThinking: true,
         supportsTemperature: false,
         thinkingStyle: "level",
         thinksByDefault: true,
@@ -236,10 +239,15 @@ export const MODELS: ModelInfo[] = [
     },
     {
         id: "gemini-3.5-flash",
-        label: "Gemini 3.5 Flash",
+        // 31-oct-2026: Google redirige este identificador a gemini-3.6-flash (changelog:
+        // 8-oct-2026; la API responde modelVersion gemini-3.6-flash). Se conserva por las
+        // políticas y ejecuciones que lo nombran, con el precio del modelo que responde.
+        label: "Gemini 3.5 Flash (redirige a 3.6)",
         provider: "google",
         generation: "actual",
-        pricing: { input: 1.5, output: 9, cacheWrite: 1.5, cacheRead: 0.15 },
+        pricing: { input: 0.75, output: 3.75, cacheWrite: 0.75, cacheRead: 0.075 },
+        pricingNote: "Google lo atiende con Gemini 3.6 Flash; se usa ese precio.",
+        minimalThinking: true,
         supportsTemperature: false,
         thinkingStyle: "level",
         thinksByDefault: true,
@@ -295,7 +303,8 @@ export const MODELS: ModelInfo[] = [
 // error por pregunta 0,49 frente a 1,08 de Sonnet 4.6) y que no depende del
 // saldo de Anthropic. Solo afecta a políticas nuevas: las que ya están en la
 // base se cambian ahí (source = "benchmark").
-export const DEFAULT_MODEL = "gemini-3.5-flash";
+// 31-oct-2026: identificador real, gemini-3.6-flash (3.5 Flash se redirige a él).
+export const DEFAULT_MODEL = "gemini-3.6-flash";
 
 // Agente de pauta (leer la pauta y clasificar la asignatura).
 // 11-oct-2026: ya no es un solo modelo fijo. Se prueban en este orden y se usa
@@ -306,7 +315,7 @@ export const DEFAULT_MODEL = "gemini-3.5-flash";
 // 31-oct-2026: Gemini primero (antes Claude Sonnet 4.6). Con la cuenta de
 // Anthropic sin saldo, cada pauta gastaba un intento fallido antes de llegar a
 // Gemini; además la tabla de ruteo ya corrige con Gemini 3.5 Flash.
-export const PAUTA_MODELS = ["gemini-3.5-flash", "gemini-3.8-flash", "claude-sonnet-4-6"];
+export const PAUTA_MODELS = ["gemini-3.6-flash", "gemini-3.8-flash", "claude-sonnet-4-6"];
 
 // Agente de Ingesta (corrección en dos pasos, src/lib/transcriber.ts).
 // 18-oct-2026: un solo modelo, sin lista de respaldo: en el benchmark del 12-oct
@@ -314,7 +323,7 @@ export const PAUTA_MODELS = ["gemini-3.5-flash", "gemini-3.8-flash", "claude-son
 // encontraron 2 de 7 o menos. Si falla, la corrección se hace en un paso con el
 // archivo del examen, no con un transcriptor peor. La variable de entorno
 // TRANSCRIBE_MODEL lo reemplaza.
-export const TRANSCRIBE_MODEL = "gemini-3.5-flash";
+export const TRANSCRIBE_MODEL = "gemini-3.6-flash";
 
 // Máximo de tokens de la respuesta por defecto (antes 4096: una corrección
 // real usó 3242 y quedaba al borde de cortarse). El límite por profesor
@@ -398,6 +407,8 @@ export interface GenerationRequest {
     effort: Effort | null;
     temperature: number | null;
     maxTokens: number;
+    // Tarea sin juicio (copiar el examen): usa el razonamiento mínimo si el modelo lo acepta.
+    minimalThinking?: boolean;
 }
 
 export type OpenAIReasoningEffort = "none" | Effort;
@@ -530,6 +541,10 @@ function resolveGoogle(model: ModelInfo, req: GenerationRequest, effort: Effort 
     if (req.thinking === "adaptive") {
         params.thinkingConfig = { ...(effort ? { thinkingLevel: LEVELS[effort] } : {}), includeThoughts: true };
         params.effective = { thinking: "adaptive", effort, temperature: null };
+    } else if (req.minimalThinking && model.minimalThinking) {
+        params.thinkingConfig = { thinkingLevel: "MINIMAL", includeThoughts: false };
+        params.effective = { thinking: "off", effort: null, temperature: null };
+        params.notes.push("Razonamiento en nivel mínimo.");
     } else {
         params.thinkingConfig = { thinkingLevel: "LOW", includeThoughts: false };
         params.effective = { thinking: "adaptive", effort: "low", temperature: null };
