@@ -13,7 +13,7 @@ MC_OUT=<carpeta> MC_ANON_DIR=<Pruebas/anonimizados> MC_RUNS=3 MC_BUDGET_USD=1.2 
   npx vitest run --config Model_studie/benchmark/vitest.config.ts medicion_costos
 ```
 
-Cada script indica sus variables en el encabezado. Los análisis son Python sin dependencias, salvo `anonimizar.py` y `cruce.py`. Algunas rutas absolutas corresponden al equipo donde se corrieron y hay que ajustarlas.
+Cada script indica sus variables en el encabezado. Para correr uno solo, filtrar por su nombre completo (`... bench_alto.tmp`): el filtro `bench` coincide con todos, porque la carpeta se llama `benchmark`. Los análisis son Python sin dependencias, salvo `anonimizar.py` y `cruce.py`. Algunas rutas absolutas corresponden al equipo donde se corrieron y hay que ajustarlas.
 
 Los scripts más antiguos se escribieron contra el código de su fecha y pueden no compilar con el actual. Por eso esta carpeta queda fuera de `tsc` y ESLint.
 
@@ -28,6 +28,7 @@ Los scripts más antiguos se escribieron contra el código de su fecha y pueden 
 | Herramientas con la app | `herramientas_app.tmp.test.ts` | `herramientas_app.py` |
 | Costos (31-oct) | `medicion_costos.tmp.test.ts` | `medicion_costos.py` |
 | Orden del mensaje (1-nov) | `orden_mensaje.tmp.test.ts` | `orden_mensaje.py` |
+| Gemini 3.1 Pro y 3.6 Flash con identificador real (3-nov) | `bench_alto.tmp.test.ts` (como `bench.tmp.test.ts`, sin tomar lo ya corregido como corrida 1) | `analisis_modelo.py` |
 | Preparación e informes | `anonimizar.py`, `demo.mjs`, `flujo.mjs`, `volcar_bd.cjs` | `cruce.py`, `exportar.py`, `informe.py` |
 
 Las métricas de Kappa y F1 a partir de un CSV están en `../pipeline.py`.
