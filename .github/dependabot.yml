@@ -21,12 +21,16 @@ updates:
     #   crear PrismaClient con un adapter (@prisma/adapter-pg). Rompe el build (#15).
     # - TypeScript 7: typescript-eslint (vía eslint-config-next) no lo soporta;
     #   npm run lint se cae (#18).
+    # - @types/node: sigue la versión de Node en producción (22.x, ver
+    #   "engines" y .nvmrc); un major de los tipos no corresponde al runtime (#21).
     ignore:
       - dependency-name: prisma
         update-types: ["version-update:semver-major"]
       - dependency-name: "@prisma/client"
         update-types: ["version-update:semver-major"]
       - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
     commit-message:
       prefix: deps
