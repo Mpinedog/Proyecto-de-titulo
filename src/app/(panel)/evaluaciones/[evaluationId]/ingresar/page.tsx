@@ -1,9 +1,10 @@
 "use client";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Upload, X, CheckCircle, AlertCircle, FolderOpen, FileText, ImageIcon } from "lucide-react";
+import { ArrowLeft, Upload, X, CheckCircle, AlertCircle, FolderOpen, FileText, ImageIcon, UserPlus } from "lucide-react";
 import { Card } from "@/components/common";
 import { uploadSubmissionFile } from "@/lib/uploadClient";
+import { displayStudentEmail, normalizeStudentName, resolveTypedStudent } from "@/lib/studentIdentity";
 
 type Student = { id: string; name: string; email: string };
 type Enrollment = { id: string; student: Student };
@@ -40,16 +41,52 @@ function describeExisting(existing: ExistingSubmission | undefined): string | nu
     return `ya tiene una entrega ${EXISTING_STATUS_TEXT[g.status] ?? g.status}${gradeText}`;
 }
 
-type MatchLevel = "rut" | "high" | "low" | "none";
+// "manual" y "new" (04-nov-2026): el profesor escribió el alumno; "new" es uno
+// que no está matriculado y se agrega al curso al ingresar.
+type MatchLevel = "rut" | "high" | "low" | "manual" | "new" | "none";
 type FileEntry = {
     id: string;
     file: File;
     previewUrl: string | null;
+    // 04-nov-2026: el alumno es texto libre. studentText es lo escrito en la
+    // columna Alumno; studentId, el matriculado al que corresponde (null si es
+    // un alumno nuevo o si falta).
+    studentText: string;
     studentId: string | null;
     matchLevel: MatchLevel;
     status: "pending" | "uploading" | "success" | "error";
     message: string;
+    createdStudent?: boolean;
 };
+
+// El alumno de una fila: un matriculado, uno nuevo que se crea al ingresar, o
+// lo que falta para poder ingresarla. Misma regla que /api/records/batch.
+type EntryStudent = { studentId: string } | { newName: string } | { problem: string };
+
+function entryStudent(entry: FileEntry, students: Student[]): EntryStudent {
+    if (entry.studentId) return { studentId: entry.studentId };
+    const typed = resolveTypedStudent(entry.studentText, students);
+    switch (typed.kind) {
+        case "enrolled":
+            return { studentId: typed.studentId };
+        case "new":
+            return { newName: typed.name };
+        case "ambiguous":
+            return { problem: `Hay ${typed.count} alumnos con ese nombre: escribe el correo del que corresponde.` };
+        case "invalid":
+            return { problem: typed.reason };
+        case "empty":
+            return { problem: "Escribe el alumno." };
+    }
+}
+
+// Clave para detectar dos archivos del mismo alumno (matriculado o nuevo).
+function entryStudentKey(entry: FileEntry, students: Student[]): string | null {
+    const who = entryStudent(entry, students);
+    if ("studentId" in who) return who.studentId;
+    if ("newName" in who) return `nuevo:${normalizeStudentName(who.newName)}`;
+    return null;
+}
 
 // ─── Matching logic ───────────────────────────────────────────────────────────
 
@@ -143,6 +180,7 @@ function makeEntry(file: File, students: Student[]): FileEntry {
         id: `${file.name}-${file.size}-${Date.now()}`,
         file,
         previewUrl: isImage(file) ? URL.createObjectURL(file) : null,
+        studentText: student?.name ?? "",
         studentId: student?.id ?? null,
         matchLevel: level,
         status: "pending",
@@ -154,6 +192,8 @@ const MATCH_BADGE: Record<MatchLevel, { label: string; cls: string }> = {
     rut:  { label: "RUT",       cls: "bg-success-subtle text-success" },
     high: { label: "Nombre",    cls: "bg-success-subtle text-success" },
     low:  { label: "Probable",  cls: "bg-warning-subtle text-warning" },
+    manual: { label: "Escrito", cls: "bg-secondary-subtle text-secondary" },
+    new:  { label: "Nuevo",     cls: "bg-info-subtle text-info" },
     none: { label: "Sin match", cls: "bg-danger-subtle text-danger" },
 };
 
@@ -234,8 +274,12 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
         });
     }
 
-    function updateStudent(id: string, studentId: string) {
-        setFiles((prev) => prev.map((f) => f.id === id ? { ...f, studentId: studentId || null } : f));
+    function updateStudent(id: string, text: string) {
+        const typed = resolveTypedStudent(text, students);
+        const matchLevel: MatchLevel = typed.kind === "enrolled" ? "manual" : typed.kind === "new" ? "new" : "none";
+        setFiles((prev) => prev.map((f) => f.id === id
+            ? { ...f, studentText: text, studentId: typed.kind === "enrolled" ? typed.studentId : null, matchLevel }
+            : f));
     }
 
     // 10-sep-2026: `res.json()` revienta si el servidor responde algo que no es
@@ -258,8 +302,9 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
         setPhase: (mensaje: string) => void,
         replaceExisting: boolean,
     ): Promise<FileEntry> => {
-        if (!entry.studentId) {
-            return { ...entry, status: "error", message: "Sin alumno asignado" };
+        const who = entryStudent(entry, students);
+        if ("problem" in who) {
+            return { ...entry, status: "error", message: who.problem };
         }
 
         // 1. Subir el archivo (directo a S3 si se puede, ver src/lib/uploadClient.ts).
@@ -279,7 +324,11 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
             body: JSON.stringify({
                 assessmentId: evaluationId,
                 records: [{
-                    studentId: entry.studentId,
+                    // 04-nov-2026: un alumno que no está matriculado va por
+                    // nombre y el servidor lo crea y lo matricula en el curso.
+                    ...("studentId" in who
+                        ? { studentId: who.studentId }
+                        : { studentName: who.newName, createIfMissing: true }),
                     fileName: uploadData.url,
                     replaceExisting,
                 }],
@@ -289,7 +338,7 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
             success: boolean;
             error?: string;
             errors?: Array<{ record: string; error: string }>;
-            results?: Array<{ studentId: string; submissionId: string }>;
+            results?: Array<{ studentId: string; submissionId: string; createdStudent?: boolean }>;
         }>(res, "Al registrar la entrega");
         if (!data.success) {
             return { ...entry, status: "error", message: data.error ?? data.errors?.[0]?.error ?? "Error" };
@@ -298,13 +347,15 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
         // 10-sep-2026: si el batch no devolvió submissionId la entrega NO quedó
         // registrada — antes esto se marcaba como éxito ("Ingresado — no se
         // pudo calificar"), escondiendo que no se había guardado nada.
-        const submissionId = data.results?.[0]?.submissionId;
-        if (!submissionId) {
+        const result = data.results?.[0];
+        if (!result?.submissionId) {
             return { ...entry, status: "error", message: data.errors?.[0]?.error ?? "No se pudo registrar la entrega" };
         }
+        const submissionId = result.submissionId;
+        const registered: FileEntry = { ...entry, studentId: result.studentId, createdStudent: !!result.createdStudent };
 
         if (!isGradable(entry.file)) {
-            return { ...entry, status: "success", message: "Subido — formato no soportado para calificación directa (solo imágenes y PDF)" };
+            return { ...registered, status: "success", message: "Subido — formato no soportado para calificación directa (solo imágenes y PDF)" };
         }
 
         // 3. Corrección automática: si hay pauta configurada, se manda a
@@ -314,7 +365,7 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
         // revisando/editando antes de publicarlo, no se salta el HITL, solo
         // se ahorra el paso manual.
         if (!hasPauta) {
-            return { ...entry, status: "success", message: "Ingresado — sin pauta subida, no se calificó" };
+            return { ...registered, status: "success", message: "Ingresado — sin pauta subida, no se calificó" };
         }
         // Esta llamada es la lenta: la IA lee la pauta y el examen completos.
         // En un PDF escaneado de varias páginas puede tardar bastante, así que
@@ -328,17 +379,17 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
             });
             const gradeData = await readJson<{ success: boolean; nota?: number; error?: string }>(gradeRes, "Al calificar");
             if (gradeData.success) {
-                return { ...entry, status: "success", message: `Corregido — nota ${gradeData.nota}` };
+                return { ...registered, status: "success", message: `Corregido — nota ${gradeData.nota}` };
             }
-            return { ...entry, status: "success", message: `Ingresado — no se pudo calificar: ${gradeData.error ?? "error desconocido"}` };
+            return { ...registered, status: "success", message: `Ingresado — no se pudo calificar: ${gradeData.error ?? "error desconocido"}` };
         } catch (e) {
             // La entrega YA quedó guardada; solo falló la corrección, así que
             // esto no es un error de ingreso — se puede reintentar desde la
             // consola de auditoría con "Calificar con IA".
             const detalle = e instanceof Error ? e.message : "error de red";
-            return { ...entry, status: "success", message: `Ingresado — no se pudo calificar: ${detalle}` };
+            return { ...registered, status: "success", message: `Ingresado — no se pudo calificar: ${detalle}` };
         }
-    }, [evaluationId, hasPauta, readJson]);
+    }, [evaluationId, hasPauta, readJson, students]);
 
     async function handleUploadAll() {
         const pending = files.filter((f) => f.status === "pending");
@@ -346,22 +397,50 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
 
         // 27-sep-2026: dos archivos para el mismo alumno se pisarían entre sí
         // (una sola entrega por alumno y evaluación).
-        const nameOf = (id: string) => students.find((s) => s.id === id)?.name ?? "alumno";
-        const counts = new Map<string, number>();
-        for (const f of pending) if (f.studentId) counts.set(f.studentId, (counts.get(f.studentId) ?? 0) + 1);
-        const duplicated = [...counts].filter(([, n]) => n > 1).map(([id]) => nameOf(id));
+        const nameOf = (f: FileEntry) => {
+            const who = entryStudent(f, students);
+            if ("studentId" in who) return students.find((s) => s.id === who.studentId)?.name ?? "alumno";
+            return "newName" in who ? who.newName : f.studentText;
+        };
+        const studentIdOf = (f: FileEntry) => {
+            const who = entryStudent(f, students);
+            return "studentId" in who ? who.studentId : null;
+        };
+        const byKey = new Map<string, FileEntry[]>();
+        for (const f of pending) {
+            const key = entryStudentKey(f, students);
+            if (key) byKey.set(key, [...(byKey.get(key) ?? []), f]);
+        }
+        const duplicated = [...byKey.values()].filter((fs) => fs.length > 1).map((fs) => nameOf(fs[0]));
         if (duplicated.length > 0) {
             alert(`Hay alumnos con más de un archivo asignado:\n\n${duplicated.map((n) => `• ${n}`).join("\n")}\n\nDeja un solo archivo por alumno (quita los demás o asígnalos a otro alumno).`);
             return;
         }
 
+        // 04-nov-2026: los alumnos escritos que no están matriculados se
+        // agregan al curso; se confirma la lista para no crear uno mal escrito.
+        const newNames = pending.flatMap((f) => {
+            const who = entryStudent(f, students);
+            return "newName" in who ? [who.newName] : [];
+        });
+        if (newNames.length > 0) {
+            const ok = confirm(
+                `${newNames.length} alumno(s) no están matriculados en ${evaluation?.course.name ?? "el curso"} y se van a agregar:\n\n` +
+                `${newNames.map((n) => `• ${n}`).join("\n")}\n\nRevisa que los nombres estén bien escritos. ¿Continuar?`,
+            );
+            if (!ok) return;
+        }
+
         // Alumnos que ya tienen entrega: se reemplaza solo con confirmación
         // explícita. La corrección anterior vuelve a "pendiente" y la nota
         // auditada queda guardada en el historial (ver gradingReset.ts).
-        const replacements = pending.filter((f) => f.studentId && existingByStudent.has(f.studentId));
+        const replacements = pending.filter((f) => {
+            const id = studentIdOf(f);
+            return !!id && existingByStudent.has(id);
+        });
         if (replacements.length > 0) {
             const lines = replacements
-                .map((f) => `• ${nameOf(f.studentId!)}: ${describeExisting(existingByStudent.get(f.studentId!))}`)
+                .map((f) => `• ${nameOf(f)}: ${describeExisting(existingByStudent.get(studentIdOf(f) ?? ""))}`)
                 .join("\n");
             const ok = confirm(
                 `${replacements.length} alumno(s) ya tienen una entrega en esta evaluación:\n\n${lines}\n\n` +
@@ -370,7 +449,7 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
             );
             if (!ok) return;
         }
-        const replaceIds = new Set(replacements.map((f) => f.studentId!));
+        const replaceIds = new Set(replacements.map((f) => f.id));
 
         setUploading(true);
         try {
@@ -385,7 +464,7 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                 // fila queda en error en vez de girando indefinidamente.
                 let result: FileEntry;
                 try {
-                    result = await uploadOne(entry, setPhase, !!entry.studentId && replaceIds.has(entry.studentId));
+                    result = await uploadOne(entry, setPhase, replaceIds.has(entry.id));
                 } catch (e) {
                     console.error("[ingresar] fallo al procesar", entry.file.name, e);
                     result = {
@@ -408,8 +487,16 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
 
     const pending = files.filter((f) => f.status === "pending");
     const succeeded = files.filter((f) => f.status === "success");
-    const unmatched = pending.filter((f) => !f.studentId);
+    const unmatched = pending.filter((f) => "problem" in entryStudent(f, students));
+    const newStudentCount = pending.filter((f) => "newName" in entryStudent(f, students)).length;
     const allDone = files.length > 0 && succeeded.length === files.length;
+    // Sugerencias del campo Alumno. Con nombres repetidos se sugiere el correo,
+    // que es lo que distingue a uno de otro.
+    const repeatedNames = new Set(
+        students
+            .map((s) => normalizeStudentName(s.name))
+            .filter((key, i, all) => all.indexOf(key) !== i),
+    );
 
     return (
         <div className="container-fluid px-0">
@@ -444,7 +531,7 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                         {unmatched.length > 0 && !uploading && (
                             <div className="text-danger small mt-2 d-flex align-items-center gap-1 justify-content-md-end">
                                 <AlertCircle size={13} />
-                                Asigna alumno a {unmatched.length} archivo{unmatched.length !== 1 ? "s" : ""} para poder ingresar
+                                Escribe el alumno de {unmatched.length} archivo{unmatched.length !== 1 ? "s" : ""} para poder ingresar
                             </div>
                         )}
                     </div>
@@ -472,7 +559,9 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                 >
                     <Upload size={36} className={`mb-3 ${dragging ? "text-primary" : "text-secondary"}`} />
                     <p className="fw-medium mb-1">{dragging ? "Suelta aquí" : "Arrastra imágenes o una carpeta aquí"}</p>
-                    <p className="text-secondary small mb-3">JPG · PNG · PDF — el nombre del archivo identifica al alumno</p>
+                    <p className="text-secondary small mb-3">
+                        JPG · PNG · PDF — el alumno se sugiere por el nombre del archivo; si no está en el curso, escríbelo y se agrega
+                    </p>
                     <div className="d-flex gap-2">
                         <button type="button" className="btn btn-outline-primary btn-sm d-flex align-items-center gap-2" onClick={() => inputFilesRef.current?.click()}>
                             <FileText size={14} /> Seleccionar archivos
@@ -509,8 +598,14 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                     <span className="text-secondary">{files.length} archivo{files.length !== 1 ? "s" : ""}</span>
                     <span className="text-success fw-semibold">
                         <CheckCircle size={13} className="me-1" />
-                        {pending.filter((f) => !!f.studentId).length} identificados
+                        {pending.length - unmatched.length} identificados
                     </span>
+                    {newStudentCount > 0 && (
+                        <span className="text-info-emphasis fw-semibold">
+                            <UserPlus size={13} className="me-1" />
+                            {newStudentCount} nuevo{newStudentCount !== 1 ? "s" : ""} en el curso
+                        </span>
+                    )}
                     {unmatched.length > 0 && (
                         <span className="text-danger fw-semibold">
                             <AlertCircle size={13} className="me-1" />
@@ -531,6 +626,11 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                             <CheckCircle size={48} className="text-success mb-3" />
                             <h3 className="h5 fw-semibold mb-1">¡Listo!</h3>
                             <p className="text-secondary mb-1">{succeeded.length} examen{succeeded.length !== 1 ? "es" : ""} ingresado{succeeded.length !== 1 ? "s" : ""} correctamente.</p>
+                            {succeeded.some((f) => f.createdStudent) && (
+                                <p className="text-secondary small mb-1">
+                                    {succeeded.filter((f) => f.createdStudent).length} alumno{succeeded.filter((f) => f.createdStudent).length !== 1 ? "s" : ""} nuevo{succeeded.filter((f) => f.createdStudent).length !== 1 ? "s" : ""} agregado{succeeded.filter((f) => f.createdStudent).length !== 1 ? "s" : ""} al curso, sin correo.
+                                </p>
+                            )}
                             {succeeded.some((f) => f.message.startsWith("Corregido")) && (
                                 <p className="text-success small mb-1">
                                     {succeeded.filter((f) => f.message.startsWith("Corregido")).length} calificados automáticamente con IA — revísalos antes de publicar.
@@ -552,6 +652,11 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                         </div>
                     ) : (
                         <div className="table-responsive">
+                            <datalist id="ingresar-alumnos">
+                                {students.map((s) => repeatedNames.has(normalizeStudentName(s.name))
+                                    ? <option key={s.id} value={s.email}>{s.name}</option>
+                                    : <option key={s.id} value={s.name}>{displayStudentEmail(s.email)}</option>)}
+                            </datalist>
                             <table className="table align-middle mb-0">
                                 <thead>
                                     <tr>
@@ -592,37 +697,50 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                                                 </span>
                                             </td>
 
-                                            {/* Student selector */}
+                                            {/* Student: texto libre con sugerencias de los matriculados (04-nov-2026) */}
                                             <td className="ingresar-student-col">
-                                                {entry.status === "pending" ? (
-                                                    <select
-                                                        className="form-select form-select-sm"
-                                                        value={entry.studentId ?? ""}
-                                                        onChange={(e) => updateStudent(entry.id, e.target.value)}
-                                                        aria-label={`Alumno para ${entry.file.name}`}
-                                                    >
-                                                        <option value="">— Sin asignar —</option>
-                                                        {students.map((s) => (
-                                                            <option key={s.id} value={s.id}>{s.name}</option>
-                                                        ))}
-                                                    </select>
-                                                ) : null}
-                                                {entry.status === "pending" && entry.studentId && (() => {
-                                                    const existing = describeExisting(existingByStudent.get(entry.studentId));
-                                                    const repeated = pending.filter((f) => f.studentId === entry.studentId).length > 1;
-                                                    if (!existing && !repeated) return null;
+                                                {entry.status === "pending" && (() => {
+                                                    const who = entryStudent(entry, students);
+                                                    const key = entryStudentKey(entry, students);
+                                                    const existing = "studentId" in who ? describeExisting(existingByStudent.get(who.studentId)) : null;
+                                                    const repeated = !!key && pending.filter((f) => entryStudentKey(f, students) === key).length > 1;
+                                                    const showProblem = "problem" in who && entry.studentText.trim() !== "";
                                                     return (
-                                                        <div className="small text-warning-emphasis mt-1 d-flex align-items-start gap-1">
-                                                            <AlertCircle size={13} className="flex-shrink-0 mt-1" />
-                                                            <span>
-                                                                {repeated ? "Este alumno tiene otro archivo en la lista." : `${existing} — se reemplazará.`}
-                                                            </span>
-                                                        </div>
+                                                        <>
+                                                            <input
+                                                                type="text"
+                                                                className={`form-control form-control-sm ${showProblem ? "is-invalid" : ""}`}
+                                                                list="ingresar-alumnos"
+                                                                value={entry.studentText}
+                                                                placeholder="Nombre del alumno"
+                                                                autoComplete="off"
+                                                                onChange={(e) => updateStudent(entry.id, e.target.value)}
+                                                                aria-label={`Alumno para ${entry.file.name}`}
+                                                            />
+                                                            {showProblem && "problem" in who && (
+                                                                <div className="small text-danger mt-1">{who.problem}</div>
+                                                            )}
+                                                            {"newName" in who && !repeated && (
+                                                                <div className="small text-info-emphasis mt-1 d-flex align-items-start gap-1">
+                                                                    <UserPlus size={13} className="flex-shrink-0 mt-1" />
+                                                                    <span>No está en el curso: se agrega al ingresar.</span>
+                                                                </div>
+                                                            )}
+                                                            {(repeated || existing) && (
+                                                                <div className="small text-warning-emphasis mt-1 d-flex align-items-start gap-1">
+                                                                    <AlertCircle size={13} className="flex-shrink-0 mt-1" />
+                                                                    <span>
+                                                                        {repeated ? "Este alumno tiene otro archivo en la lista." : `${existing} — se reemplazará.`}
+                                                                    </span>
+                                                                </div>
+                                                            )}
+                                                        </>
                                                     );
                                                 })()}
                                                 {entry.status !== "pending" && (
                                                     <span className="small">
-                                                        {students.find((s) => s.id === entry.studentId)?.name ?? "—"}
+                                                        {students.find((s) => s.id === entry.studentId)?.name ?? (entry.studentText.trim() || "—")}
+                                                        {entry.createdStudent && <span className="text-secondary"> · agregado al curso</span>}
                                                     </span>
                                                 )}
                                             </td>
@@ -637,9 +755,9 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                                             {/* Status */}
                                             <td className="text-center">
                                                 {entry.status === "pending" && (
-                                                    entry.studentId
-                                                        ? <span className="badge text-bg-secondary">Pendiente</span>
-                                                        : <span className="badge text-bg-danger">Sin alumno</span>
+                                                    "problem" in entryStudent(entry, students)
+                                                        ? <span className="badge text-bg-danger">Sin alumno</span>
+                                                        : <span className="badge text-bg-secondary">Pendiente</span>
                                                 )}
                                                 {entry.status === "uploading" && (
                                                     <span className="d-flex align-items-center gap-2 small justify-content-center text-primary">

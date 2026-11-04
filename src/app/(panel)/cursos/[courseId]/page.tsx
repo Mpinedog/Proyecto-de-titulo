@@ -6,6 +6,7 @@ import { Card, Button, Modal } from "@/components/common";
 import { ClickableRow } from "@/components/ClickableRow";
 import { formatDuration } from "@/lib/duration";
 import { exportGradebookExcel } from "@/lib/excelExport";
+import { displayStudentEmail } from "@/lib/studentIdentity";
 
 type Student = { id: string; name: string; email: string };
 type Enrollment = { id: string; student: Student };
@@ -34,7 +35,14 @@ type Course = {
 };
 
 type StudentRow = { rut: string; nombre: string; email: string };
-type ImportResult = { newUsers: number; newEnrollments: number; alreadyEnrolled: number; errors: Array<{ record: string; error: string }> };
+type ImportResult = {
+    newUsers: number;
+    newEnrollments: number;
+    alreadyEnrolled: number;
+    // 04-nov-2026: alumnos sin correo (creados al ingresar exámenes) a los que la importación les completó el correo.
+    completedPlaceholders: number;
+    errors: Array<{ record: string; error: string }>;
+};
 
 type GradeEntry = { grade: number | null; status: string } | null;
 type AssessmentCol = { id: string; title: string; maxTotalScore: number };
@@ -227,6 +235,7 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                 newUsers?: number;
                 newEnrollments?: number;
                 alreadyEnrolled?: number;
+                completedPlaceholders?: number;
                 errors?: Array<{ record: string; error: string }>;
                 error?: string;
             };
@@ -235,6 +244,7 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                     newUsers: data.newUsers ?? 0,
                     newEnrollments: data.newEnrollments ?? 0,
                     alreadyEnrolled: data.alreadyEnrolled ?? 0,
+                    completedPlaceholders: data.completedPlaceholders ?? 0,
                     errors: data.errors ?? [],
                 });
                 setPendingStudents([]);
@@ -268,13 +278,16 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                 success: boolean;
                 enrollment?: { student: { name: string } };
                 createdUser?: boolean;
+                completedPlaceholder?: boolean;
                 error?: string;
             };
             if (!data.success) { setAddError(data.error ?? "No se pudo inscribir al alumno."); return; }
 
             setAddOk(
-                `${data.enrollment?.student.name ?? nombre} inscrito` +
-                (data.createdUser ? " (cuenta creada)." : " (ya tenía cuenta)."),
+                data.completedPlaceholder
+                    ? `${data.enrollment?.student.name ?? nombre} ya estaba en el curso sin correo; se completó con este.`
+                    : `${data.enrollment?.student.name ?? nombre} inscrito` +
+                      (data.createdUser ? " (cuenta creada)." : " (ya tenía cuenta)."),
             );
             setAddRut("");
             setAddNombre("");
@@ -572,7 +585,9 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                                             <tr key={e.id}>
                                                 <td className="text-secondary">{i + 1}</td>
                                                 <td className="fw-medium">{e.student.name}</td>
-                                                <td className="text-secondary">{e.student.email}</td>
+                                                <td className="text-secondary">
+                                                    {displayStudentEmail(e.student.email) || <span className="fst-italic" title="Se agregó al ingresar un examen. Inscríbelo con su correo para completarlo.">Sin correo</span>}
+                                                </td>
                                                 <td className="text-end">
                                                     <button
                                                         type="button"
@@ -764,7 +779,8 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                         <p className="text-secondary mb-3">
                             {importResult.newEnrollments} alumno{importResult.newEnrollments !== 1 ? "s" : ""} inscrito{importResult.newEnrollments !== 1 ? "s" : ""}
                             {importResult.newUsers > 0 && `, ${importResult.newUsers} cuenta${importResult.newUsers !== 1 ? "s" : ""} nueva${importResult.newUsers !== 1 ? "s" : ""} creada${importResult.newUsers !== 1 ? "s" : ""}`}
-                            {importResult.alreadyEnrolled > 0 && `, ${importResult.alreadyEnrolled} ya estaba${importResult.alreadyEnrolled !== 1 ? "n" : ""} inscritos`}.
+                            {importResult.alreadyEnrolled > 0 && `, ${importResult.alreadyEnrolled} ya estaba${importResult.alreadyEnrolled !== 1 ? "n" : ""} inscritos`}
+                            {importResult.completedPlaceholders > 0 && ` (${importResult.completedPlaceholders} estaba${importResult.completedPlaceholders !== 1 ? "n" : ""} sin correo y se complet${importResult.completedPlaceholders !== 1 ? "aron" : "ó"})`}.
                         </p>
                         {importResult.errors.length > 0 && (
                             <div className="alert alert-warning text-start small py-2">

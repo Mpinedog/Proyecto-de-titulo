@@ -9,6 +9,7 @@ import {
     formatStudentName,
 } from "@/lib/studentIdentity";
 import { unusablePassword } from "@/lib/password";
+import { findPlaceholderInCourse } from "@/lib/studentPlaceholder";
 
 type StudentInput = { rut?: string; nombre: string; email?: string };
 
@@ -30,6 +31,7 @@ export async function POST(
         let newUsers = 0;
         let newEnrollments = 0;
         let alreadyEnrolled = 0;
+        let completedPlaceholders = 0;
         const errors: Array<{ record: string; error: string }> = [];
 
         for (const s of students) {
@@ -81,6 +83,15 @@ export async function POST(
                         continue;
                     }
                 }
+                // 04-nov-2026: un alumno sin correo del curso con este nombre
+                // (creado al ingresar exámenes) se completa en vez de duplicarse.
+                const placeholder = await findPlaceholderInCourse(courseId, name);
+                if (placeholder) {
+                    await prisma.user.update({ where: { id: placeholder.id }, data: { email: emailRaw, rut } });
+                    completedPlaceholders++;
+                    alreadyEnrolled++;
+                    continue;
+                }
                 // 21-sep-2026: contraseña default hasheada, no en texto
                 // plano — ver src/lib/password.ts.
                 const created = await prisma.user.create({
@@ -103,7 +114,7 @@ export async function POST(
             }
         }
 
-        return NextResponse.json({ success: true, newUsers, newEnrollments, alreadyEnrolled, errors });
+        return NextResponse.json({ success: true, newUsers, newEnrollments, alreadyEnrolled, completedPlaceholders, errors });
     } catch (e) {
         console.error(e);
         return NextResponse.json({ success: false, error: "Error al importar alumnos" }, { status: 500 });
