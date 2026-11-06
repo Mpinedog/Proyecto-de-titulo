@@ -2,7 +2,13 @@
 
 Plan vigente desde la revisión de arquitectura del 26-sep-2026. Las decisiones de diseño y su justificación están en Notion ("Bitácora de decisiones de diseño" y "Arquitectura — del Hito 2 a la implementación"). El TODO anterior (21-ago al 21-sep) quedó archivado en [`docs/historial/TODO_ago-sep-2026.md`](historial/TODO_ago-sep-2026.md) y describe un estado que ya no existe.
 
-## Estado actual (27-sep-2026, actualizado tras el P1)
+## Estado actual (06-nov-2026)
+
+La app se llama **Mateo** desde el 06-nov (antes ExamAI). El código está completo para la validación: Agente de pauta → Router por asignatura → Ingesta (opcional, en dos pasos) → Grader → consola de revisión, en producción (Vercel + Supabase + S3). En producción las cuatro asignaturas corrigen con **Gemini 3.5 Flash** (`source: "benchmark"`, por el benchmark del 10–12 oct); solo Álgebra Lineal va en dos pasos. La tabla vive en la base y el ADMIN la edita en `/configuracion`. Para experimentar sin terminal hay tres pantallas de ADMIN: laboratorio de transcripción, corrección rápida (pipeline completo con modelo, pasos, herramientas y prompts forzables) y modelos de Amazon Bedrock.
+
+**El camino crítico es la validación (OE7) y la escritura de la memoria**, no más funciones: según la Carta Gantt ambas van atrasadas (validación 01–20 oct, Metodología y Resultados 07–27 oct). El 06-nov llegaron datos nuevos con nota humana (ver "Datos nuevos"), con los que se puede pasar de 8 pruebas a varios cientos.
+
+Lo que sigue describe el estado al 27-sep y se conserva como historia:
 
 El flujo Ingesta → Router → Grader → consola de auditoría funciona de punta a punta. La ingesta es lectura multimodal nativa (Claude lee el PDF, sin OCR), el Grader corrige de forma holística y la nota es la suma de los puntajes por pregunta, como define la pauta. Desde el P1, el **Router enruta por asignatura** con una tabla de ruteo (`RoutingPolicy`): el Agente de pauta clasifica la asignatura al leer la pauta, el profesor la puede fijar, y cada asignatura tiene su agente corrector (modelo, razonamiento extendido, esfuerzo, temperatura y guía de corrección). Por ahora todas las políticas usan Sonnet 4.6 sin razonamiento extendido: llenarlas con el mejor modelo por asignatura es el trabajo del benchmark (P2, OE7), que ahora es el camino crítico y depende de conseguir las pruebas corregidas por ayudantes. Solver y RAG quedaron fuera de alcance, pendiente de acordarlo con el profesor guía. El P0 de seguridad y trazabilidad quedó hecho: cada profesor opera solo sobre sus cursos, cada llamada a un LLM queda registrada (también las fallidas) y las pruebas y pautas están en un bucket S3 privado.
 
@@ -32,6 +38,13 @@ El flujo Ingesta → Router → Grader → consola de auditoría funciona de pun
 | 27-sep | **Modelos de OpenAI y Google en toda la app.** `models.ts` suma GPT-6 Astra, Sol y Luna (API Responses) y Gemini 3.1 Pro (preview) y 3.8 Flash, con precios verificados en la documentación oficial; `llmRun.ts` despacha a cada proveedor, traduce los adjuntos (PDF/imagen) y normaliza la respuesta (texto, resumen del razonamiento, tokens, rechazo, corte). Selector de Config IA agrupado por proveedor, con los modelos sin clave API deshabilitados. SDKs `openai` y `@google/genai`; claves `OPENAI_API_KEY` y `GEMINI_API_KEY`. Probado con un PDF sintético: GPT-6 Luna y Gemini 3.8 Flash leen el PDF y responden el JSON. Hallazgo: Gemini 3.8 Flash rechaza el nivel de razonamiento "minimal" (el mínimo usable es "low"). |
 | 27-sep | **P1 — Router por asignatura.** Servicio único de corrección (`src/lib/gradingService.ts`: preparar → Router → Grader → guardar). Catálogo único de modelos y precios (`src/lib/models.ts`) con los parámetros que acepta cada modelo. Tabla de ruteo `RoutingPolicy` con Álgebra Lineal, Cálculo, EDO y General (`src/lib/routingPolicies.ts`, se crean solas). `Assessment.subjectCategory` (+ origen y justificación), que propone el Agente de pauta en la misma llamada y el profesor puede fijar. Router reescrito (`routeAssessment`); se eliminó la clasificación por keywords y `Assessment.aiExamType`. Grader con guía de la asignatura, razonamiento extendido y esfuerzo. Config IA con asignatura, modelo y temperatura "según la asignatura" y vista previa de la ruta; la consola de auditoría y el historial muestran la ruta y el porqué. Panel de admin con precios vigentes y costo de caché. |
 | 04-nov | **Alumno como texto libre en "Ingresar exámenes".** El selector de matriculados pasa a un campo de texto con sugerencias (nombre o correo; con nombres repetidos se elige por correo). Si lo escrito no es un matriculado, la fila queda como "Nuevo", se pide confirmar la lista de alumnos nuevos y `/api/records/batch` (`studentName` + `createIfMissing`) los crea y matricula en la misma transacción que su entrega, sin correo (correo interno `.invalid`, "Sin correo" en las vistas; `src/lib/studentPlaceholder.ts`). Matricularlo después con su correo, a mano o por CSV, completa ese registro con sus entregas. Nunca se crea un alumno desde el nombre del archivo. Tests en `studentIdentity.test.ts`. |
+| 18-oct | **Corrección en dos pasos** (`transcriber.ts`): el Agente de Ingesta transcribe el examen (Gemini), borra nombres y RUT del texto y el Grader corrige sobre la transcripción; se activa por asignatura (`RoutingPolicy.twoStep`) y, si falla, se corrige en un paso. **Herramientas de cálculo exacto** para el Grader (`RoutingPolicy.tools`, solo en dos pasos). |
+| 31-oct | **Gemini como modelo por defecto** (`DEFAULT_MODEL`, hoy `gemini-3.6-flash`) por el benchmark del 10–12 oct. El `.env` local apunta al Postgres de Docker; las URLs de Supabase viven en `.env.supabase`. |
+| 06-nov | **Laboratorio de transcripción** (`/admin/laboratorio`): archivos, experimentos, corridas y métricas (acuerdo entre corridas, similitud con la referencia, valores esperados, tokens, costo). |
+| 06-nov | **Corrección rápida** (`/admin/correccion-rapida`): pipeline completo de producción sobre una pauta y exámenes subidos ahí, con modelo, temperatura, uno/dos pasos y herramientas forzables; pregunta extraída editable (descripción y respuesta de referencia); prompts del Grader y de la Ingesta editables con biblioteca (`prompt_templates`) y vista previa exacta; cada corrida guarda el prompt enviado. Reemplaza los scripts `.tmp` de terminal. |
+| 06-nov | **Tabla de ruteo editable** por el ADMIN en `/configuracion` (crear, editar, borrar, valores de fábrica). |
+| 06-nov | **Amazon Bedrock** como proveedor opcional (`/admin/modelos`, API Converse, `BEDROCK_API_KEY`): alta, prueba con un clic y uso en laboratorio, corrección rápida y tabla de ruteo. En pausa: la clave venció y se decidió seguir solo con Gemini. |
+| 06-nov | Migraciones `transcription_lab`, `quick_grading`, `quick_grading_prompts` y `bedrock_models` aplicadas en Supabase (con respaldo previo). App renombrada a **Mateo** (los identificadores internos siguen como `examai`). |
 
 ## Pendiente
 
@@ -81,6 +94,29 @@ Detalle y tablas en Notion ("Primera comparación IA vs. corrección humana"). R
 - [ ] Pedir a Raimundo / ayudantes el puntaje humano por subpregunta (sobre todo de P1).
 - [ ] Usar el error por pregunta, no la nota final, como métrica para elegir modelo en el benchmark.
 - [ ] Repetir con más pruebas, más modelos y más de una corrida por prueba (n = 8 no alcanza para afirmar la meta de Kappa).
+
+### Datos nuevos con nota humana (llegaron el 06-nov-2026)
+
+Están en `SA/Pruebas/` (fuera del repo; no moverlos dentro de `sa/`). Vienen sin anonimizar (nombre o RUT en el nombre del archivo y en la hoja); **Martín confirmó el 06-nov que hay permiso para usarlas y no hace falta anonimizarlas** para corregirlas con la app. Igual no van nombres ni RUT a la memoria, al repo ni a documentación compartida: ahí se usan códigos o datos agregados.
+
+- **Álgebra Lineal 2026-20, Pruebas 1 y 2** (`Pruebas AL 2026-20/recorrección prueba {1,2}/<sección>/P{1,2,3}/`): 4 secciones, un PDF por alumno **y por pregunta**. Prueba 1: 233 alumnos en la planilla; Prueba 2: 225. ≈ 1.370 PDF.
+  - Pautas (texto digital): `prueba1_pauta.pdf` (P1 a/b/c de 2 pts; P2 a/b de 3 pts; P3 de 6 pts en subpartes) y `prueba2_pauta.pdf` (P1 a/b/c de 2 pts; P2 de 6 pts en a–e; P3 de 6 pts). 18 puntos por prueba.
+  - Notas: `Notas Pruebas AL 2026-20.xlsx`, nota por pregunta **en escala 1–7** (P1, P2, P3) y nota final, para la prueba original y la «Recorregida». La recorrección cambió la nota de 38 alumnos en la Prueba 1 (17/20/13 cambios en P1/P2/P3) y de 1 en la Prueba 2. La hoja «Ayudantes» dice qué ayudante corrigió cada pregunta de cada prueba.
+- **EDO 2026-20, Prueba 1** (`P1-…/P1/`): 82 alumnos, 328 fotos JPG nombradas por RUT y página (116 con sufijo «(n)», posibles duplicados).
+  - Pauta: `P1-…/prueba1_pauta (1).pdf` (P1: i 1,5 + ii 2 + iii 1,5 + b 1 = 6 pts; P2: a 4 + b 2 = 6 pts).
+  - Notas: `Notas_EDO_2026-20.xlsx`, hoja «PRUEBA 1»: «NOTA P1», «NOTA P2» (escala 1–7), nota, décimas y NF.
+- **Escala:** las notas por pregunta están en 1–7. Hipótesis a confirmar: nota de la pregunta = 1 + puntaje (puntaje sobre 6), igual a la escala del curso (50 %). Así se comparan con los puntajes que devuelve el Grader.
+
+Tareas, en orden:
+- [x] Pautas y planillas de notas (06-nov).
+- [ ] **Tapar la nota del corrector:** viene escrita en la misma hoja (marcas, puntajes parciales y total). Si el modelo la ve, la comparación IA vs. humano queda contaminada. Como la nota ya está en la planilla, se puede tapar sin perderla. Opciones: borrar los trazos rojo/morado por color (las respuestas están en otro color, pero no siempre), tapar a mano o pedir los escaneos sin corregir. Para probar que la app corrige una sección no hace falta.
+- [ ] **Juntar por alumno:** en AL cada pregunta es un archivo; unir P1+P2+P3 de cada alumno en un PDF (o corregir por pregunta, que la app hoy no hace). En EDO, armar un PDF por alumno con sus fotos y descartar los duplicados.
+- [ ] **Tabla de nota humana** por alumno y pregunta, enlazada al archivo por un código: AL desde la planilla (usar la «Recorregida» como nota final y la original como segunda referencia), EDO desde la planilla.
+- [x] **Piloto (06-nov), en la corrección rápida local** (sesiones «Piloto AL 2026-20 Prueba 1» y «Piloto EDO 2026-20 Prueba 1»; PDF por alumno en `SA/Pruebas/armados/`, notas en `armados/notas_humanas.csv`). AL, dos pasos: US$ 0,023 y 26 s por alumno; error de nota 0,32 (sesgo −0,22); aprobación 10/10. EDO, un paso: US$ 0,012 y 15 s; error 0,38 (sesgo +0,38); aprobación 8/10. Total gastado ≈ US$ 0,40. **No vale como validación:** la IA ve la nota del corrector (en EDO una corrección dice que «coincide con el desglose del corrector en el papel»; 7 de 20 puntajes idénticos al humano). Hallazgo: una respuesta de Gemini llegó sin ninguna letra «s» y se guardaba como nota 1,0; desde el 06-nov `grader.ts` la marca como fallida.
+- [x] Sacar las marcas del corrector (borrado por color) y repetir el piloto (06-nov-2026, sesiones «Piloto limpio …»). Se borra la tinta roja/magenta/morada (tono ≥ 280° o < 25°) y se conserva la azul. **EDO:** borrado completo; nota MAE 0,50 (sesgo +0,40, la IA es más generosa), puntaje por pregunta MAE 0,63/0,39 de 6, aprobación 7/10, 5/20 preguntas idénticas al humano (antes 7/20) y ninguna corrección cita al corrector (antes 1). Esta es la línea base honesta de EDO. **AL:** borrado parcial: muchas páginas están escaneadas en escala de grises y la nota del corrector queda en negro; nota MAE 0,31, aprobación 10/10.
+- [ ] AL: para las páginas en gris, tapar la zona de la nota del corrector (recuadro fijo o detección del «x/6») o pedir los escaneos en color; sin eso, AL no sirve para la validación.
+- [ ] Muestra de validación (con las marcas ya borradas; quedan ≈ US$ 4,6 de Gemini): 60 de AL (15 por sección, dos pasos), 60 de EDO (un paso) y 20 con 2 repeticiones extra.
+- [ ] Recorrección: las 38 notas cambiadas de AL Prueba 1 parecen revisiones a pedido del alumno (confirmarlo), no una segunda corrección independiente; sirven como ejemplo de variación humana, no como techo del Kappa. Para el techo haría falta que otra persona corrija una muestra a ciegas.
 
 ### P2 — Benchmark (OE7)
 
@@ -143,11 +179,11 @@ Todas las mediciones (tablas, CSV, transcripciones, crudos y scripts) están en 
 - El modelo discrepa consigo mismo casi tanto como con el corrector (el total cambia 1,2 puntos entre corridas). El Kappa de aprobado no discrimina con 8 pruebas.
 - Guía de corrección ajustada y PDF en resolución alta: sin mejora. Corrección en dos pasos (transcribir y puntuar) más herramientas de cálculo exacto: menor error del total (0,47 contra 0,78) y sin sesgo, en una sola corrida.
 - Modelos de Amazon Bedrock (Nova, Llama 4, Gemma 3): no sirven ni como puntuadores ni como transcriptores.
-- Código nuevo, experimental y sin conectar al flujo: `mathTools.ts`, `gradingTools.ts`, `toolLoop.ts`, `toolLoopGemini.ts`, `toolLoopBedrock.ts`; `llmJson.ts` (lectura tolerante del JSON, sí en uso).
+- Código nuevo de esa fecha: `mathTools.ts`, `gradingTools.ts`, `toolLoop.ts`, `toolLoopGemini.ts`, `toolLoopBedrock.ts`; `llmJson.ts` (lectura tolerante del JSON). Desde el 18-oct las herramientas están conectadas al flujo (`RoutingPolicy.tools`, en dos pasos) y desde el 06-nov `toolLoopBedrock.ts` es el adaptador de Bedrock de la app.
 - [ ] **Privacidad:** la última página del examen A2 (rotada) quedó con el nombre y RUT del alumno sin tapar y se envió así a los proveedores. Corregido en el archivo local, las transcripciones y la base local; falta reemplazar o borrar las 14 copias subidas al almacenamiento.
 - [ ] Agregar a la anonimización una búsqueda automática de nombres y RUT en lo que devuelve la IA.
 - [ ] Repetir la corrida de dos pasos con herramientas (medir su variación) y decidir si entra a la app.
-- [ ] Revisar `OPENAI_BASE_URL` en el `.env`: apunta a Bedrock y el cliente de OpenAI de la app lo toma solo.
+- [x] Revisar `OPENAI_BASE_URL` en el `.env`: ya no está definida (verificado el 06-nov).
 
 ## Decisiones pendientes
 
@@ -159,6 +195,6 @@ Todas las mediciones (tablas, CSV, transcripciones, crudos y scripts) están en 
 
 ## Fuera del código
 
-- [ ] **Pedir las pruebas corregidas por ayudantes** (Álgebra Lineal, Cálculo 1, EDO), con puntaje por pregunta, anonimizadas y con autorización. Idealmente un subconjunto corregido por dos ayudantes (techo de acuerdo humano).
-- [ ] **Acordar con el profesor guía** el cambio de alcance: Solver redefinido como Agente de pauta, RAG a trabajo futuro, Router por asignatura en vez de por pregunta, y los alumnos sin acceso a la plataforma (11-oct).
+- [x] **Pruebas corregidas por ayudantes:** llegaron AL (Pruebas 1 y 2) y EDO (Prueba 1) el 06-nov, con pautas, notas por pregunta y permiso de uso (ver "Datos nuevos"). Faltan Cálculo 1 y, si se puede, una muestra corregida a ciegas por una segunda persona (techo de acuerdo humano).
+- [ ] **Informar al profesor guía** (la decisión es de Martín) el cambio de alcance: Solver redefinido como Agente de pauta, RAG a trabajo futuro, Router por asignatura en vez de por pregunta, y los alumnos sin acceso a la plataforma (11-oct).
 - [ ] La entrega de prueba de la evaluación "p1" es un examen real sin anonimizar (también quedó en el bucket S3): reemplazarla por una anonimizada y borrar la original del bucket.
