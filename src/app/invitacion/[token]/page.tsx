@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Eye, EyeOff, MailCheck, ScanLine, UserPlus } from "lucide-react";
 
 // 11-oct-2026: aceptación de una invitación. La única forma de crear una cuenta
-// con acceso a ExamAI: el ADMIN invita desde /admin/usuarios y la persona elige
+// con acceso a Mateo: el ADMIN invita desde /admin/usuarios y la persona elige
 // aquí su nombre y contraseña. Ver src/lib/invitations.ts.
 
 type InvitationInfo = { email: string; name: string | null; roleLabel: string; expiresAt: string };
@@ -77,7 +77,7 @@ export default function InvitacionPage({ params }: { params: Promise<{ token: st
                         <span className="app-brand-mark">
                             <ScanLine size={17} strokeWidth={2.2} />
                         </span>
-                        ExamAI
+                        Mateo
                     </div>
                 </div>
 
@@ -101,7 +101,7 @@ export default function InvitacionPage({ params }: { params: Promise<{ token: st
                         <div className="mb-4">
                             <h1 className="app-page-title mb-1">Crea tu cuenta</h1>
                             <p className="text-secondary small mb-0">
-                                Te invitaron a ExamAI como <strong>{info.roleLabel}</strong>.
+                                Te invitaron a Mateo como <strong>{info.roleLabel}</strong>.
                             </p>
                         </div>
 

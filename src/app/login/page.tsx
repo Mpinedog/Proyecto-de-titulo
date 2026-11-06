@@ -49,7 +49,7 @@ export default function LoginPage() {
                     <span className="app-brand-mark app-brand-mark-invert">
                         <ScanLine size={17} strokeWidth={2.2} />
                     </span>
-                    ExamAI
+                    Mateo
                 </div>
 
                 <div className="tw:max-w-md">
@@ -87,7 +87,7 @@ export default function LoginPage() {
                             <span className="app-brand-mark">
                                 <ScanLine size={17} strokeWidth={2.2} />
                             </span>
-                            ExamAI
+                            Mateo
                         </div>
                     </div>
 

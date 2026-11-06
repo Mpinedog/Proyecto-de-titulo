@@ -1,4 +1,6 @@
-# sa/ — ExamAI (Next.js) — CLAUDE.md técnico
+# sa/ — Mateo, antes ExamAI (Next.js) — CLAUDE.md técnico
+
+> 06-nov-2026: la app se llama **Mateo** (en Chile, la persona muy estudiosa). El nombre visible está en `layout.tsx`, el encabezado, el login, la invitación y el correo de invitación. Los identificadores internos siguen como `examai` a propósito: la cookie `examai_session` (cambiarla cierra todas las sesiones), la base `examai` de Docker y los dominios de correo de alumnos `@alumnos.examai.cl` y `.examai.invalid`, que ya están guardados en la base.
 
 > Este archivo es específico del repo de código. Para el contexto completo del Proyecto de Título (memoria, hitos, Carta Gantt, objetivos) ver `../CLAUDE.md` (en la raíz de `SA/`). Para el contrato exacto de prompts/JSON del motor de calificación ver `docs/grading-conventions-skill/SKILL.md` (en este mismo repo).
 

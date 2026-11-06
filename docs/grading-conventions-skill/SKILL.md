@@ -3,7 +3,7 @@ name: grading-conventions
 description: Contrato exacto de prompts y JSON que usa el motor de calificación IA de ExamAI (router.ts, grader.ts, pautaStructure.ts, models.ts). Usar esta convención al implementar o modificar cualquier agente que hable con un LLM (Agente de pauta, Router, Grader) para que el sistema completo se mantenga consistente y comparable en el benchmark.
 ---
 
-# Convenciones de grading — ExamAI
+# Convenciones de grading — Mateo (antes ExamAI)
 
 Esta skill documenta el contrato que sigue hoy el flujo de corrección: `src/lib/gradingService.ts` (servicio único: preparar → enrutar → corregir → guardar), `src/lib/router.ts` (Agente Router), `src/lib/grader.ts` (Agente Grader), `src/lib/pautaStructure.ts` (Agente de pauta) y `src/lib/models.ts` (catálogo de modelos). Cualquier agente nuevo que hable con un LLM debería respetar este mismo contrato salvo razón explícita para divergir — y si diverge, esta skill debe actualizarse.
 

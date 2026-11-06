@@ -51,7 +51,7 @@ export function Header() {
                     <span className="app-brand-mark">
                         <ScanLine size={17} strokeWidth={2.2} />
                     </span>
-                    ExamAI
+                    Mateo
                 </Link>
                 <div className="d-none d-md-flex align-items-center gap-2">
                     <span className="app-topbar-chip">
@@ -193,7 +193,7 @@ export function Footer() {
     return (
         <footer className="py-3 border-top bg-white">
             <div className="container-fluid px-3 px-md-4 d-flex flex-wrap justify-content-between gap-2 text-secondary small">
-                <span>© 2026 ExamAI</span>
+                <span>© 2026 Mateo</span>
                 <span className="text-muted">Escaneo · Corrección IA · Revisión docente</span>
             </div>
         </footer>
