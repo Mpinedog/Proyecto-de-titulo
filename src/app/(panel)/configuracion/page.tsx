@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { Lock, Save, User } from "lucide-react";
 import { Card } from "@/components/common";
+import { RoutingTable } from "./RoutingTable";
 
 // 27-sep-2026: antes era una maqueta (ningún botón hacía nada). Ahora: perfil
 // (nombre editable; correo y rol los administra el ADMIN) y cambio de
@@ -87,7 +88,7 @@ export default function ConfiguracionPage() {
         <div className="container-fluid px-0">
             <div className="mb-4">
                 <h1 className="h2 fw-bold mb-1">Configuración</h1>
-                <p className="text-secondary mb-0">Datos de tu cuenta y contraseña.</p>
+                <p className="text-secondary mb-0">Datos de tu cuenta y contraseña{account?.role === "ADMIN" ? ", y la tabla de ruteo de la corrección" : ""}.</p>
             </div>
 
             <div className="row g-3">
@@ -148,6 +149,13 @@ export default function ConfiguracionPage() {
                         </form>
                     </Card>
                 </div>
+
+                {/* 06-nov-2026: la tabla de ruteo solo la edita el ADMIN (la API también lo exige). */}
+                {account?.role === "ADMIN" && (
+                    <div className="col-12">
+                        <RoutingTable />
+                    </div>
+                )}
             </div>
         </div>
     );

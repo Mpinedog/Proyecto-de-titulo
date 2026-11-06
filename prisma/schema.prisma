@@ -430,3 +430,243 @@ model Invitation {
   @@index([createdAt])
   @@map("invitations")
 }
+
+// 06-nov-2026: laboratorio de transcripción (/admin/laboratorio, solo ADMIN).
+// Exámenes subidos solo para probar prompts del Agente de Ingesta, sin
+// evaluación ni alumno, y el resultado guardado de cada experimento. Los ids de
+// usuario van sin relación (como Submission.transcriptionEditedById).
+model TranscriptionLabFile {
+  id             String   @id @default(uuid())
+  name           String
+  // URL lógica en el almacenamiento ("/uploads/lab-transcripcion/<archivo>"), o
+  // la de una entrega existente si se importó desde ahí.
+  fileUrl        String   @map("file_url")
+  sizeBytes      Int?     @map("size_bytes")
+  // "examen" o "pauta" (la pauta se puede enviar como contexto).
+  kind           String   @default("examen")
+  // Transcripción verificada a mano y valores esperados (uno por línea), para medir.
+  referenceText  String?  @map("reference_text")
+  expectedValues String?  @map("expected_values")
+  // Entrega de origen si se importó desde una evaluación.
+  sourceSubmissionId String? @map("source_submission_id")
+  uploadedById   String?  @map("uploaded_by_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+  runs           TranscriptionLabRun[]
+
+  @@map("transcription_lab_files")
+}
+
+model TranscriptionLabExperiment {
+  id              String   @id @default(uuid())
+  label           String
+  notes           String?
+  model           String
+  system          String
+  prompt          String
+  temperature     Float?
+  maxTokens       Int      @map("max_tokens")
+  highResolution  Boolean  @map("high_resolution")
+  minimalThinking Boolean  @map("minimal_thinking")
+  runsPerFile     Int      @map("runs_per_file")
+  // Pauta enviada como contexto (otro archivo del laboratorio), si hubo.
+  pautaFileId     String?  @map("pauta_file_id")
+  promptIsDefault Boolean  @default(false) @map("prompt_is_default")
+  createdById     String?  @map("created_by_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  runs            TranscriptionLabRun[]
+
+  @@map("transcription_lab_experiments")
+}
+
+model TranscriptionLabRun {
+  id               String   @id @default(uuid())
+  experimentId     String   @map("experiment_id")
+  // Si se borra el archivo, la corrida se conserva con su nombre.
+  fileId           String?  @map("file_id")
+  fileName         String   @map("file_name")
+  runIndex         Int      @map("run_index")
+  status           String
+  errorMessage     String?  @map("error_message")
+  text             String?
+  truncated        Boolean  @default(false)
+  modelUsed        String?  @map("model_used")
+  traceId          String?  @map("trace_id")
+  promptTokens     Int      @default(0) @map("prompt_tokens")
+  completionTokens Int      @default(0) @map("completion_tokens")
+  cacheReadTokens  Int      @default(0) @map("cache_read_tokens")
+  costUsd          Float?   @map("cost_usd")
+  seconds          Float    @default(0)
+  createdAt        DateTime @default(now()) @map("created_at")
+  experiment       TranscriptionLabExperiment @relation(fields: [experimentId], references: [id], onDelete: Cascade)
+  file             TranscriptionLabFile?      @relation(fields: [fileId], references: [id], onDelete: SetNull)
+
+  @@index([experimentId])
+  @@index([fileId])
+  @@map("transcription_lab_runs")
+}
+
+// 06-nov-2026: corrección rápida (/admin/correccion-rapida, solo ADMIN). El
+// pipeline completo de corrección (Agente de pauta → Router → Ingesta → Grader)
+// sobre una pauta y exámenes subidos acá, sin curso, evaluación ni alumnos:
+// lo mismo que se hacía por terminal con scripts. Nada de esto aparece en los
+// cursos ni en las notas. Las llamadas quedan en EvaluationTrace sin evaluación.
+model QuickGradingSession {
+  id                  String   @id @default(uuid())
+  title               String
+  pautaName           String   @map("pauta_name")
+  pautaFileUrl        String   @map("pauta_file_url")
+  // Preguntas con su puntaje: [{ id, name, maxScore, description, referenceAnswer }].
+  criteria            Json     @default("[]")
+  // Clave de la tabla de ruteo; subjectSource "agente" o "profesor", como Assessment.
+  subject             String?
+  subjectSource       String?  @map("subject_source")
+  subjectReason       String?  @map("subject_reason")
+  pautaModel          String?  @map("pauta_model")
+  pautaError          String?  @map("pauta_error")
+  pautaPromptTokens   Int      @default(0) @map("pauta_prompt_tokens")
+  pautaCompletionTokens Int    @default(0) @map("pauta_completion_tokens")
+  pautaCostUsd        Float?   @map("pauta_cost_usd")
+  // Ajustes sobre la ruta; null = lo que diga la tabla de ruteo.
+  modelOverride       String?  @map("model_override")
+  temperatureOverride Float?   @map("temperature_override")
+  twoStep             Boolean? @map("two_step")
+  tools               Boolean?
+  passingPct          Float    @default(50) @map("passing_pct")
+  extraContext        String?  @map("extra_context")
+  // 06-nov-2026: prompts propios de la sesión; null = los de producción.
+  // graderSystem admite {{guia_asignatura}}; graderInstructions, las variables de grader.ts.
+  graderSystem        String?  @map("grader_system")
+  graderInstructions  String?  @map("grader_instructions")
+  transcribeSystem    String?  @map("transcribe_system")
+  transcribePrompt    String?  @map("transcribe_prompt")
+  transcribeModelOverride String? @map("transcribe_model_override")
+  createdById         String?  @map("created_by_id")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+  files               QuickGradingFile[]
+  runs                QuickGradingRun[]
+
+  @@map("quick_grading_sessions")
+}
+
+model QuickGradingFile {
+  id                 String    @id @default(uuid())
+  sessionId          String    @map("session_id")
+  name               String
+  fileUrl            String    @map("file_url")
+  sizeBytes          Int?      @map("size_bytes")
+  // Transcripción del Agente de Ingesta, reutilizada al volver a corregir (como Submission).
+  transcription      String?
+  transcriptionModel String?   @map("transcription_model")
+  transcribedAt      DateTime? @map("transcribed_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  session            QuickGradingSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  runs               QuickGradingRun[]
+
+  @@index([sessionId])
+  @@map("quick_grading_files")
+}
+
+model QuickGradingRun {
+  id                     String   @id @default(uuid())
+  sessionId              String   @map("session_id")
+  fileId                 String   @map("file_id")
+  status                 String
+  errorMessage           String?  @map("error_message")
+  totalScore             Float?   @map("total_score")
+  maxScore               Float?   @map("max_score")
+  grade                  Float?
+  confidence             Float?
+  totalSource            String?  @map("total_source")
+  generalFeedback        String?  @map("general_feedback")
+  reasoning              String?
+  // [{ name, maxScore, score, comment }]
+  questionScores         Json     @default("[]") @map("question_scores")
+  subject                String?
+  model                  String?
+  thinkingMode           String?  @map("thinking_mode")
+  effort                 String?
+  temperature            Float?
+  twoStep                Boolean  @default(false) @map("two_step")
+  tools                  Boolean  @default(false)
+  routingReasoning       String?  @map("routing_reasoning")
+  // Transcripción usada: "nueva", "reutilizada" o null (un paso); fallback = por qué se corrigió en un paso.
+  transcriptionMode      String?  @map("transcription_mode")
+  ingestaFallback        String?  @map("ingesta_fallback")
+  transcribeModel        String?  @map("transcribe_model")
+  transcribePromptTokens Int      @default(0) @map("transcribe_prompt_tokens")
+  transcribeCompletionTokens Int  @default(0) @map("transcribe_completion_tokens")
+  gradePromptTokens      Int      @default(0) @map("grade_prompt_tokens")
+  gradeCompletionTokens  Int      @default(0) @map("grade_completion_tokens")
+  costUsd                Float?   @map("cost_usd")
+  seconds                Float    @default(0)
+  // 06-nov-2026: lo que recibió exactamente el Grader y qué prompts se usaron.
+  systemPromptUsed       String?  @map("system_prompt_used")
+  userPromptUsed         String?  @map("user_prompt_used")
+  graderPromptLabel      String?  @map("grader_prompt_label")
+  transcribePromptLabel  String?  @map("transcribe_prompt_label")
+  graderTraceId          String?  @map("grader_trace_id")
+  ingestaTraceId         String?  @map("ingesta_trace_id")
+  createdById            String?  @map("created_by_id")
+  createdAt              DateTime @default(now()) @map("created_at")
+  session                QuickGradingSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  file                   QuickGradingFile    @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@index([fileId])
+  @@map("quick_grading_runs")
+}
+
+// 06-nov-2026: biblioteca de prompts (solo ADMIN): prompts del Grader
+// (kind "correccion": system + instrucciones) y del Agente de Ingesta (kind
+// "transcripcion": system + prompt), para reutilizarlos en la corrección
+// rápida y en el laboratorio de transcripción.
+model PromptTemplate {
+  id          String   @id @default(uuid())
+  name        String
+  kind        String
+  system      String
+  prompt      String
+  notes       String?
+  createdById String?  @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([kind])
+  @@map("prompt_templates")
+}
+
+// 06-nov-2026: modelos de Amazon Bedrock (API Converse) que el ADMIN agrega
+// desde /admin/modelos para probarlos en el laboratorio, la corrección rápida y
+// la tabla de ruteo. En la app el modelo se identifica como "bedrock:<key>".
+// Las capacidades las declara quien lo agrega (Bedrock no las informa) y se
+// verifican con "Probar".
+model BedrockModel {
+  id                  String   @id @default(uuid())
+  key                 String   @unique
+  label               String
+  // Id del modelo o del perfil de inferencia en Bedrock, p. ej. "us.amazon.nova-pro-v1:0".
+  modelId             String   @map("model_id")
+  // null = BEDROCK_REGION del entorno (o us-east-2).
+  region              String?
+  // US$ por millón de tokens.
+  priceInput          Float    @default(0) @map("price_input")
+  priceOutput         Float    @default(0) @map("price_output")
+  supportsImages      Boolean  @default(true) @map("supports_images")
+  // "no": no acepta PDF; "texto": Bedrock extrae solo el texto (sirve para una
+  // pauta digital, no para un escaneo); "visual": el modelo ve las páginas.
+  documentMode        String   @default("texto") @map("document_mode")
+  supportsTools       Boolean  @default(false) @map("supports_tools")
+  supportsTemperature Boolean  @default(true) @map("supports_temperature")
+  maxOutputTokens     Int      @default(8000) @map("max_output_tokens")
+  enabled             Boolean  @default(true)
+  notes               String?
+  lastTestAt          DateTime? @map("last_test_at")
+  lastTestOk          Boolean?  @map("last_test_ok")
+  lastTestMessage     String?   @map("last_test_message")
+  createdById         String?  @map("created_by_id")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  @@map("bedrock_models")
+}

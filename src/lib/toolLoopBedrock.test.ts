@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { GRADING_TOOLS, runGradingTool } from "./gradingTools";
 import { runToolLoop } from "./toolLoop";
-import { createBedrockToolSession } from "./toolLoopBedrock";
+import { bedrockErrorMessage, bedrockFinish, converse, createBedrockToolSession, toBedrockContent } from "./toolLoopBedrock";
 
 // Bedrock simulado: responde lo que diga el guion y guarda cada solicitud.
 function fakeBedrock(responses: Array<{ status?: number; body: unknown }>) {
@@ -72,5 +72,67 @@ describe("adaptador de Bedrock (API Converse)", () => {
     it("un rechazo de Bedrock sube como error legible", async () => {
         const { fetchImpl } = fakeBedrock([{ status: 403, body: { Message: "Your account is currently being verified." } }]);
         await expect(createBedrockToolSession({ ...base, tools: [], fetchImpl }).next(null)).rejects.toThrow("Bedrock 403: Your account is currently being verified.");
+    });
+});
+
+describe("Bedrock: llamada simple y adjuntos (06-nov-2026)", () => {
+    const info = { modelId: "m", region: "us-east-2", supportsImages: true, documentMode: "texto" as const, supportsTools: false, maxOutputTokens: 4000 };
+
+    it("traduce texto, imagen y PDF a bloques de Converse", () => {
+        const blocks = toBedrockContent(
+            [
+                { type: "text", text: "hola" },
+                { type: "image", source: { type: "base64", media_type: "image/png", data: "AAA" } },
+                { type: "document", source: { type: "base64", media_type: "application/pdf", data: "BBB" } },
+            ],
+            info,
+            "Nova",
+        );
+        expect(blocks).toEqual([
+            { text: "hola" },
+            { image: { format: "png", source: { bytes: "AAA" } } },
+            { document: { format: "pdf", name: "adjunto-1", source: { bytes: "BBB" } } },
+        ]);
+    });
+
+    it("avisa si el modelo no acepta imágenes o PDF", () => {
+        const img = [{ type: "image" as const, source: { type: "base64" as const, media_type: "image/png" as const, data: "A" } }];
+        expect(() => toBedrockContent(img, { ...info, supportsImages: false }, "Nova")).toThrow(/no acepta imágenes/);
+        const pdf = [{ type: "document" as const, source: { type: "base64" as const, media_type: "application/pdf" as const, data: "A" } }];
+        expect(() => toBedrockContent(pdf, { ...info, documentMode: "no" }, "Nova")).toThrow(/no acepta PDF/);
+    });
+
+    it("converse(): texto, razonamiento, tokens con caché y fin de respuesta", async () => {
+        const { fetchImpl, requests } = fakeBedrock([{
+            body: {
+                output: { message: { role: "assistant", content: [{ reasoningContent: { reasoningText: { text: "pienso" } } }, { text: "OK" }] } },
+                stopReason: "max_tokens",
+                usage: { inputTokens: 10, outputTokens: 2, cacheReadInputTokens: 5 },
+            },
+        }]);
+        const r = await converse({ ...base, temperature: 0.2, fetchImpl });
+        expect(r).toEqual({ text: "OK", thinking: "pienso", finish: "truncado", stopReason: "max_tokens", usage: { promptTokens: 10, completionTokens: 2, cacheReadTokens: 5, cacheCreationTokens: 0 } });
+        expect(requests[0].body).not.toHaveProperty("toolConfig");
+        expect(requests[0].body.inferenceConfig).toEqual({ maxTokens: 1000, temperature: 0.2 });
+    });
+
+    it("converse(): el error de Bedrock sube con su mensaje", async () => {
+        const { fetchImpl } = fakeBedrock([{ status: 403, body: { message: "You don't have access to the model" } }]);
+        await expect(converse({ ...base, fetchImpl })).rejects.toThrow("Bedrock 403: You don't have access to the model");
+    });
+
+    it("bedrockFinish", () => {
+        expect(bedrockFinish("end_turn")).toBe("ok");
+        expect(bedrockFinish("guardrail_intervened")).toBe("rechazado");
+        expect(bedrockFinish("content_filtered")).toBe("rechazado");
+    });
+});
+
+describe("errores de Bedrock con pista en español", () => {
+    it("explica la clave vencida, el perfil de inferencia y el acceso", () => {
+        expect(bedrockErrorMessage(403, "Bearer Token has expired")).toMatch(/venció/);
+        expect(bedrockErrorMessage(400, "Invocation of model ID amazon.nova-pro-v1:0 with on-demand throughput isn't supported.")).toMatch(/perfil de inferencia/);
+        expect(bedrockErrorMessage(403, "You don't have access to the model with the specified model ID.")).toMatch(/Model access/);
+        expect(bedrockErrorMessage(500, undefined)).toBe("Bedrock 500: error sin detalle.");
     });
 });

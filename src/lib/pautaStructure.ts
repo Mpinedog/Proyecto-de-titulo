@@ -50,6 +50,8 @@ export interface PautaStructure {
     // lista, por qué no respondieron los anteriores.
     modelUsed: string;
     fallbackNote: string | null;
+    // 06-nov-2026: consumo de la llamada que respondió (lo muestra la corrección rápida).
+    usage: { promptTokens: number; completionTokens: number; cacheCreationTokens: number; cacheReadTokens: number };
 }
 
 /**
@@ -143,9 +145,11 @@ interface ClaudeExtractionResponse {
  */
 export async function extractRubricStructureFromPauta(
     pautaInput: PautaInput,
-    assessmentId: string,
+    // 06-nov-2026: null en la corrección rápida (sin evaluación); professorId atribuye el costo.
+    assessmentId: string | null,
     subjects: SubjectOption[],
     context: PautaContext,
+    professorId: string | null = null,
 ): Promise<PautaStructure> {
     const pautaBlock: Anthropic.ContentBlockParam =
         pautaInput.kind === "image"
@@ -170,6 +174,7 @@ export async function extractRubricStructureFromPauta(
     const failures: string[] = [];
     let parsed: ClaudeExtractionResponse | null = null;
     let modelUsed = chain[0];
+    let usage: PautaStructure["usage"] = { promptTokens: 0, completionTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0 };
     for (const model of chain) {
         let run;
         try {
@@ -184,6 +189,7 @@ export async function extractRubricStructureFromPauta(
                 userPrompt,
                 content: [pautaBlock, { type: "text", text: userPrompt }],
                 assessmentId,
+                professorId,
             });
         } catch (e) {
             failures.push(`${modelLabel(model)}: ${describeProviderError(e)}`);
@@ -210,6 +216,12 @@ export async function extractRubricStructureFromPauta(
         }
         parsed = candidate;
         modelUsed = run.modelUsed;
+        usage = {
+            promptTokens: run.promptTokens,
+            completionTokens: run.completionTokens,
+            cacheCreationTokens: run.cacheCreationTokens,
+            cacheReadTokens: run.cacheReadTokens,
+        };
         break;
     }
 
@@ -233,5 +245,6 @@ export async function extractRubricStructureFromPauta(
         subjectReason: subject ? parsed.justificacion_asignatura?.trim() || null : null,
         modelUsed,
         fallbackNote: failures.length > 0 ? `La pauta se leyó con ${modelLabel(modelUsed)} porque no respondió ${failures.join("; ")}.` : null,
+        usage,
     };
 }

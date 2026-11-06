@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { ensureModelCatalog } from "@/lib/bedrockCatalog";
 import { prisma } from "@/lib/prisma";
 import { requireStaff, isAdmin } from "@/lib/authz";
 import { estimateCostUsd, getModel } from "@/lib/models";
@@ -16,6 +17,8 @@ function csvCell(v: unknown): string {
 }
 
 export async function GET(request: NextRequest) {
+    // 06-nov-2026: nombres y precios de los modelos de Bedrock (están en la base).
+    await ensureModelCatalog();
     const auth = await requireStaff();
     if (!auth.ok) return auth.response;
     if (!isAdmin(auth.session)) return NextResponse.json({ success: false, error: "No autorizado" }, { status: 403 });
