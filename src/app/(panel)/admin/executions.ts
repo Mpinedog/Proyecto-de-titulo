@@ -7,6 +7,7 @@ import { getModel } from "@/lib/models";
 export const AGENT_LABELS: Record<string, string> = {
     Pauta: "Agente de pauta",
     Ingesta: "Agente de Ingesta",
+    Laboratorio: "Laboratorio de transcripción",
     Router: "Router",
     Grader: "Grader",
 };

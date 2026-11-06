@@ -2,6 +2,7 @@ import { mkdir, readFile, rm, stat, writeFile } from "fs/promises";
 import { join, resolve, sep } from "path";
 import { randomUUID } from "crypto";
 import {
+    DeleteObjectCommand,
     DeleteObjectsCommand,
     GetObjectCommand,
     HeadObjectCommand,
@@ -73,6 +74,12 @@ export function pautaFolder(assessmentId: string): string {
     return `rubric-${assessmentId}`;
 }
 
+// 06-nov-2026: exámenes subidos al laboratorio de transcripción (solo ADMIN,
+// sin evaluación). /api/files solo los entrega al ADMIN.
+export const LAB_FOLDER = "lab-transcripcion";
+// 06-nov-2026: pautas y exámenes de la corrección rápida (/admin/correccion-rapida, solo ADMIN).
+export const QUICK_FOLDER = "correccion-rapida";
+
 /** Id de la evaluación dueña de una carpeta ("<id>" o "rubric-<id>"), o null. */
 export function assessmentIdFromFolder(folder: string): string | null {
     const id = folder.startsWith("rubric-") ? folder.slice("rubric-".length) : folder;
@@ -96,6 +103,7 @@ interface StorageDriver {
     get(folder: string, name: string): Promise<Buffer>;
     exists(folder: string, name: string): Promise<boolean>;
     deleteFolder(folder: string): Promise<void>;
+    deleteFile(folder: string, name: string): Promise<void>;
     /** Solo S3: URL firmada para que el navegador suba el archivo directo. */
     presignPut?(folder: string, name: string, contentType: string, size: number): Promise<string>;
 }
@@ -122,6 +130,9 @@ function localDriver(): StorageDriver {
         },
         async deleteFolder(folder) {
             await rm(absolutePath(folder), { recursive: true, force: true });
+        },
+        async deleteFile(folder, name) {
+            await rm(absolutePath(folder, name), { force: true });
         },
     };
 }
@@ -164,6 +175,9 @@ function s3Driver(): StorageDriver {
                 new PutObjectCommand({ Bucket: bucket, Key: key(folder, name), ContentType: contentType, ContentLength: size }),
                 { expiresIn: 600 },
             );
+        },
+        async deleteFile(folder, name) {
+            await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key(folder, name) }));
         },
         async deleteFolder(folder) {
             const prefix = `uploads/${folder}/`;
@@ -239,6 +253,13 @@ export async function readUpload(url: string): Promise<Buffer> {
     const parsed = parseUploadUrl(url);
     if (!parsed) throw new Error("Ruta de archivo inválida");
     return getDriver().get(parsed.folder, parsed.name);
+}
+
+/** Borra un archivo a partir de su URL lógica. No falla si no existe. */
+export async function deleteUpload(url: string): Promise<void> {
+    const parsed = parseUploadUrl(url);
+    if (!parsed) return;
+    await getDriver().deleteFile(parsed.folder, parsed.name);
 }
 
 /** Borra carpetas completas (p. ej. al eliminar una evaluación). No falla si no existen. */

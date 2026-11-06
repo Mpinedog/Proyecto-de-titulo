@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { ensureModelCatalog } from "@/lib/bedrockCatalog";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { Card } from "@/components/common";
@@ -65,6 +66,8 @@ function buildSeries(traces: UsageTrace[], since: Date, mode: "day" | "month"): 
 }
 
 export default async function AdminPage() {
+    // 06-nov-2026: nombres y precios de los modelos de Bedrock (están en la base).
+    await ensureModelCatalog();
     const session = await getSession();
     if (!session || session.role !== "ADMIN") redirect("/inicio");
 

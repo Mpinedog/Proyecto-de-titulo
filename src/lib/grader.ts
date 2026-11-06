@@ -4,7 +4,7 @@ import { DEFAULT_PASSING_PCT, percentageToGrade } from "@/lib/grading";
 import { GRADING_TOOLS, runGradingTool } from "@/lib/gradingTools";
 import { markTraceFailed, runLlm } from "@/lib/llmRun";
 import type { RoutingDecision } from "@/lib/router";
-import { DEFAULT_MAX_TOKENS, type Effort, type ThinkingMode } from "@/lib/models";
+import { DEFAULT_MAX_TOKENS, scannedExamError, type Effort, type ThinkingMode } from "@/lib/models";
 
 // El modelo, el razonamiento, el esfuerzo, la temperatura y la guía de
 // corrección los decide el Agente Router (src/lib/router.ts) según la
@@ -13,6 +13,9 @@ import { DEFAULT_MAX_TOKENS, type Effort, type ThinkingMode } from "@/lib/models
 /** Configuración de la evaluación que el profesor puede ajustar (Config IA). */
 export interface GradingOptions {
     systemPrompt?: string | null;
+    // 06-nov-2026: plantilla propia de las instrucciones (variables en
+    // GRADER_VARIABLES); null = GRADER_INSTRUCTIONS_TEMPLATE.
+    instructionsTemplate?: string | null;
     extraContext?: string | null;
     passingPct?: number | null;
     maxTokens?: number | null;
@@ -66,11 +69,15 @@ export interface GradingContext {
     // poder armar la tabla de resultados por alumno/pregunta. Si viene
     // vacía o no viene, la corrección sigue funcionando igual, solo sin
     // desglose (compatibilidad con evaluaciones sin estructura extraída).
-    criteria?: Array<{ id: string; name: string; maxScore: number }>;
+    // 06-nov-2026: enunciado y respuesta de referencia, solo para la variable
+    // {{preguntas_detalle}} (no van en la plantilla por defecto).
+    criteria?: Array<{ id: string; name: string; maxScore: number; description?: string | null; referenceAnswer?: string | null }>;
     // 18-oct-2026: corrección en dos pasos. Si viene, el Grader corrige sobre
     // esta transcripción del examen (Agente de Ingesta, transcriber.ts) en vez
     // de leer el archivo; la pauta sigue adjunta como archivo.
     transcription?: string | null;
+    // 06-nov-2026: corrección rápida, sin evaluación: a quién se atribuye el costo.
+    professorId?: string | null;
 }
 
 export interface GradingResult {
@@ -97,6 +104,9 @@ export interface GradingResult {
     temperature: number | null;
     promptTokens: number;
     completionTokens: number;
+    // 06-nov-2026: tokens de caché, para estimar el costo (estimateCostUsd).
+    cacheCreationTokens: number;
+    cacheReadTokens: number;
     executionTimeMs: number;
     // Texto exacto enviado a Claude en esta corrección — se persiste en
     // GradingVersion (ver schema.prisma) para que la consola de auditoría
@@ -122,14 +132,18 @@ export interface GradingResult {
     transcriptionUsed: string | null;
 }
 
+// 06-nov-2026: los prompts del Grader son plantillas con variables {{nombre}},
+// para que la corrección rápida (/admin/correccion-rapida) pueda editarlos,
+// guardarlos y mostrar el texto exacto que recibe el modelo. Las plantillas por
+// defecto producen el mismo texto, carácter por carácter, que el prompt
+// anterior al 06-nov (lo verifica grader.test.ts): producción no cambia.
+
 // 27-sep-2026: la guía de corrección ya no se elige entre tres modos fijos
 // (matemática/humanidades/general, por keywords): viene de la política de la
 // asignatura en la tabla de ruteo (RoutingPolicy.guidance).
-function buildSystemPrompt(guidance: string): string {
-    return `Eres un corrector de pruebas universitarias experto. Usas el sistema de evaluación chileno: notas de 1.0 a 7.0, donde 4.0 es la nota mínima de aprobación (el % exacto de aprobación para llegar a 4.0 te lo indican las instrucciones de abajo). Tu tarea es evaluar la respuesta de un estudiante comparándola contra la pauta de corrección adjunta a este mensaje. Debes ser justo, preciso y dar retroalimentación constructiva en español.
+export const GRADER_SYSTEM_TEMPLATE = `Eres un corrector de pruebas universitarias experto. Usas el sistema de evaluación chileno: notas de 1.0 a 7.0, donde 4.0 es la nota mínima de aprobación (el % exacto de aprobación para llegar a 4.0 te lo indican las instrucciones de abajo). Tu tarea es evaluar la respuesta de un estudiante comparándola contra la pauta de corrección adjunta a este mensaje. Debes ser justo, preciso y dar retroalimentación constructiva en español.
 
-${guidance}`;
-}
+{{guia_asignatura}}`;
 
 // 18-oct-2026: instrucciones de las herramientas de cálculo (gradingTools.ts),
 // las mismas del benchmark del 11-oct (dos pasos + herramientas).
@@ -142,24 +156,91 @@ Dispones de herramientas de cálculo exacto. Úsalas para comprobar hechos antes
 Las herramientas solo aceptan números: si una matriz tiene parámetros (a, k, p), razona esa parte sin ellas. Cuando termines de comprobar, responde únicamente con el JSON pedido.
 `;
 
-function buildUserPrompt(ctx: GradingContext, subjectLabel: string, withTools: boolean): string {
+export const GRADER_INSTRUCTIONS_TEMPLATE = `EVALUACIÓN: {{titulo}}
+CURSO: {{curso}}
+ASIGNATURA: {{asignatura}}
+DESCRIPCIÓN: {{descripcion}}
+PUNTAJE MÁXIMO TOTAL: {{puntaje_maximo}}
 
+=== PAUTA DE CORRECCIÓN ===
+La pauta de corrección (con las preguntas, las respuestas esperadas y el puntaje de cada una) viene adjunta a este mensaje como archivo, junto con la respuesta del estudiante. Revísala directamente ahí — no hay una lista de criterios aparte.
+{{lista_preguntas}}{{herramientas}}
+=== RESPUESTA DEL ESTUDIANTE ===
+{{como_llega_el_examen}}
+
+=== INSTRUCCIONES ===
+Evalúa la respuesta completa del estudiante comparándola contra la pauta adjunta:
+1. Revisa cada pregunta de la pauta y compárala con lo que respondió el estudiante, pregunta por pregunta.
+{{instruccion_total}}
+3. Documenta tu razonamiento pregunta por pregunta en "razonamiento" (chain-of-thought).
+4. Da retroalimentación general específica y constructiva para el estudiante.{{instruccion_desglose}}
+
+{{formato_json}}`;
+
+/** Último bloque del mensaje, después del examen (fijo). */
+export const GRADER_CLOSING_TEXT = "Responde ahora únicamente con el objeto JSON pedido en las instrucciones.";
+/** Encabezado del bloque con la transcripción, en dos pasos (fijo). */
+export const TRANSCRIPTION_HEADER = "=== TRANSCRIPCIÓN DEL EXAMEN ===";
+
+/** Variables que aceptan las plantillas del Grader, con qué contienen. */
+export const GRADER_VARIABLES: Array<{ name: string; where: "system" | "instrucciones"; description: string }> = [
+    { name: "guia_asignatura", where: "system", description: "La guía de corrección de la asignatura, de la tabla de ruteo (Router)." },
+    { name: "titulo", where: "instrucciones", description: "Título de la evaluación (en la corrección rápida, el de la sesión)." },
+    { name: "curso", where: "instrucciones", description: "Nombre del curso (en la corrección rápida, el nombre de la asignatura)." },
+    { name: "asignatura", where: "instrucciones", description: "Asignatura que decidió el Router (Álgebra Lineal, Cálculo, …)." },
+    { name: "descripcion", where: "instrucciones", description: "Descripción de la evaluación, o \"Sin descripción\"." },
+    { name: "puntaje_maximo", where: "instrucciones", description: "Suma de los puntajes máximos de las preguntas." },
+    { name: "lista_preguntas", where: "instrucciones", description: "La lista fija de preguntas con su puntaje máximo (solo códigos), para el desglose. Vacía si no hay preguntas." },
+    { name: "preguntas_detalle", where: "instrucciones", description: "Lo mismo, pero con el enunciado y la respuesta de referencia que extrajo el Agente de pauta. No va en la plantilla por defecto (la pauta ya viene adjunta)." },
+    { name: "herramientas", where: "instrucciones", description: "Instrucciones de las herramientas de cálculo; vacía si no se usan (requieren dos pasos y Gemini)." },
+    { name: "como_llega_el_examen", where: "instrucciones", description: "Explica al modelo si el examen viene como archivo (un paso) o como transcripción (dos pasos), y qué significan [tachado], [ilegible] y [dudoso]." },
+    { name: "instruccion_total", where: "instrucciones", description: "Punto 2 de las instrucciones: cómo calcular el puntaje total." },
+    { name: "instruccion_desglose", where: "instrucciones", description: "Punto 5: pedir el puntaje de cada pregunta. Vacía si no hay preguntas." },
+    { name: "formato_json", where: "instrucciones", description: "El formato JSON exacto de la respuesta. Imprescindible: sin él la app no puede leer la corrección." },
+];
+
+/** Variables sin las que la corrección no funciona bien. */
+export const REQUIRED_INSTRUCTION_VARIABLES = ["formato_json", "como_llega_el_examen"] as const;
+
+/** Reemplaza {{nombre}} por su valor; las variables desconocidas quedan tal cual. */
+export function renderTemplate(template: string, vars: Record<string, string>): string {
+    return template.replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (whole, name: string) => (name in vars ? vars[name] : whole));
+}
+
+/** Lo que necesita armar el prompt (un subconjunto de GradingContext). */
+export type GraderPromptInputs = Pick<GradingContext, "assessmentTitle" | "assessmentDescription" | "courseName" | "maxTotalScore" | "criteria" | "transcription">;
+
+/** Valores de las variables de la plantilla de instrucciones. */
+export function graderVariables(ctx: GraderPromptInputs, subjectLabel: string, withTools: boolean): Record<string, string> {
     // 09-sep-2026: si la evaluación tiene una lista canónica de preguntas
     // (ctx.criteria, ver GradingContext más arriba), se le pide a la IA que
     // además del total reporte un desglose por pregunta usando EXACTAMENTE
     // esos códigos — así el desglose de cada alumno usa las mismas columnas
     // y se puede armar la tabla de resultados. Si no hay criteria, se pide
     // solo el total, igual que antes del 09-sep-2026.
-    const hasCriteria = !!ctx.criteria && ctx.criteria.length > 0;
-    const criteriaListText = hasCriteria
-        ? ctx.criteria!.map((c) => `- "${c.name}" (puntaje máximo: ${c.maxScore})`).join("\n")
-        : "";
+    const criteria = ctx.criteria ?? [];
+    const hasCriteria = criteria.length > 0;
+    const criteriaListText = criteria.map((c) => `- "${c.name}" (puntaje máximo: ${c.maxScore})`).join("\n");
 
     const breakdownSection = hasCriteria
         ? `
 === PREGUNTAS DE LA PAUTA (lista fija, no la cambies) ===
 Estas son las preguntas ya identificadas en la pauta, con su puntaje máximo. Úsalas tal cual para el desglose que pides el punto 5 de las instrucciones — no agregues, quites ni renombres preguntas:
 ${criteriaListText}
+`
+        : "";
+
+    const detailSection = hasCriteria
+        ? `
+=== PREGUNTAS DE LA PAUTA (lista fija, no la cambies) ===
+${criteria
+    .map((c) => {
+        const lines = [`- "${c.name}" (puntaje máximo: ${c.maxScore})`];
+        if (c.description?.trim()) lines.push(`  Enunciado: ${c.description.trim()}`);
+        if (c.referenceAnswer?.trim()) lines.push(`  Respuesta de referencia: ${c.referenceAnswer.trim()}`);
+        return lines.join("\n");
+    })
+    .join("\n")}
 `
         : "";
 
@@ -175,37 +256,51 @@ ${criteriaListText}
   ]`
         : "";
 
-    return `EVALUACIÓN: ${ctx.assessmentTitle}
-CURSO: ${ctx.courseName}
-ASIGNATURA: ${subjectLabel}
-DESCRIPCIÓN: ${ctx.assessmentDescription ?? "Sin descripción"}
-PUNTAJE MÁXIMO TOTAL: ${ctx.maxTotalScore}
-
-=== PAUTA DE CORRECCIÓN ===
-La pauta de corrección (con las preguntas, las respuestas esperadas y el puntaje de cada una) viene adjunta a este mensaje como archivo, junto con la respuesta del estudiante. Revísala directamente ahí — no hay una lista de criterios aparte.
-${breakdownSection}${withTools ? TOOLS_SECTION : ""}
-=== RESPUESTA DEL ESTUDIANTE ===
-${ctx.transcription
-        ? `La respuesta del estudiante NO viene como archivo: va en este mensaje, en la sección "TRANSCRIPCIÓN DEL EXAMEN", como una transcripción literal de lo que escribió a mano, hecha antes de esta corrección. Corrige sobre esa transcripción. "[tachado]" marca contenido que el alumno tachó, "[ilegible]" lo que no se pudo leer y "[dudoso]" una lectura incierta; "RESULTADO FINAL:" marca lo que el alumno destacó como respuesta. Si una parte que decide el puntaje está marcada "[ilegible]" o "[dudoso]", dilo en el comentario de esa pregunta y baja tu "confianza".`
-        : `La respuesta del estudiante también viene adjunta a este mensaje (imagen o PDF del examen, manuscrito u otro). Léela directamente desde el archivo adjunto — no hay transcripción de texto por separado.`}
-
-=== INSTRUCCIONES ===
-Evalúa la respuesta completa del estudiante comparándola contra la pauta adjunta:
-1. Revisa cada pregunta de la pauta y compárala con lo que respondió el estudiante, pregunta por pregunta.
-${hasCriteria
-        ? `2. El puntaje total (entre 0 y ${ctx.maxTotalScore}, pueden ser decimales) es la suma de los puntajes por pregunta del punto 5, como lo define la pauta.`
-        : `2. Da un solo puntaje total entre 0 y ${ctx.maxTotalScore} (pueden ser decimales) — internamente puedes sumar el puntaje de cada pregunta según la pauta, pero el resultado que entregas en "puntaje_total" es un único total.`}
-3. Documenta tu razonamiento pregunta por pregunta en "razonamiento" (chain-of-thought).
-4. Da retroalimentación general específica y constructiva para el estudiante.${breakdownInstruction}
-
-Responde ÚNICAMENTE con un objeto JSON válido con esta estructura exacta:
+    return {
+        titulo: ctx.assessmentTitle,
+        curso: ctx.courseName,
+        asignatura: subjectLabel,
+        descripcion: ctx.assessmentDescription ?? "Sin descripción",
+        puntaje_maximo: String(ctx.maxTotalScore),
+        lista_preguntas: breakdownSection,
+        preguntas_detalle: detailSection,
+        herramientas: withTools ? TOOLS_SECTION : "",
+        como_llega_el_examen: ctx.transcription
+            ? `La respuesta del estudiante NO viene como archivo: va en este mensaje, en la sección "TRANSCRIPCIÓN DEL EXAMEN", como una transcripción literal de lo que escribió a mano, hecha antes de esta corrección. Corrige sobre esa transcripción. "[tachado]" marca contenido que el alumno tachó, "[ilegible]" lo que no se pudo leer y "[dudoso]" una lectura incierta; "RESULTADO FINAL:" marca lo que el alumno destacó como respuesta. Si una parte que decide el puntaje está marcada "[ilegible]" o "[dudoso]", dilo en el comentario de esa pregunta y baja tu "confianza".`
+            : `La respuesta del estudiante también viene adjunta a este mensaje (imagen o PDF del examen, manuscrito u otro). Léela directamente desde el archivo adjunto — no hay transcripción de texto por separado.`,
+        instruccion_total: hasCriteria
+            ? `2. El puntaje total (entre 0 y ${ctx.maxTotalScore}, pueden ser decimales) es la suma de los puntajes por pregunta del punto 5, como lo define la pauta.`
+            : `2. Da un solo puntaje total entre 0 y ${ctx.maxTotalScore} (pueden ser decimales) — internamente puedes sumar el puntaje de cada pregunta según la pauta, pero el resultado que entregas en "puntaje_total" es un único total.`,
+        instruccion_desglose: breakdownInstruction,
+        formato_json: `Responde ÚNICAMENTE con un objeto JSON válido con esta estructura exacta:
 {
   "puntaje_total": <número entre 0 y ${ctx.maxTotalScore}>,
   "razonamiento": "<análisis pregunta por pregunta, paso a paso, contra la pauta>",
   "retroalimentacion_general": "<comentario global sobre el desempeño del estudiante>",
   "confianza": <número entre 0 y 1 indicando tu confianza en la evaluación>${breakdownContract}
-}`;
+}`,
+    };
 }
+
+/**
+ * System prompt e instrucciones que recibe el Grader, ya con las variables
+ * reemplazadas. Lo usa gradeSubmission y la vista previa de la corrección rápida.
+ */
+export function buildGraderPrompts(
+    ctx: GraderPromptInputs,
+    routing: Pick<RoutingDecision, "guidance" | "subjectLabel" | "tools">,
+    cfg?: GradingOptions | null,
+): { system: string; user: string; withTools: boolean } {
+    // Si el profesor fija un system prompt propio, tiene prioridad sobre la
+    // plantilla por defecto; igual puede usar {{guia_asignatura}}.
+    const system = renderTemplate(cfg?.systemPrompt?.trim() || GRADER_SYSTEM_TEMPLATE, { guia_asignatura: routing.guidance });
+    // Las herramientas necesitan los números como texto: solo con transcripción.
+    const withTools = routing.tools && !!ctx.transcription;
+    const userPrompt = renderTemplate(cfg?.instructionsTemplate?.trim() || GRADER_INSTRUCTIONS_TEMPLATE, graderVariables(ctx, routing.subjectLabel, withTools));
+    const user = cfg?.extraContext?.trim() ? `${userPrompt}\n\n=== INSTRUCCIONES ADICIONALES ===\n${cfg.extraContext.trim()}` : userPrompt;
+    return { system, user, withTools };
+}
+
 
 interface ClaudeGradingResponse {
     puntaje_total: number;
@@ -237,17 +332,10 @@ export async function gradeSubmission(
     const model = routing.model;
     const passingPercentage = cfg?.passingPct ?? ctx.passingPercentage ?? DEFAULT_PASSING_PCT;
 
-    // Si el profesor fija un system prompt propio, tiene prioridad sobre la
-    // guía de la asignatura (se asume que ya cubre lo que necesita).
-    const systemPrompt = cfg?.systemPrompt?.trim() || buildSystemPrompt(routing.guidance);
-    // Las herramientas necesitan los números como texto: solo con transcripción.
-    const withTools = routing.tools && !!ctx.transcription;
-    const userPrompt = buildUserPrompt(ctx, routing.subjectLabel, withTools);
-
-    // Append extra context to user prompt if configured
-    const finalUserPrompt = cfg?.extraContext?.trim()
-        ? `${userPrompt}\n\n=== INSTRUCCIONES ADICIONALES ===\n${cfg.extraContext.trim()}`
-        : userPrompt;
+    // 06-nov-2026: un modelo de Bedrock que no ve el PDF corregiría un examen vacío.
+    const scanError = ctx.transcription ? null : scannedExamError(model, ctx.studentInput.kind);
+    if (scanError) throw new Error(scanError);
+    const { system: systemPrompt, user: finalUserPrompt, withTools } = buildGraderPrompts(ctx, routing, cfg);
 
     // Entrada multimodal: pauta y examen (imagen o PDF, sin OCR) e instrucciones
     // van en el mismo mensaje de usuario.
@@ -302,7 +390,7 @@ export async function gradeSubmission(
               };
 
     const instructionsBlock: Anthropic.ContentBlockParam = { type: "text", text: finalUserPrompt, cache_control: { type: "ephemeral" } };
-    const closingBlock: Anthropic.ContentBlockParam = { type: "text", text: "Responde ahora únicamente con el objeto JSON pedido en las instrucciones." };
+    const closingBlock: Anthropic.ContentBlockParam = { type: "text", text: GRADER_CLOSING_TEXT };
 
     // 26-sep-2026: la llamada pasa por runLlm(), que la deja registrada en
     // EvaluationTrace (también si falla).
@@ -319,10 +407,11 @@ export async function gradeSubmission(
         userPrompt: finalUserPrompt,
         // 18-oct-2026: en dos pasos, la transcripción reemplaza al archivo del examen.
         content: ctx.transcription
-            ? [pautaBlock, instructionsBlock, { type: "text", text: `=== TRANSCRIPCIÓN DEL EXAMEN ===\n${ctx.transcription}` }, closingBlock]
+            ? [pautaBlock, instructionsBlock, { type: "text", text: `${TRANSCRIPTION_HEADER}\n${ctx.transcription}` }, closingBlock]
             : [pautaBlock, instructionsBlock, examBlock, closingBlock],
         assessmentId: ctx.assessmentId,
         submissionId: ctx.submissionId,
+        professorId: ctx.professorId ?? null,
         tools: withTools ? { definitions: GRADING_TOOLS, run: runGradingTool } : undefined,
     });
     const rawText = run.text;
@@ -392,6 +481,8 @@ export async function gradeSubmission(
         temperature: run.effective.temperature,
         promptTokens: run.promptTokens,
         completionTokens: run.completionTokens,
+        cacheCreationTokens: run.cacheCreationTokens,
+        cacheReadTokens: run.cacheReadTokens,
         executionTimeMs,
         systemPromptUsed: systemPrompt,
         userPromptUsed: finalUserPrompt,

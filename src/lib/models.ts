@@ -20,7 +20,10 @@
 // - OpenAI y Google: la caché es automática (sin recargo por escribir); la
 //   lectura tiene su propio precio.
 
-export type Provider = "anthropic" | "openai" | "google";
+// 06-nov-2026: "bedrock" = Amazon Bedrock (API Converse). Sus modelos no están
+// fijos en este archivo: los agrega el ADMIN en /admin/modelos (tabla
+// bedrock_models) y el servidor los registra con setDynamicModels().
+export type Provider = "anthropic" | "openai" | "google" | "bedrock";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export type ThinkingMode = "off" | "adaptive";
 
@@ -28,7 +31,18 @@ export const PROVIDERS: Record<Provider, { label: string; envKey: string }> = {
     anthropic: { label: "Anthropic (Claude)", envKey: "ANTHROPIC_API_KEY" },
     openai: { label: "OpenAI (GPT)", envKey: "OPENAI_API_KEY" },
     google: { label: "Google (Gemini)", envKey: "GEMINI_API_KEY" },
+    bedrock: { label: "Amazon Bedrock", envKey: "BEDROCK_API_KEY" },
 };
+
+/** Lo propio de un modelo de Bedrock (ver BedrockModel en schema.prisma). */
+export interface BedrockInfo {
+    modelId: string;
+    region: string;
+    supportsImages: boolean;
+    documentMode: "no" | "texto" | "visual";
+    supportsTools: boolean;
+    maxOutputTokens: number;
+}
 
 export interface ModelInfo {
     id: string;
@@ -59,6 +73,8 @@ export interface ModelInfo {
     efforts: Effort[];
     // Modelo al que la API reintenta si este rechaza la solicitud (refusal).
     refusalFallback?: string;
+    // 06-nov-2026: solo en modelos de Bedrock.
+    bedrock?: BedrockInfo;
 }
 
 const ALL_EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
@@ -331,9 +347,41 @@ export const TRANSCRIBE_MODEL = "gemini-3.6-flash";
 // de Anthropic exige streaming, y las llamadas de la app no usan streaming.
 export const DEFAULT_MAX_TOKENS = 16000;
 
+// 06-nov-2026: modelos que vienen de la base (Bedrock). Solo existen en el
+// servidor, después de ensureModelCatalog() (bedrockCatalog.ts); en el
+// navegador esta lista está vacía y modelLabel() muestra el id.
+let dynamicModels: ModelInfo[] = [];
+
+export function setDynamicModels(models: ModelInfo[]): void {
+    dynamicModels = models;
+}
+
+/** Catálogo completo: los modelos fijos y los de Bedrock registrados. */
+export function catalogModels(): ModelInfo[] {
+    return [...MODELS, ...dynamicModels];
+}
+
+export const BEDROCK_PREFIX = "bedrock:";
+
 export function getModel(id: string | null | undefined): ModelInfo | undefined {
     if (!id) return undefined;
-    return MODELS.find((m) => m.id === id || m.aliases?.includes(id));
+    return MODELS.find((m) => m.id === id || m.aliases?.includes(id)) ?? dynamicModels.find((m) => m.id === id);
+}
+
+/** El modelo puede llamar herramientas de cálculo (hay adaptador del ciclo): Gemini y los de Bedrock que lo declaran. */
+export function supportsToolLoop(id: string | null | undefined): boolean {
+    const m = getModel(id);
+    return m?.provider === "google" || (m?.provider === "bedrock" && !!m.bedrock?.supportsTools);
+}
+
+/**
+ * El modelo puede leer un examen escaneado (PDF de imágenes). Los modelos
+ * fijos sí; uno de Bedrock solo si se declaró que ve las páginas del PDF.
+ */
+export function canReadScannedPdf(id: string | null | undefined): boolean {
+    const m = getModel(id);
+    if (!m) return true;
+    return m.provider !== "bedrock" || m.bedrock?.documentMode === "visual";
 }
 
 export function modelLabel(id: string | null | undefined): string {
@@ -350,6 +398,7 @@ export function modelBadgeClass(id: string | null | undefined): string {
     if (provider === "anthropic") return "bg-primary-subtle text-primary";
     if (provider === "openai") return "bg-success-subtle text-success";
     if (provider === "google") return "bg-info-subtle text-info";
+    if (provider === "bedrock") return "bg-warning-subtle text-warning-emphasis";
     return "bg-secondary-subtle text-secondary";
 }
 
@@ -358,7 +407,7 @@ export function modelsByProvider(): Array<{ provider: Provider; label: string; m
     return (Object.keys(PROVIDERS) as Provider[]).map((provider) => ({
         provider,
         label: PROVIDERS[provider].label,
-        models: MODELS.filter((m) => m.provider === provider),
+        models: catalogModels().filter((m) => m.provider === provider),
     }));
 }
 
@@ -455,6 +504,7 @@ export function resolveGenerationParams(modelId: string, req: GenerationRequest)
 
     if (model.provider === "openai") resolveOpenAI(model, req, effort, params);
     else if (model.provider === "google") resolveGoogle(model, req, effort, params);
+    else if (model.provider === "bedrock") resolveBedrock(model, req, params);
     else resolveAnthropic(model, req, effort, params);
 
     if (req.temperature != null && params.effective.temperature == null && params.effective.thinking === "off") {
@@ -553,4 +603,28 @@ function resolveGoogle(model: ModelInfo, req: GenerationRequest, effort: Effort 
     if (req.temperature != null && params.effective.thinking === "adaptive") {
         params.notes.push(`En ${model.label} Google recomienda no cambiar la temperatura; se omite.`);
     }
+}
+
+// 06-nov-2026: Bedrock (API Converse). Converse no tiene un parámetro común de
+// razonamiento ni de esfuerzo (cada familia usa additionalModelRequestFields
+// distintos), así que el lab los llama siempre sin pedirlo: el modelo usa su
+// comportamiento por defecto. La temperatura va en inferenceConfig.
+// El esfuerzo lo descarta (y lo anota) resolveGenerationParams: efforts = [].
+function resolveBedrock(model: ModelInfo, req: GenerationRequest, params: GenerationParams): void {
+    if (req.thinking === "adaptive") params.notes.push(`En Bedrock la app no controla el razonamiento de ${model.label}: se usa el del modelo.`);
+    if (req.temperature != null && model.supportsTemperature) {
+        params.temperature = req.temperature;
+        params.effective.temperature = req.temperature;
+    }
+}
+
+/**
+ * 06-nov-2026: error para mostrar si se le va a pasar un examen en PDF a un
+ * modelo que no ve las páginas (Bedrock en modo "texto": Bedrock extrae solo el
+ * texto y un escaneo no tiene). null si se puede.
+ */
+export function scannedExamError(modelId: string, inputKind: "image" | "document"): string | null {
+    if (inputKind !== "document" || canReadScannedPdf(modelId)) return null;
+    const label = modelLabel(modelId);
+    return `${label} no ve las páginas de un PDF (Bedrock le pasa solo el texto, y un examen escaneado no tiene): corrige en dos pasos, sube el examen como imagen, o marca el modelo como "visual" en /admin/modelos si de verdad las ve.`;
 }

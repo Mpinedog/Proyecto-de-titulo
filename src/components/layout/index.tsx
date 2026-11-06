@@ -11,9 +11,18 @@ import {
     ShieldCheck,
     ScanLine,
     Sparkles,
+    FlaskConical,
+    TrendingUp,
+    Zap,
+    Cpu,
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { useRouter, usePathname } from "next/navigation";
+
+const LAB_HREF = "/admin/laboratorio";
+const LAB_RESULTS_HREF = "/admin/laboratorio/resultados";
+const QUICK_HREF = "/admin/correccion-rapida";
+const MODELS_HREF = "/admin/modelos";
 
 type Me = { id: string; name: string; email: string; role: string };
 
@@ -92,6 +101,19 @@ export function Sidebar() {
                 { href: "/entregas", label: "Entregas", icon: FileText },
             ],
         },
+        // 06-nov-2026: el laboratorio de transcripción tiene su propio acceso
+        // (antes solo era una pestaña de Administración).
+        ...(me?.role === "ADMIN"
+            ? [{
+                label: "Experimentos",
+                items: [
+                    { href: LAB_HREF, label: "Laboratorio de transcripción", icon: FlaskConical },
+                    { href: LAB_RESULTS_HREF, label: "Resultados del laboratorio", icon: TrendingUp },
+                    { href: QUICK_HREF, label: "Corrección rápida", icon: Zap },
+                    { href: MODELS_HREF, label: "Modelos (Bedrock)", icon: Cpu },
+                ],
+            }]
+            : []),
         {
             label: "Cuenta",
             items: [
@@ -105,6 +127,9 @@ export function Sidebar() {
 
     function isActive(href: string) {
         if (href === "/inicio") return pathname === "/inicio";
+        // El laboratorio vive bajo /admin, pero en el menú es su propio ítem.
+        if (href === "/admin" && (pathname.startsWith(LAB_HREF) || pathname.startsWith(QUICK_HREF) || pathname.startsWith(MODELS_HREF))) return false;
+        if (href === LAB_HREF) return pathname === LAB_HREF;
         return pathname === href || pathname.startsWith(`${href}/`);
     }
 

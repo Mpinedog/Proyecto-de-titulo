@@ -6,11 +6,15 @@ import { prisma } from "./prisma";
 import type { GradingTool } from "./gradingTools";
 import { DEFAULT_MAX_TOOL_STEPS, runToolLoop } from "./toolLoop";
 import { createGeminiToolSession } from "./toolLoopGemini";
+import { converse, createBedrockToolSession, toBedrockContent } from "./toolLoopBedrock";
+import { ensureModelCatalog } from "./bedrockCatalog";
 import {
     PROVIDERS,
     getModel,
     modelLabel,
     resolveGenerationParams,
+    supportsToolLoop,
+    type ModelInfo,
     type Effort,
     type Provider,
     type ThinkingMode,
@@ -37,7 +41,9 @@ import {
 // cada proveedor y la respuesta vuelve a una forma común (ProviderResponse),
 // así el registro, el costo y el Grader no cambian según el proveedor.
 
-export type AgentRole = "Grader" | "Pauta" | "Ingesta";
+// 05-nov-2026: "Laboratorio" = pruebas de prompts de transcripción (/admin/laboratorio),
+// separadas del Agente de Ingesta de las correcciones.
+export type AgentRole = "Grader" | "Pauta" | "Ingesta" | "Laboratorio";
 
 export type TraceStatus = "ok" | "error" | "json_invalido" | "sin_resultado" | "truncado" | "rechazado";
 
@@ -56,6 +62,9 @@ export interface LlmRunInput {
     assessmentId?: string | null;
     submissionId?: string | null;
     routingPolicyId?: string | null;
+    // 05-nov-2026: a quién se atribuye el costo. Sin esto, el del dueño del curso
+    // de la evaluación (writeTrace); el laboratorio lo atribuye a quien lo corre.
+    professorId?: string | null;
     // 18-oct-2026: "high" pide a Gemini leer los adjuntos en resolución alta
     // (MEDIA_RESOLUTION_HIGH): más tokens de entrada, mejor lectura de la letra
     // manuscrita (VARIACION_TRANSCRIPCION.md). Los otros proveedores lo ignoran.
@@ -172,7 +181,57 @@ function callModel(input: LlmRunInput, params: GenerationParams): Promise<Provid
     const provider = getModel(input.model)?.provider ?? "anthropic";
     if (provider === "openai") return callOpenAI(input, params);
     if (provider === "google") return input.tools ? callGoogleWithTools(input, params, input.tools) : callGoogle(input, params);
+    if (provider === "bedrock") return callBedrock(input, params);
     return callAnthropic(input, params);
+}
+
+// ── Amazon Bedrock (API Converse) ────────────────────────────────────────────
+// 06-nov-2026: modelos que el ADMIN agrega en /admin/modelos. Autenticación con
+// la clave de API de Bedrock (BEDROCK_API_KEY) como Bearer, sin el SDK de AWS.
+// Los adjuntos se traducen según la ficha del modelo (toBedrockContent); el
+// máximo de salida se ajusta al del modelo, que Bedrock valida estricto.
+
+async function callBedrock(input: LlmRunInput, params: GenerationParams): Promise<ProviderResponse> {
+    const model = getModel(input.model) as ModelInfo;
+    const info = model.bedrock;
+    if (!info) throw new Error(`${model.label} no tiene ficha de Bedrock.`);
+    const apiKey = requireKey("bedrock");
+    const content = toBedrockContent(input.content, info, model.label);
+    const maxTokens = Math.min(input.maxTokens, info.maxOutputTokens);
+    const capNote = maxTokens < input.maxTokens ? `Máximo de salida ajustado a ${maxTokens} tokens (límite de ${model.label}).` : null;
+    const temperature = params.temperature ?? undefined;
+    const providerNote = [`Bedrock: ${info.modelId} en ${info.region}.`, capNote].filter(Boolean).join(" ");
+
+    if (input.tools && info.supportsTools) {
+        const session = createBedrockToolSession({ apiKey, region: info.region, model: info.modelId, system: input.system, content, tools: input.tools.definitions, maxTokens, temperature });
+        const loop = await runToolLoop({ session, runTool: input.tools.run, maxSteps: input.tools.maxSteps ?? DEFAULT_MAX_TOOL_STEPS });
+        const toolCalls: ToolCallLog[] = loop.steps.flatMap((step, i) =>
+            step.results.map((r) => ({ turno: i + 1, nombre: r.call.name, argumentos: r.call.args, resultado: r.result })),
+        );
+        return {
+            text: loop.text,
+            thinking: "",
+            outcome: loop.finish,
+            refusalDetail: loop.finish === "rechazado" ? "bloqueado por Bedrock (guardrail o filtro de contenido)" : null,
+            servedBy: null,
+            usage: { promptTokens: loop.usage.promptTokens, completionTokens: loop.usage.completionTokens, cacheCreationTokens: 0, cacheReadTokens: 0 },
+            toolCalls,
+            toolNote: `Herramientas: ${loop.toolCallCount} ${loop.toolCallCount === 1 ? "llamada" : "llamadas"} en ${loop.turns} turnos del modelo.`
+                + (loop.stoppedBy === "max_pasos" ? " Se cortó por el tope de pasos." : ""),
+            providerNote,
+        };
+    }
+
+    const r = await converse({ apiKey, region: info.region, model: info.modelId, system: input.system, content, maxTokens, temperature });
+    return {
+        text: r.text,
+        thinking: r.thinking,
+        outcome: r.finish,
+        refusalDetail: r.finish === "rechazado" ? `stopReason: ${r.stopReason}` : null,
+        servedBy: null,
+        usage: r.usage,
+        providerNote,
+    };
 }
 
 // ── Anthropic ────────────────────────────────────────────────────────────────
@@ -390,6 +449,8 @@ async function callGoogleWithTools(input: LlmRunInput, params: GenerationParams,
 }
 
 export async function runLlm(input: LlmRunInput): Promise<LlmRunResult> {
+    // 06-nov-2026: los modelos de Bedrock viven en la base.
+    await ensureModelCatalog();
     const params = resolveGenerationParams(input.model, {
         thinking: input.thinking ?? "off",
         effort: input.effort ?? null,
@@ -401,7 +462,7 @@ export async function runLlm(input: LlmRunInput): Promise<LlmRunResult> {
     const runNotes = [
         ...params.notes,
         ...(input.mediaResolution === "high" && isGoogle ? ["Adjuntos leídos en resolución alta."] : []),
-        ...(input.tools && !isGoogle ? [`${modelLabel(input.model)} no tiene adaptador de herramientas: se llamó sin ellas.`] : []),
+        ...(input.tools && !supportsToolLoop(input.model) ? [`${modelLabel(input.model)} no tiene adaptador de herramientas: se llamó sin ellas.`] : []),
     ];
     const base = {
         agentRole: input.agentRole,
@@ -416,6 +477,7 @@ export async function runLlm(input: LlmRunInput): Promise<LlmRunResult> {
         assessmentId: input.assessmentId ?? null,
         submissionId: input.submissionId ?? null,
         routingPolicyId: input.routingPolicyId ?? null,
+        ...(input.professorId ? { professorId: input.professorId } : {}),
     };
     const start = Date.now();
 

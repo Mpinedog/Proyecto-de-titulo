@@ -1,6 +1,7 @@
 import type { RoutingPolicy } from "@prisma/client";
 import { prisma } from "./prisma";
 import { DEFAULT_MODEL } from "./models";
+import { ensureModelCatalog } from "./bedrockCatalog";
 
 // 27-sep-2026: políticas por defecto de la tabla de ruteo (RoutingPolicy).
 // Se crean solas la primera vez que se consultan y después viven en la base:
@@ -76,12 +77,37 @@ ${COMMON_RULES}
     },
 ];
 
+// 06-nov-2026: para la edición de la tabla desde Configuración (solo ADMIN):
+// las asignaturas por defecto no se pueden borrar (getRoutingPolicies las
+// volvería a crear) y se pueden restablecer a estos valores.
+export function isDefaultSubject(subject: string): boolean {
+    return DEFAULT_POLICIES.some((d) => d.subject === subject);
+}
+
+/** Valores de fábrica de una asignatura por defecto (null si no lo es). */
+export function defaultPolicyValues(subject: string) {
+    const d = DEFAULT_POLICIES.find((p) => p.subject === subject);
+    if (!d) return null;
+    return {
+        label: d.label,
+        model: DEFAULT_MODEL,
+        thinking: "off" as const,
+        effort: null,
+        temperature: d.temperature,
+        guidance: d.guidance,
+        twoStep: false,
+        tools: false,
+    };
+}
+
 /**
  * Todas las políticas de la tabla de ruteo, por nombre y con General al final.
  * Si falta alguna de las por defecto (base nueva, o se agregó una asignatura
  * en este archivo), se crea.
  */
 export async function getRoutingPolicies(): Promise<RoutingPolicy[]> {
+    // 06-nov-2026: el Router y quien valide la tabla necesitan los modelos de Bedrock.
+    await ensureModelCatalog();
     let policies = await prisma.routingPolicy.findMany();
     const existing = new Set(policies.map((p) => p.subject));
     const missing = DEFAULT_POLICIES.filter((d) => !existing.has(d.subject));

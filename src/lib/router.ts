@@ -1,5 +1,5 @@
 import type { RoutingPolicy } from "@prisma/client";
-import { getModel, modelLabel, type Effort, type ThinkingMode } from "./models";
+import { modelLabel, supportsToolLoop, type Effort, type ThinkingMode } from "./models";
 import { GENERAL_SUBJECT } from "./routingPolicies";
 
 // Agente Router. 27-sep-2026: enruta por ASIGNATURA hacia el agente corrector
@@ -89,8 +89,8 @@ export function routeAssessment(input: RoutingInput, policies: RoutingPolicy[]):
     if (policy.tools) {
         if (!twoStep) {
             reasons.push("Las herramientas de cálculo solo se usan en dos pasos: esta corrección va sin ellas.");
-        } else if (getModel(model)?.provider !== "google") {
-            reasons.push(`Las herramientas de cálculo solo funcionan con modelos de Gemini: con ${modelLabel(model)} la corrección va sin ellas.`);
+        } else if (!supportsToolLoop(model)) {
+            reasons.push(`Las herramientas de cálculo solo funcionan con modelos de Gemini (o de Bedrock que las acepten): con ${modelLabel(model)} la corrección va sin ellas.`);
         } else {
             tools = true;
             reasons.push("El Grader puede usar herramientas de cálculo exacto (comparar matrices, verificar productos, aplicar operaciones entre filas).");

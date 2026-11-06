@@ -5,6 +5,7 @@ const TABS = [
     { key: "resumen", href: "/admin", label: "Resumen" },
     { key: "ejecuciones", href: "/admin/ejecuciones", label: "Ejecuciones" },
     { key: "usuarios", href: "/admin/usuarios", label: "Usuarios" },
+    { key: "laboratorio", href: "/admin/laboratorio", label: "Laboratorio de transcripción" },
 ] as const;
 
 export function AdminTabs({ active }: { active: (typeof TABS)[number]["key"] }) {

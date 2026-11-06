@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ensureModelCatalog } from "@/lib/bedrockCatalog";
 import { redirect } from "next/navigation";
 import { Download } from "lucide-react";
 import { prisma } from "@/lib/prisma";
@@ -33,6 +34,8 @@ export default async function EjecucionesPage({
 }: {
     searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+    // 06-nov-2026: nombres y precios de los modelos de Bedrock (están en la base).
+    await ensureModelCatalog();
     const session = await getSession();
     if (!session || session.role !== "ADMIN") redirect("/inicio");
 
