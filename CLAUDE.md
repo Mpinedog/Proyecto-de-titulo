@@ -66,7 +66,7 @@ npm test               # Vitest
 Ya resuelto: cookie de sesión firmada (26-sep-2026), contraseñas con `scrypt` (21-sep-2026), límite de intentos de login y acceso solo por invitación sin contraseñas por defecto (11-oct-2026). Pendiente: el admin del seed se crea con `"demo1234"` (no se obliga a cambiarla), no hay recuperación de contraseña por correo, y `npm audit` reporta `xlsx` (sin parche; solo se usa para exportar) y el CLI de `prisma` (se resuelve con Prisma 7). Si la memoria describe la plataforma como lista para uso real, dejar esto explícito.
 
 ## Qué falta implementar (resumen — detalle y justificación en la memoria del proyecto de título)
-- Benchmark (P2): correr los modelos contra notas de ayudantes por asignatura y llenar la tabla de ruteo con el que mejor rinde (hoy todas las políticas usan Sonnet 4.6, `source: "default"`). El Router por asignatura ya está (27-sep-2026) y enruta por evaluación, no por pregunta.
+- Benchmark (P2): correr los modelos contra notas de ayudantes por asignatura y llenar la tabla de ruteo con el que mejor rinde (en producción, al 06-nov-2026, las cuatro asignaturas usan `gemini-3.5-flash` con `source: "benchmark"`, por el benchmark del 10–12 oct; solo Álgebra Lineal va en dos pasos. Detalle en la tabla de `../CLAUDE.md` §4. La tabla vive en la base: leerla en Supabase o en `/configuracion`, no deducirla de `routingPolicies.ts`). El Router por asignatura ya está (27-sep-2026) y enruta por evaluación, no por pregunta.
 - Solver: redefinido como Agente de pauta (`pautaStructure.ts`); RAG, como trabajo futuro — ambos cambios de alcance pendientes de acordar con el profesor guía.
 - `EvaluationTrace` sí se escribe desde el 26-sep-2026 (registro de ejecuciones, `llmRun.ts`).
 
