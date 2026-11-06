@@ -1,4 +1,6 @@
-# 📚 ExamAI — Escaneo, Corrección y Evaluación Inteligente de Exámenes
+# 📚 Mateo — Corrección de exámenes asistida por IA
+
+> Antes se llamaba **ExamAI** (renombrada el 06-nov-2026). En Chile, «mateo» es la persona muy estudiosa. Los identificadores internos (cookie `examai_session`, base `examai`, dominios de correo de alumnos) conservan el nombre antiguo a propósito.
 
 Proyecto de Título: una aplicación que automatiza la corrección de pruebas universitarias (escritas a mano o digitales) con IA multimodal. El profesor sube la pauta y los exámenes escaneados; un **Agente de pauta** estructura la pauta y detecta la asignatura; un **Agente Router** elige el agente corrector de esa asignatura (modelo de Anthropic, OpenAI o Google, con su configuración y guía); un **Agente Grader** corrige de forma holística contra la pauta; y el profesor audita y ajusta el resultado antes de darlo por final (Human-in-the-Loop).
 

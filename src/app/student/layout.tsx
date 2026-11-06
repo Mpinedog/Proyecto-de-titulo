@@ -14,7 +14,7 @@ export default async function StudentLayout({ children }: { children: React.Reac
             <header className="app-navbar sticky-top">
                 <div className="container-fluid px-4 py-3 d-flex justify-content-between align-items-center">
                     <div className="d-flex align-items-center gap-3">
-                        <span className="fw-bold fs-4 app-title-gradient">ExamAI</span>
+                        <span className="fw-bold fs-4 app-title-gradient">Mateo</span>
                         <span className="text-secondary small d-none d-md-inline">Portal del Estudiante</span>
                     </div>
                     <div className="d-flex align-items-center gap-3">
@@ -39,7 +39,7 @@ export default async function StudentLayout({ children }: { children: React.Reac
 
             <footer className="py-3 border-top bg-white">
                 <div className="container text-center text-secondary small">
-                    © 2026 ExamAI. <Link href="/login" className="text-decoration-none text-secondary">Cambiar cuenta</Link>
+                    © 2026 Mateo. <Link href="/login" className="text-decoration-none text-secondary">Cambiar cuenta</Link>
                 </div>
             </footer>
         </div>

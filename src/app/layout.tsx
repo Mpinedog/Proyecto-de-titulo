@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "ExamAI - Escaneo y Evaluación Inteligente de Exámenes",
+  title: "Mateo · Corrección de exámenes asistida por IA",
   description: "Escanea, transcribe y evalúa pruebas universitarias usando IA avanzada. Procesa múltiples cursos y secciones en minutos.",
 };
 

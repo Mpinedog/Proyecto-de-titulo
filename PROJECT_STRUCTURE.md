@@ -1,4 +1,4 @@
-# 🗂️ Estructura del Proyecto — ExamAI (`sa/`)
+# 🗂️ Estructura del Proyecto — Mateo, antes ExamAI (`sa/`)
 
 > Actualizado 11-oct-2026 (deploy en Vercel, migraciones de Prisma, tests, CI y subida directa a S3). El 27-sep-2026 el panel dejó de estar bajo `/dashboard`; las URLs viejas redirigen, ver `next.config.ts`. Para lo que hace cada archivo de `src/lib/` ver [CLAUDE.md](./CLAUDE.md); para el estado funcional ver [README.md](./README.md) y `docs/TODO_DESARROLLO_ExamAI.md`.
 

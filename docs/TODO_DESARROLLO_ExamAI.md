@@ -1,4 +1,4 @@
-# TODO de desarrollo ExamAI — PT2
+# TODO de desarrollo Mateo (antes ExamAI) — PT2
 
 Plan vigente desde la revisión de arquitectura del 26-sep-2026. Las decisiones de diseño y su justificación están en Notion ("Bitácora de decisiones de diseño" y "Arquitectura — del Hito 2 a la implementación"). El TODO anterior (21-ago al 21-sep) quedó archivado en [`docs/historial/TODO_ago-sep-2026.md`](historial/TODO_ago-sep-2026.md) y describe un estado que ya no existe.
 

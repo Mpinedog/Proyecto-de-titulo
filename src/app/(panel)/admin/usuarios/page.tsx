@@ -79,11 +79,11 @@ function formatDate(iso: string): string {
 }
 
 function mailtoFor(email: string, name: string | null, link: string, expiresAt: string): string {
-    const subject = "Invitación a ExamAI";
+    const subject = "Invitación a Mateo";
     const body = [
         `Hola${name ? ` ${name.split(" ")[0]}` : ""}:`,
         "",
-        "Te invito a ExamAI, la plataforma de corrección de exámenes asistida por IA.",
+        "Te invito a Mateo, la plataforma de corrección de exámenes asistida por IA.",
         `Para crear tu cuenta, entra a este link (vence el ${formatDate(expiresAt)}):`,
         "",
         link,

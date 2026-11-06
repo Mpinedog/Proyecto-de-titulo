@@ -49,7 +49,7 @@ export function verifyHashedPassword(plain: string, stored: string): boolean {
 // 11-oct-2026: política de contraseñas, compartida por el cambio de contraseña
 // (/api/account/password) y la aceptación de invitaciones (/invitacion/[token]).
 export const PASSWORD_MIN_LENGTH = 8;
-const WEAK_PASSWORDS = new Set(["demo1234", "12345678", "123456789", "password", "contraseña", "qwerty123", "examai123"]);
+const WEAK_PASSWORDS = new Set(["demo1234", "12345678", "123456789", "password", "contraseña", "qwerty123", "examai123", "mateo123", "mateo1234"]);
 
 /** Mensaje de error si la contraseña no sirve, o null si cumple la política. */
 export function passwordProblem(password: string, email?: string): string | null {
