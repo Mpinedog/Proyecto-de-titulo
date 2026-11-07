@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { PautaInput } from "@/lib/grader";
 import { parseLlmJson } from "@/lib/llmJson";
 import { markTraceFailed, runLlm } from "@/lib/llmRun";
+import { classifyProviderError, describeProviderErrorKind } from "@/lib/llmRetry";
 import { DEFAULT_MAX_TOKENS, PAUTA_MODELS, PROVIDERS, getModel, modelLabel } from "@/lib/models";
 
 // Estructura de la pauta (09-sep-2026): a diferencia del extractor viejo
@@ -74,13 +75,13 @@ export function pautaModelChain(): string[] {
 }
 
 // Resume el error de un proveedor en una frase que el profesor pueda entender.
+// 07-nov-2026: usa la misma clasificación que el reintento (llmRetry.ts). Antes
+// el 429 por minuto de Gemini se leía como "sin saldo" porque su mensaje dice
+// "check your plan and billing details".
 export function describeProviderError(e: unknown): string {
+    const phrase = describeProviderErrorKind(classifyProviderError(e).kind);
+    if (phrase) return phrase;
     const raw = e instanceof Error ? e.message : String(e);
-    if (/credit balance|no credits|insufficient_quota|billing/i.test(raw)) return "la cuenta del proveedor no tiene saldo";
-    if (/quota|rate limit|429|RESOURCE_EXHAUSTED/i.test(raw)) return "se alcanzó el límite de uso del proveedor";
-    if (/401|403|api key|authentication|permission/i.test(raw)) return "la clave de API fue rechazada";
-    if (/503|529|overloaded|UNAVAILABLE|high demand/i.test(raw)) return "el proveedor está saturado";
-    if (/timeout|timed out|ETIMEDOUT|ECONNRESET|fetch failed/i.test(raw)) return "no hubo respuesta del proveedor";
     return raw.replace(/\s+/g, " ").slice(0, 160);
 }
 
