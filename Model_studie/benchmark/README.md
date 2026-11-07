@@ -30,6 +30,7 @@ Los scripts más antiguos se escribieron contra el código de su fecha y pueden 
 | Orden del mensaje (1-nov) | `orden_mensaje.tmp.test.ts` | `orden_mensaje.py` |
 | Gemini 3.1 Pro y 3.6 Flash con identificador real (3-nov) | `bench_alto.tmp.test.ts` (como `bench.tmp.test.ts`, sin tomar lo ya corregido como corrida 1) | `analisis_modelo.py` |
 | Piloto con los datos nuevos (6-nov): armar PDF por alumno, borrar la tinta del corrector, comparar con la nota humana | `piloto_2026-11/` (ver su README; las correcciones se hicieron en la corrección rápida de la app) | `piloto_2026-11/comparar.cjs`, `contam.cjs` |
+| Rango de aprobación dudosa (7-nov) | — (usa las corridas ya hechas) | `rango_dudoso.py` → `Memoria/Datos validacion 2026-11/RANGO_DUDOSO.md` |
 | Preparación e informes | `anonimizar.py`, `demo.mjs`, `flujo.mjs`, `volcar_bd.cjs` | `cruce.py`, `exportar.py`, `informe.py` |
 
 Las métricas de Kappa y F1 a partir de un CSV están en `../pipeline.py`.
