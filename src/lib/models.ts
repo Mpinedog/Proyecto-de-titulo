@@ -331,7 +331,10 @@ export const DEFAULT_MODEL = "gemini-3.6-flash";
 // 31-oct-2026: Gemini primero (antes Claude Sonnet 4.6). Con la cuenta de
 // Anthropic sin saldo, cada pauta gastaba un intento fallido antes de llegar a
 // Gemini; además la tabla de ruteo ya corrige con Gemini 3.5 Flash.
-export const PAUTA_MODELS = ["gemini-3.6-flash", "gemini-3.8-flash", "claude-sonnet-4-6"];
+// 07-nov-2026: sin Claude Sonnet 4.6. La cuenta de Anthropic no tiene saldo
+// (se vio en la demo del 4-nov), así que ese respaldo siempre fallaba. Si se
+// vuelve a cargar saldo, agregarlo aquí o en PAUTA_MODEL en Vercel.
+export const PAUTA_MODELS = ["gemini-3.6-flash", "gemini-3.8-flash"];
 
 // Agente de Ingesta (corrección en dos pasos, src/lib/transcriber.ts).
 // 18-oct-2026: un solo modelo, sin lista de respaldo: en el benchmark del 12-oct

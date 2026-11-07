@@ -8,6 +8,7 @@ import { DEFAULT_MAX_TOOL_STEPS, runToolLoop } from "./toolLoop";
 import { createGeminiToolSession } from "./toolLoopGemini";
 import { converse, createBedrockToolSession, toBedrockContent } from "./toolLoopBedrock";
 import { ensureModelCatalog } from "./bedrockCatalog";
+import { retryNote, withRetry, type RetryLog, type RetryOptions } from "./llmRetry";
 import {
     PROVIDERS,
     getModel,
@@ -75,6 +76,9 @@ export interface LlmRunInput {
     // Solo con modelos de Gemini, que es el adaptador que existe; con otro
     // proveedor la llamada se hace sin herramientas y el registro lo anota.
     tools?: LlmTools;
+    // 07-nov-2026: reintento ante fallas pasajeras (llmRetry.ts). Por defecto
+    // DEFAULT_RETRY; false lo apaga (p. ej. el botón "Probar" de un modelo).
+    retry?: Partial<RetryOptions> | false;
 }
 
 export interface LlmTools {
@@ -142,13 +146,15 @@ function requireKey(provider: Provider): string {
     return key;
 }
 
+// 07-nov-2026: maxRetries 0 porque el reintento lo hace runLlm (llmRetry.ts),
+// igual para todos los proveedores; con los dos se multiplicarían los intentos.
 function getAnthropic(): Anthropic {
-    if (!anthropicClient) anthropicClient = new Anthropic({ apiKey: requireKey("anthropic") });
+    if (!anthropicClient) anthropicClient = new Anthropic({ apiKey: requireKey("anthropic"), maxRetries: 0 });
     return anthropicClient;
 }
 
 function getOpenAI(): OpenAI {
-    if (!openaiClient) openaiClient = new OpenAI({ apiKey: requireKey("openai") });
+    if (!openaiClient) openaiClient = new OpenAI({ apiKey: requireKey("openai"), maxRetries: 0 });
     return openaiClient;
 }
 
@@ -481,12 +487,32 @@ export async function runLlm(input: LlmRunInput): Promise<LlmRunResult> {
     };
     const start = Date.now();
 
+    // 07-nov-2026: una sola fila en el registro por llamada lógica; los
+    // reintentos quedan anotados en la nota (cuántos, por qué y cuánto se esperó).
+    // El tiempo registrado incluye las esperas.
     let response: ProviderResponse;
+    let retries: RetryLog[] = [];
     try {
-        response = await callModel(input, params);
+        if (input.retry === false) {
+            response = await callModel(input, params);
+        } else {
+            let failedLog: RetryLog[] = [];
+            try {
+                const out = await withRetry(() => callModel(input, params), input.retry ?? {}, {
+                    onGiveUp: (log) => { failedLog = log; },
+                });
+                response = out.value;
+                retries = out.retries;
+            } catch (e) {
+                retries = failedLog;
+                throw e;
+            }
+        }
     } catch (e) {
+        const note = retryNote(retries, false);
         await writeTrace({
             ...base,
+            ...(note ? { notes: [base.notes, `Reintentos: ${note}`].filter(Boolean).join(" ") } : {}),
             status: "error",
             errorMessage: e instanceof Error ? e.message : String(e),
             executionTimeMs: Date.now() - start,
@@ -496,6 +522,7 @@ export async function runLlm(input: LlmRunInput): Promise<LlmRunResult> {
 
     const executionTimeMs = Date.now() - start;
     const { text, thinking, usage } = response;
+    const retryText = retryNote(retries, true);
 
     let status: TraceStatus = "ok";
     let errorMessage: string | null = null;
@@ -513,6 +540,7 @@ export async function runLlm(input: LlmRunInput): Promise<LlmRunResult> {
     const notes = [
         ...runNotes,
         ...(servedBy ? [`${modelLabel(input.model)} declinó la solicitud; respondió ${modelLabel(servedBy)} (respaldo).`] : []),
+        ...(retryText ? [`Reintentos: ${retryText}`] : []),
         ...(response.toolNote ? [response.toolNote] : []),
         ...(response.providerNote ? [response.providerNote] : []),
     ];

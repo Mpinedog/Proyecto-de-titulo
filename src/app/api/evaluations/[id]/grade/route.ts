@@ -4,6 +4,8 @@ import { checkCorrectionLimit } from "@/lib/correctionLimit";
 import { requireAssessmentAccess } from "@/lib/authz";
 import { GradingError, prepareGrading, runGrading, saveGrading } from "@/lib/gradingService";
 import { modelLabel } from "@/lib/models";
+import { classifyProviderError } from "@/lib/llmRetry";
+import { describeProviderError } from "@/lib/pautaStructure";
 
 // Corrige una entrega con IA: Agente Router (ruta según la asignatura) →
 // Agente Grader → se guarda la corrección para que el profesor la audite.
@@ -70,6 +72,13 @@ export async function POST(
     } catch (error) {
         if (error instanceof GradingError) {
             return NextResponse.json({ success: false, error: error.message }, { status: error.status });
+        }
+        // 07-nov-2026: si el proveedor de IA falló (ya con los reintentos de
+        // llmRetry.ts), una frase clara en vez del JSON crudo del proveedor.
+        const { kind, retryable } = classifyProviderError(error);
+        if (kind !== "otro") {
+            const message = `No se pudo corregir con IA: ${describeProviderError(error)}.${retryable ? " Se reintentó sin éxito; prueba de nuevo en unos minutos." : ""}`;
+            return NextResponse.json({ success: false, error: message }, { status: 502 });
         }
         const message = error instanceof Error ? error.message : "Error al evaluar con IA";
         return NextResponse.json({ success: false, error: message }, { status: 500 });

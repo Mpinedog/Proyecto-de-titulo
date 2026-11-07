@@ -453,6 +453,17 @@ export async function gradeSubmission(
         }];
     });
 
+    // 06-nov-2026: si la pauta tiene preguntas y la IA no puntuó ninguna, la
+    // respuesta vino deforme (en el piloto, Gemini devolvió el JSON sin ninguna
+    // letra "s" y la clave puntajes_por_pregunta no se reconoció). Antes se
+    // guardaba el total global, que en ese caso era 0, y quedaba un 1,0 como si
+    // fuera una corrección válida. Ahora falla y se puede volver a corregir.
+    if ((ctx.criteria?.length ?? 0) > 0 && questionScores.length === 0) {
+        const message = `La IA no devolvió el puntaje de ninguna pregunta (respuesta deforme): ${rawText.slice(0, 200)}`;
+        await markTraceFailed(run.traceId, "sin_resultado", message);
+        throw new Error(message);
+    }
+
     // 27-sep-2026: la nota se calcula como lo define la pauta — suma de los
     // puntajes por pregunta. Solo si la IA puntuó TODAS las preguntas; si
     // falta alguna, sumar daría una nota artificialmente baja, así que se

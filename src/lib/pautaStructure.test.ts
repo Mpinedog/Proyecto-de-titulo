@@ -45,11 +45,12 @@ describe("Agente de pauta", () => {
     });
 
     describe("pautaModelChain", () => {
-        it("usa la lista por defecto, con Gemini primero y Claude de respaldo", () => {
-            expect(pautaModelChain()).toEqual(["gemini-3.6-flash", "gemini-3.8-flash", "claude-sonnet-4-6"]);
+        it("usa la lista por defecto: Gemini 3.6 Flash y de respaldo 3.8 Flash", () => {
+            expect(pautaModelChain()).toEqual(["gemini-3.6-flash", "gemini-3.8-flash"]);
         });
 
         it("descarta los modelos de proveedores sin clave de API", () => {
+            process.env.PAUTA_MODEL = "gemini-3.6-flash,claude-sonnet-4-6";
             delete process.env.GEMINI_API_KEY;
             expect(pautaModelChain()).toEqual(["claude-sonnet-4-6"]);
         });
@@ -65,6 +66,11 @@ describe("Agente de pauta", () => {
             expect(describeProviderError(new Error('400 {"error":{"message":"Your credit balance is too low"}}'))).toBe("la cuenta del proveedor no tiene saldo");
             expect(describeProviderError(new Error('{"error":{"code":429,"message":"You exceeded your current quota"}}'))).toBe("se alcanzó el límite de uso del proveedor");
             expect(describeProviderError(new Error("503 This model is currently experiencing high demand"))).toBe("el proveedor está saturado");
+        });
+
+        it("el 429 por minuto de Gemini no se confunde con falta de saldo", () => {
+            const gemini429 = '{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details.","status":"RESOURCE_EXHAUSTED"}}';
+            expect(describeProviderError(new Error(gemini429))).toBe("se alcanzó el límite de uso del proveedor");
         });
     });
 
@@ -90,7 +96,8 @@ describe("Agente de pauta", () => {
             expect(out.fallbackNote).toContain("saturado");
         });
 
-        it("si Google falla entero, termina en Claude", async () => {
+        it("con PAUTA_MODEL, si Google falla entero, termina en Claude", async () => {
+            process.env.PAUTA_MODEL = "gemini-3.6-flash,gemini-3.8-flash,claude-sonnet-4-6";
             runLlm.mockRejectedValueOnce(new Error("429 You exceeded your current quota"));
             runLlm.mockRejectedValueOnce(new Error("429 You exceeded your current quota"));
             runLlm.mockResolvedValueOnce(answer("claude-sonnet-4-6", VALID));
@@ -110,8 +117,8 @@ describe("Agente de pauta", () => {
         it("si ningún modelo responde, el error nombra el motivo de cada uno", async () => {
             runLlm.mockRejectedValue(new Error("429 You exceeded your current quota"));
             await expect(extractRubricStructureFromPauta(PAUTA, "ev-1", SUBJECTS, CONTEXT))
-                .rejects.toThrow(/Ningún modelo pudo leer la pauta.*Gemini 3\.6 Flash.*Gemini 3\.8 Flash.*Claude Sonnet 4\.6/);
-            expect(runLlm).toHaveBeenCalledTimes(3);
+                .rejects.toThrow(/Ningún modelo pudo leer la pauta.*Gemini 3\.6 Flash.*Gemini 3\.8 Flash/);
+            expect(runLlm).toHaveBeenCalledTimes(2);
         });
 
         it("una pauta sin preguntas falla sin gastar en otro modelo", async () => {
