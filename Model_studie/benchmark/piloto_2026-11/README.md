@@ -19,8 +19,10 @@ Requieren `sharp`, `xlsx` y `@prisma/client` del `package.json` de `sa/` (los ca
 | 7 | `color.cjs <carpeta de páginas JPG>` | Diagnóstico: proporción de tinta roja y azul por página, para ver si el borrado por color sirve (falla en las hojas escaneadas en gris) |
 | 8 | `limpiar.cjs <carpeta de trabajo>` | Borra la tinta del corrector (tono ≥ 280° o < 25°, con dilatación de 2 px, sin tocar la tinta azul) y rearma los PDF en `armados/piloto_limpio/`. AL lee las páginas rasterizadas en `<carpeta>/raster/AL/<archivo>-<página>.jpg` (`pdftoppm -jpeg`); EDO, las fotos originales. Deja una imagen antes/después en la carpeta de trabajo |
 | 9 | corrección rápida + pasos 5 y 6 | Sesiones «Piloto limpio …» y su comparación |
+| 10 | `tapar_nota.py <PDF> <salida> <trabajo> --audit` | (08-nov) Para las hojas en gris, donde el paso 8 no sirve: Gemini 3.6 Flash localiza en cada página los puntajes del corrector («1,5/6», «+0,5 pts», «a) 2») y se tapan con blanco. Los ✓, ✗ y comentarios no se tapan, porque suelen estar encima de la respuesta del alumno o se confunden con sus notas. `--audit` vuelve a pasar cada página tapada por el detector y cuenta los puntajes que siguen visibles. En el piloto de AL (10 exámenes, 50 páginas): unos US$ 0,017 por examen con la auditoría; lo que queda visible son números de hoja («N° 7») |
 
 Resultados (06-nov-2026, también en `docs/TODO_DESARROLLO_ExamAI.md` → "Datos nuevos"):
 
 - **EDO, borrado completo.** Error de nota 0,50 (sesgo +0,40), error por pregunta 0,63 y 0,39 de 6 puntos, aprobación coincide 7/10. Ninguna corrección cita al corrector. Es la línea base honesta de EDO.
 - **AL, borrado parcial.** Las hojas en gris conservan la nota del corrector, así que el resultado (error 0,31, aprobación 10/10) no vale como validación.
+- **AL, tapado con detección (08-nov).** `tapar_nota.py` sobre los mismos 10 exámenes: después de tapar, la auditoría no encuentra puntajes del corrector, solo números de hoja. Quedan visibles los ✓ y ✗, que dicen qué está bien o mal aunque no cuánto vale. Falta volver a corregirlos en la corrección rápida para medir si la IA sigue leyendo al corrector.
