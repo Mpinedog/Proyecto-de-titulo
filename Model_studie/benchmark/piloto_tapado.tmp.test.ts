@@ -10,6 +10,9 @@
 //   PT_TITLE="Piloto tapado AL 2026-20 Prueba 1" \
 //   npx vitest run --config Model_studie/benchmark/vitest.config.ts piloto_tapado
 //
+// Repeticiones (consistencia): PT_REPEAT_FILE=<seleccion.json> PT_REPEAT_KEY=AL|EDO PT_REPEATS=2
+// vuelve a corregir, con transcripción nueva, los archivos de seleccion.json → repetir[KEY].
+//
 // Después: node Model_studie/benchmark/piloto_2026-11/comparar.cjs AL=<sesión nueva>
 // y contam.cjs <sesión nueva>. Sin nombres ni RUT en este archivo.
 import { readdirSync, readFileSync } from "node:fs";
@@ -39,6 +42,18 @@ test("piloto tapado", { timeout: 60 * 60 * 1000 }, async () => {
         const run = await prisma.quickGradingRun.findFirst({ where: { fileId: file.id }, orderBy: { createdAt: "desc" } });
         cost += run?.costUsd ?? 0;
         console.log(`examen ${i}: ${run?.status} nota ${run?.grade ?? "—"} (${run?.transcriptionMode ?? "un paso"}, US$ ${(run?.costUsd ?? 0).toFixed(4)})`);
+    }
+    const repFile = process.env.PT_REPEAT_FILE, repKey = process.env.PT_REPEAT_KEY, reps = Number(process.env.PT_REPEATS ?? 0);
+    if (repFile && repKey && reps > 0) {
+        const names: string[] = JSON.parse(readFileSync(repFile, "utf8")).repetir[repKey];
+        const fs = await prisma.quickGradingFile.findMany({ where: { sessionId: session.id, name: { in: names } } });
+        if (fs.length !== names.length) throw new Error(`Repeticiones: se esperaban ${names.length} archivos y hay ${fs.length}`);
+        for (let k = 0; k < reps; k++) for (const f of fs) {
+            await gradeQuickFile(session.id, f.id, { retranscribe: true }, s.createdById!);
+            const run = await prisma.quickGradingRun.findFirst({ where: { fileId: f.id }, orderBy: { createdAt: "desc" } });
+            cost += run?.costUsd ?? 0;
+        }
+        console.log(`repeticiones: ${fs.length} exámenes × ${reps}`);
     }
     console.log(`listo: ${files.length} exámenes, US$ ${cost.toFixed(3)}, sesión ${session.id}`);
     await prisma.$disconnect();
