@@ -245,6 +245,8 @@ export const MODELS: ModelInfo[] = [
         provider: "google",
         generation: "actual",
         pricing: { input: 0.75, output: 3.75, cacheWrite: 0.75, cacheRead: 0.075 },
+        // 08-nov-2026: confirmado en la página de precios de Google (aistudio.google.com/docs/pricing).
+        pricingNote: "Precio vigente hasta el 31-dic-2026; desde el 1-ene-2027, $1,50 / $7,50.",
         minimalThinking: true,
         supportsTemperature: false,
         thinkingStyle: "level",
@@ -262,7 +264,7 @@ export const MODELS: ModelInfo[] = [
         provider: "google",
         generation: "actual",
         pricing: { input: 0.75, output: 3.75, cacheWrite: 0.75, cacheRead: 0.075 },
-        pricingNote: "Google lo atiende con Gemini 3.6 Flash; se usa ese precio.",
+        pricingNote: "Google lo atiende con Gemini 3.6 Flash; se usa ese precio (vigente hasta el 31-dic-2026; desde el 1-ene-2027, $1,50 / $7,50).",
         minimalThinking: true,
         supportsTemperature: false,
         thinkingStyle: "level",
