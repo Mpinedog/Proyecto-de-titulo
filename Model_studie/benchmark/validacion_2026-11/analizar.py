@@ -9,7 +9,7 @@
 # o nota final (EDO). Aprueba con nota ≥ 3,95. Kappa binario (corte 4,0 y 3,7) y
 # ponderado sobre la nota a un decimal (pesos cuadráticos y lineales), con intervalos
 # bootstrap del 95 % (2.000 remuestreos, semilla fija). La salida usa códigos, no nombres.
-import json, random, sys
+import json, random, re, sys
 from collections import defaultdict
 
 args = sys.argv[1:]
@@ -62,11 +62,16 @@ P('# Muestra de validación (8-nov-2026)\n')
 P('Generado con `sa/Model_studie/benchmark/validacion_2026-11/analizar.py`. Corrección rápida de la app con la ruta de la tabla de ruteo (Gemini 3.6 Flash; AL en dos pasos con la nota del corrector tapada por detección, EDO en un paso con la tinta del corrector borrada por color). Primera corrida de cada examen; las repeticiones solo para la consistencia. Puntos por pregunta sobre 6. Aprueba con nota ≥ 3,95. Intervalos bootstrap del 95 %.\n')
 for k in ('AL', 'EDO'):
     if k not in RUNS: continue
-    hum = {}
+    hum = {}; incons = []; sheet = {}
     for r in SEL[k]:
         name = r['archivo'].split('/')[-1]
-        if k == 'AL': hum[name] = ([num(r[f'recorr_{q}']) - 1 for q in QS[k]], num(r['recorr_final']))
-        else: hum[name] = ([num(r[f'nota_{q}']) - 1 for q in QS[k]], num(r['nota_final']))
+        pre = 'recorr' if k == 'AL' else 'nota'
+        qn = [num(r[f'{pre}_{q}']) for q in QS[k]]
+        # La nota de la prueba es el promedio de las notas por pregunta. La columna
+        # final de la planilla no calza con ese promedio en algunas filas (AL
+        # recorregida): se usa el promedio y se informa cuántas difieren.
+        if abs(mean(qn) - num(r[f'{pre}_final'])) > 0.15: incons.append(name)
+        hum[name] = ([x - 1 for x in qn], mean(qn)); sheet[name] = num(r[f'{pre}_final'])
     by = defaultdict(list)
     for c in RUNS[k]['corridas']: by[c['archivo']].append(c)
     codes = {name: f'{k}{i + 1:02d}' for i, name in enumerate(sorted(hum))}
@@ -82,7 +87,8 @@ for k in ('AL', 'EDO'):
     allq = [abs(x) for q in QS[k] for x in dq[q]]
     P(f'## {"Álgebra Lineal, Prueba 1 (dos pasos)" if k == "AL" else "EDO, Prueba 1 (un paso)"}\n')
     P(f'- **Exámenes:** {len(hum)} en la muestra, {len(by)} con corrida, {len(ok)} corregidos sin error' + (f' (fallaron: {", ".join(fails)})' if fails else '') + '.')
-    P(f'- **Corrector humano:** aprueban {sum(x >= 3.95 for x in hu)} de {len(hu)}; {sum(3.5 <= x <= 4.5 for x in hu)} con nota entre 3,5 y 4,5.')
+    P(f'- **Corrector humano:** nota = promedio de las notas por pregunta' + (f' (en {len(incons)} exámenes la nota final de la planilla no calza con ese promedio: ' + ', '.join(codes[n] for n in sorted(incons)) + ')' if incons else '') + '.')
+    P(f'- **Aprobación humana:** aprueban {sum(x >= 3.95 for x in hu)} de {len(hu)}; {sum(3.5 <= x <= 4.5 for x in hu)} con nota entre 3,5 y 4,5.')
     P(f'- **Error por pregunta:** {dec(mean(allq))} puntos sobre 6 (' + ', '.join(f'{q} {dec(mean([abs(x) for x in dq[q]]))}, sesgo {dec(mean(dq[q]))}' for q in QS[k]) + f'); dentro de ±1 punto: {100 * sum(x <= 1 + 1e-9 for x in allq) / len(allq):.0f} %.')
     dn = [a - h for a, h in zip(ai, hu)]
     P(f'- **Nota:** error medio {dec(mean([abs(x) for x in dn]))}, sesgo {dec(mean(dn))}; dentro de ±0,5: {100 * sum(abs(x) <= 0.5 + 1e-9 for x in dn) / len(dn):.0f} %.')
@@ -93,6 +99,9 @@ for k in ('AL', 'EDO'):
     for m, fn in METRICS.items():
         v = fn(ai, hu); lo, hi = boot(fn, ai, hu)
         P(f'| {m} | {dec(v)} | {dec(lo)} a {dec(hi)} |')
+    if incons:
+        hs = [sheet[n] for n in names]
+        P(f'\n**Sensibilidad a la referencia:** con la nota final de la planilla en vez del promedio, ' + '; '.join(f'{m} {dec(fn(ai, hs))}' for m, fn in METRICS.items()) + '.')
     # Rango de aprobación dudosa
     flagged = [3.5 <= a <= 4.5 for a in ai]; errs = [x != y for x, y in zip(pa, ph)]
     caught = sum(e and f for e, f in zip(errs, flagged))
@@ -107,8 +116,10 @@ for k in ('AL', 'EDO'):
             rngs.append(max(g) - min(g)); same += len({x >= 3.95 for x in g}) == 1
         P(f'\n**Consistencia ({len(rep)} de {len(SEL["repetir"][k])} exámenes repetidos con 3 corridas válidas):** la nota cambia en promedio {dec(mean(rngs))} entre corridas (máx. {dec(max(rngs))}); la decisión de aprobar es la misma en las 3 corridas en {same} de {len(rep)}.')
     cs_ok = [c for cs in by.values() for c in cs if c['costo'] is not None]
-    allr = [c for cs in by.values() for c in cs]; bad = [c for c in allr if c['estado'] != 'ok' or c['nota'] is None]
-    P(f'\n**Fallas:** {len(bad)} de {len(allr)} corridas (contando repeticiones) terminaron en error' + (': ' + '; '.join(sorted({(c["error"] or "")[:70] for c in bad})) + '…' if bad else '') + '.')
+    prov = lambda c: bool(re.search(r'clave de API|tope de gasto|saldo', c['error'] or ''))
+    allr = [c for cs in by.values() for c in cs if not prov(c)]; bad = [c for c in allr if c['estado'] != 'ok' or c['nota'] is None]
+    nprov = sum(prov(c) for cs in by.values() for c in cs)
+    P(f'\n**Fallas:** {len(bad)} de {len(allr)} corridas (contando repeticiones) terminaron en error del modelo' + (': ' + '; '.join(sorted({(c["error"] or "")[:70] for c in bad})) + '…' if bad else '') + '.' + (f' Aparte, {nprov} corridas cortadas por el proveedor (tope de gasto), que se repitieron.' if nprov else ''))
     usd = lambda x, d: f'{x:.{d}f}'.replace('.', ',')
     P(f"\n**Costo y tiempo:** US$ {usd(mean([c['costo'] for c in cs_ok]), 4)} por corrección, {mean([c['segundos'] for c in cs_ok]):.0f} s en promedio; total de la sesión US$ {usd(sum(c['costo'] for c in cs_ok), 2)} ({len(cs_ok)} corridas).\n")
 text = '\n'.join(L) + '\n'
