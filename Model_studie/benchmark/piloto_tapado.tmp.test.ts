@@ -22,8 +22,35 @@ import { prisma } from "@/lib/prisma";
 import { gradeQuickFile } from "@/lib/quickGradingServer";
 import { QUICK_FOLDER, saveUpload } from "@/lib/storage";
 
+// Retomar (08-nov-2026): PT_RESUME_SESSION=<id> PT_REPEAT_FILE=... PT_REPEAT_KEY=... PT_REPEATS=2
+// vuelve a corregir solo lo que falta en esa sesión: los archivos sin ninguna corrida ok y,
+// para los de repetir[KEY], las corridas ok que falten hasta llegar a 1 + PT_REPEATS.
+test("retomar sesión", { timeout: 60 * 60 * 1000 }, async () => {
+    const sid = process.env.PT_RESUME_SESSION;
+    if (!sid) return;
+    if (!/localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL ?? "")) throw new Error("Solo contra la base local");
+    const s = await prisma.quickGradingSession.findUniqueOrThrow({ where: { id: sid } });
+    const reps = Number(process.env.PT_REPEATS ?? 0), repFile = process.env.PT_REPEAT_FILE, repKey = process.env.PT_REPEAT_KEY;
+    const repeat = new Set<string>(repFile && repKey ? JSON.parse(readFileSync(repFile, "utf8")).repetir[repKey] : []);
+    const files = await prisma.quickGradingFile.findMany({ where: { sessionId: sid }, orderBy: { name: "asc" } });
+    let cost = 0, done = 0, failed = 0;
+    for (const f of files) {
+        const want = repeat.has(f.name) ? 1 + reps : 1;
+        let ok = await prisma.quickGradingRun.count({ where: { fileId: f.id, status: "ok" } });
+        while (ok < want) {
+            await gradeQuickFile(sid, f.id, { retranscribe: true }, s.createdById!);
+            const run = await prisma.quickGradingRun.findFirst({ where: { fileId: f.id }, orderBy: { createdAt: "desc" } });
+            cost += run?.costUsd ?? 0;
+            if (run?.status === "ok") { ok++; done++; } else { failed++; console.log(`falla: ${run?.errorMessage}`); if (/tope de gasto|saldo|clave/.test(run?.errorMessage ?? "")) throw new Error(run!.errorMessage!); break; }
+        }
+    }
+    console.log(`retomada: ${done} corridas nuevas ok, ${failed} fallidas, US$ ${cost.toFixed(3)}`);
+    await prisma.$disconnect();
+});
+
 test("piloto tapado", { timeout: 60 * 60 * 1000 }, async () => {
     const src = process.env.PT_SOURCE_SESSION, dir = process.env.PT_DIR;
+    if (process.env.PT_RESUME_SESSION) return;
     if (!src || !dir) throw new Error("Faltan PT_SOURCE_SESSION y PT_DIR");
     if (!/localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL ?? "")) throw new Error("Solo contra la base local");
     const s = await prisma.quickGradingSession.findUniqueOrThrow({ where: { id: src } });

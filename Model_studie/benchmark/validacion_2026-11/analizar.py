@@ -3,7 +3,7 @@
 # Uso: python analizar.py <seleccion.json> <corridas.json> [--md salida.md]
 #   seleccion.json: de seleccionar.py; corridas.json: de exportar.cjs. Ambos fuera del repo.
 #
-# Corrección principal = la primera corrida de cada examen. Las repeticiones solo se
+# Corrección principal = la primera corrida válida de cada examen. Las repeticiones solo se
 # usan para la consistencia. Puntos por pregunta sobre 6 (nota de la pregunta − 1).
 # Notas: IA = la nota de la app (exigencia 50 %); humano = nota final recorregida (AL)
 # o nota final (EDO). Aprueba con nota ≥ 3,95. Kappa binario (corte 4,0 y 3,7) y
@@ -70,7 +70,8 @@ for k in ('AL', 'EDO'):
     by = defaultdict(list)
     for c in RUNS[k]['corridas']: by[c['archivo']].append(c)
     codes = {name: f'{k}{i + 1:02d}' for i, name in enumerate(sorted(hum))}
-    first = {n: cs[0] for n, cs in by.items() if n in hum}
+    # La primera corrida válida (si una falló por el proveedor y se retomó, cuenta la siguiente).
+    first = {n: next((c for c in cs if c['estado'] == 'ok' and c['nota'] is not None), cs[0]) for n, cs in by.items() if n in hum}
     ok = {n: c for n, c in first.items() if c['estado'] == 'ok' and c['nota'] is not None}
     fails = [codes[n] for n, c in first.items() if n not in ok]
     def ai_q(c):
