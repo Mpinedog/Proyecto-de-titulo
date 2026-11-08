@@ -96,7 +96,7 @@ for k in ('AL', 'EDO'):
     flagged = [3.5 <= a <= 4.5 for a in ai]; errs = [x != y for x, y in zip(pa, ph)]
     caught = sum(e and f for e, f in zip(errs, flagged))
     P(f'\n**Rango dudoso 3,5–4,5 (nota IA):** marca {sum(flagged)} de {len(ai)} ({100 * sum(flagged) / len(ai):.0f} %); de {sum(errs)} errores de aprobación, {caught} quedan dentro (los ve el profesor) y {sum(errs) - caught} fuera.' +
-      (' Fuera: ' + '; '.join(f'{codes[n]} IA {a:.1f} / humano {h:.1f}' for n, a, h, e, f in zip(names, ai, hu, errs, flagged) if e and not f) + '.' if sum(errs) - caught else ''))
+      (' Fuera: ' + '; '.join(f'{codes[n]} IA {dec(a)[:-1]} / humano {dec(h)[:-1]}' for n, a, h, e, f in zip(names, ai, hu, errs, flagged) if e and not f) + '.' if sum(errs) - caught else ''))
     # Consistencia
     rep = [n for n, cs in by.items() if len([c for c in cs if c['estado'] == 'ok']) >= 3]
     if rep:
@@ -104,8 +104,10 @@ for k in ('AL', 'EDO'):
         for n in rep:
             g = [c['nota'] for c in by[n] if c['estado'] == 'ok'][:3]
             rngs.append(max(g) - min(g)); same += len({x >= 3.95 for x in g}) == 1
-        P(f'\n**Consistencia ({len(rep)} exámenes × 3 corridas):** la nota cambia en promedio {dec(mean(rngs))} entre corridas (máx. {dec(max(rngs))}); la decisión de aprobar es la misma en las 3 corridas en {same} de {len(rep)}.')
+        P(f'\n**Consistencia ({len(rep)} de {len(SEL["repetir"][k])} exámenes repetidos con 3 corridas válidas):** la nota cambia en promedio {dec(mean(rngs))} entre corridas (máx. {dec(max(rngs))}); la decisión de aprobar es la misma en las 3 corridas en {same} de {len(rep)}.')
     cs_ok = [c for cs in by.values() for c in cs if c['costo'] is not None]
+    allr = [c for cs in by.values() for c in cs]; bad = [c for c in allr if c['estado'] != 'ok' or c['nota'] is None]
+    P(f'\n**Fallas:** {len(bad)} de {len(allr)} corridas (contando repeticiones) terminaron en error' + (': ' + '; '.join(sorted({(c["error"] or "")[:70] for c in bad})) + '…' if bad else '') + '.')
     usd = lambda x, d: f'{x:.{d}f}'.replace('.', ',')
     P(f"\n**Costo y tiempo:** US$ {usd(mean([c['costo'] for c in cs_ok]), 4)} por corrección, {mean([c['segundos'] for c in cs_ok]):.0f} s en promedio; total de la sesión US$ {usd(sum(c['costo'] for c in cs_ok), 2)} ({len(cs_ok)} corridas).\n")
 text = '\n'.join(L) + '\n'
