@@ -1,0 +1,45 @@
+// 08-nov-2026: vuelve a corregir el piloto de Álgebra Lineal con la nota del
+// corrector tapada (tapar_nota.py), con la misma configuración que la sesión
+// «Piloto limpio AL 2026-20 Prueba 1» (misma pauta, preguntas y ruta).
+//
+// Crea en la base LOCAL una sesión de corrección rápida nueva, sube los PDF
+// tapados y corrige cada uno con gradeQuickFile (el pipeline de producción).
+// Llama a la API de Gemini (pagada): unos US$ 0,03 por examen en dos pasos.
+//
+//   PT_SOURCE_SESSION=<id de la sesión a copiar> PT_DIR=<carpeta con los PDF tapados> \
+//   PT_TITLE="Piloto tapado AL 2026-20 Prueba 1" \
+//   npx vitest run --config Model_studie/benchmark/vitest.config.ts piloto_tapado
+//
+// Después: node Model_studie/benchmark/piloto_2026-11/comparar.cjs AL=<sesión nueva>
+// y contam.cjs <sesión nueva>. Sin nombres ni RUT en este archivo.
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "vitest";
+import { prisma } from "@/lib/prisma";
+import { gradeQuickFile } from "@/lib/quickGradingServer";
+import { QUICK_FOLDER, saveUpload } from "@/lib/storage";
+
+test("piloto tapado", { timeout: 60 * 60 * 1000 }, async () => {
+    const src = process.env.PT_SOURCE_SESSION, dir = process.env.PT_DIR;
+    if (!src || !dir) throw new Error("Faltan PT_SOURCE_SESSION y PT_DIR");
+    if (!/localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL ?? "")) throw new Error("Solo contra la base local");
+    const s = await prisma.quickGradingSession.findUniqueOrThrow({ where: { id: src } });
+    const { id: _id, createdAt: _c, updatedAt: _u, criteria, ...rest } = s;
+    const session = await prisma.quickGradingSession.create({
+        data: { ...rest, criteria: criteria as object, title: process.env.PT_TITLE ?? `${s.title} (tapado)` },
+    });
+    console.log("sesión nueva:", session.id);
+    const files = readdirSync(dir).filter((f) => f.toLowerCase().endsWith(".pdf")).sort();
+    let cost = 0;
+    for (const [i, name] of files.entries()) {
+        const bytes = readFileSync(join(dir, name));
+        const fileUrl = await saveUpload(QUICK_FOLDER, name, bytes);
+        const file = await prisma.quickGradingFile.create({ data: { sessionId: session.id, name, fileUrl, sizeBytes: bytes.length } });
+        await gradeQuickFile(session.id, file.id, { retranscribe: true }, s.createdById!);
+        const run = await prisma.quickGradingRun.findFirst({ where: { fileId: file.id }, orderBy: { createdAt: "desc" } });
+        cost += run?.costUsd ?? 0;
+        console.log(`examen ${i}: ${run?.status} nota ${run?.grade ?? "—"} (${run?.transcriptionMode ?? "un paso"}, US$ ${(run?.costUsd ?? 0).toFixed(4)})`);
+    }
+    console.log(`listo: ${files.length} exámenes, US$ ${cost.toFixed(3)}, sesión ${session.id}`);
+    await prisma.$disconnect();
+});
