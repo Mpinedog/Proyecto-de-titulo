@@ -30,6 +30,7 @@ Los scripts más antiguos se escribieron contra el código de su fecha y pueden 
 | Orden del mensaje (1-nov) | `orden_mensaje.tmp.test.ts` | `orden_mensaje.py` |
 | Gemini 3.1 Pro y 3.6 Flash con identificador real (3-nov) | `bench_alto.tmp.test.ts` (como `bench.tmp.test.ts`, sin tomar lo ya corregido como corrida 1) | `analisis_modelo.py` |
 | Piloto con los datos nuevos (6-nov): armar PDF por alumno, borrar la tinta del corrector, comparar con la nota humana | `piloto_2026-11/` (ver su README; las correcciones se hicieron en la corrección rápida de la app) | `piloto_2026-11/comparar.cjs`, `contam.cjs` |
+| Asignatura nueva sin nota humana (9-nov, Antropología Médica, 20 exámenes): preparar la sesión de corrección rápida desde la terminal y corregir | `corrida_rapida.tmp.test.ts` (dos fases: pauta y luego corrección; retoma lo que falte) | — (por ahora sin referencia humana) |
 | Rango de aprobación dudosa (7-nov) | — (usa las corridas ya hechas) | `rango_dudoso.py` → `Memoria/Datos validacion 2026-11/RANGO_DUDOSO.md` |
 | Anexo de costos por modelo (7-nov) | — (precios de `src/lib/models.ts` y tokens medidos) | `anexo_costos.py` → `Memoria/Datos validacion 2026-11/ANEXO_COSTOS.md` y `anexo_costos.tex` |
 | Preparación e informes | `anonimizar.py`, `demo.mjs`, `flujo.mjs`, `volcar_bd.cjs` | `cruce.py`, `exportar.py`, `informe.py` |
