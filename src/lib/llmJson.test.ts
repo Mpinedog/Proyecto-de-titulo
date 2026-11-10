@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractJsonText, findJsonObject, parseLlmJson, repairInvalidEscapes } from "./llmJson";
+import { escapeControlCharsInStrings, extractJsonText, findJsonObject, parseLlmJson, repairInvalidEscapes } from "./llmJson";
 
 describe("parseLlmJson", () => {
     it("lee JSON plano y JSON dentro de un bloque de código", () => {
@@ -36,6 +36,24 @@ describe("parseLlmJson", () => {
         expect(parseLlmJson<{ puntaje_total: number }>(llama).puntaje_total).toBe(6.6);
         expect(findJsonObject("sin objeto")).toBeNull();
         expect(findJsonObject('{"a": 1} y después {"b": 2}')).toBe('{"a": 1}');
+    });
+
+    it("acepta saltos de línea sin escapar dentro de un texto y no toma un objeto interno", () => {
+        // Caso real (Gemini 3.6 Flash, 09-nov-2026, Antropología en dos pasos): el
+        // razonamiento en varios párrafos con saltos de línea reales. Antes, el objeto
+        // completo no se leía y findJsonObject devolvía el puntaje de una sola pregunta.
+        const raw = '```json\n{\n  "puntaje_total": 35.0,\n  "razonamiento": "Pregunta 1.a: obtiene 4.0.\n\nPregunta 1.b:\tbien.",\n  "puntajes_por_pregunta": [\n    { "nombre": "Pregunta 1.a", "puntaje": 4.0, "comentario": "Bien." }\n  ]\n}\n```';
+        expect(() => JSON.parse(extractJsonText(raw))).toThrow();
+        const parsed = parseLlmJson<{ puntaje_total: number; razonamiento: string; puntajes_por_pregunta: unknown[] }>(raw);
+        expect(parsed.puntaje_total).toBe(35);
+        expect(parsed.razonamiento).toBe("Pregunta 1.a: obtiene 4.0.\n\nPregunta 1.b:\tbien.");
+        expect(parsed.puntajes_por_pregunta).toHaveLength(1);
+    });
+
+    it("escapa caracteres de control solo dentro de los textos", () => {
+        expect(escapeControlCharsInStrings('{\n "a": "x\ny",\n "b": "\\"q\\"\t"\n}')).toBe('{\n "a": "x\\ny",\n "b": "\\"q\\"\\t"\n}');
+        // Junto con LaTeX de una sola barra.
+        expect(parseLlmJson<{ c: string }>('{"c": "usa $\\vec{v}$\ny sigue"}').c).toBe("usa $\\vec{v}$\ny sigue");
     });
 
     it("sigue fallando si el texto no es JSON", () => {

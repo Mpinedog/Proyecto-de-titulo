@@ -75,16 +75,53 @@ export function findJsonObject(text: string): string | null {
     return null;
 }
 
-function tryParse(jsonText: string): unknown {
-    try {
-        return JSON.parse(jsonText);
-    } catch {
-        try {
-            return JSON.parse(repairInvalidEscapes(jsonText));
-        } catch {
-            return undefined;
+/**
+ * 09-nov-2026: escapa los caracteres de control (salto de línea, tabulación…)
+ * que vienen sin escapar dentro de un texto JSON. Gemini a veces escribe el
+ * «razonamiento» en varios párrafos con saltos de línea reales; JSON.parse los
+ * rechaza y, antes de esto, findJsonObject terminaba tomando el primer objeto
+ * válido de adentro (el puntaje de una sola pregunta) y la corrección fallaba
+ * como «respuesta deforme». Fuera de los textos no cambia nada.
+ */
+export function escapeControlCharsInStrings(jsonText: string): string {
+    let out = "";
+    let inString = false;
+    for (let i = 0; i < jsonText.length; i++) {
+        const ch = jsonText[i];
+        if (!inString) {
+            if (ch === '"') inString = true;
+            out += ch;
+            continue;
+        }
+        if (ch === "\\") {
+            out += ch + (jsonText[i + 1] ?? "");
+            i++;
+        } else if (ch === '"') {
+            inString = false;
+            out += ch;
+        } else if (ch < " ") {
+            out += ch === "\n" ? "\\n" : ch === "\r" ? "\\r" : ch === "\t" ? "\\t" : `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`;
+        } else {
+            out += ch;
         }
     }
+    return out;
+}
+
+function tryParse(jsonText: string): unknown {
+    for (const candidate of [
+        jsonText,
+        repairInvalidEscapes(jsonText),
+        escapeControlCharsInStrings(jsonText),
+        escapeControlCharsInStrings(repairInvalidEscapes(jsonText)),
+    ]) {
+        try {
+            return JSON.parse(candidate);
+        } catch {
+            // probar la siguiente reparación
+        }
+    }
+    return undefined;
 }
 
 /**
