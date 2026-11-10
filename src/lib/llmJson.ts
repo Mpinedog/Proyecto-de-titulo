@@ -108,12 +108,61 @@ export function escapeControlCharsInStrings(jsonText: string): string {
     return out;
 }
 
+/**
+ * 09-nov-2026: escapa las comillas dobles que el modelo dejó sin escapar dentro
+ * de un texto (`"menciona la "corporeidad" en..."`). Dentro de un texto, una
+ * comilla solo cierra el texto si lo que sigue (saltando espacios) es `,`, `}`,
+ * `]`, `:` o el final; si no, se toma como comilla interna y se escapa. Si lo
+ * que sigue es un salto de línea y otra comilla, cierra el texto y falta la coma
+ * entre dos campos (otro error real de Gemini): se agrega. Es una heurística: se
+ * usa solo cuando las otras reparaciones no bastan, y antes de escapar los
+ * saltos de línea, porque los necesita para decidir.
+ */
+export function escapeStrayQuotes(jsonText: string): string {
+    let out = "";
+    let inString = false;
+    for (let i = 0; i < jsonText.length; i++) {
+        const ch = jsonText[i];
+        if (!inString) {
+            if (ch === '"') inString = true;
+            out += ch;
+            continue;
+        }
+        if (ch === "\\") {
+            out += ch + (jsonText[i + 1] ?? "");
+            i++;
+        } else if (ch === '"') {
+            const rest = jsonText.slice(i + 1);
+            const m = rest.match(/^(\s*)([\s\S])/);
+            const gap = m?.[1] ?? "", next = m?.[2];
+            // Tras «,» o «:» tiene que venir algo que empiece un valor o un campo
+            // JSON; «"acto impropio", pero…» es una comilla interna.
+            const afterSep = rest.slice(gap.length + 1).match(/^\s*([\s\S])/)?.[1];
+            const startsValue = afterSep !== undefined && /["{[\-0-9tfn]/.test(afterSep);
+            if (next === undefined || "}]".includes(next) || ((next === "," || next === ":") && startsValue)) {
+                inString = false;
+                out += ch;
+            } else if (next === '"' && gap.includes("\n")) {
+                inString = false;
+                out += ch + ",";
+            } else {
+                out += '\\"';
+            }
+        } else {
+            out += ch;
+        }
+    }
+    return out;
+}
+
 function tryParse(jsonText: string): unknown {
+    const fixed = escapeControlCharsInStrings(repairInvalidEscapes(jsonText));
     for (const candidate of [
         jsonText,
         repairInvalidEscapes(jsonText),
         escapeControlCharsInStrings(jsonText),
-        escapeControlCharsInStrings(repairInvalidEscapes(jsonText)),
+        fixed,
+        escapeControlCharsInStrings(escapeStrayQuotes(repairInvalidEscapes(jsonText))),
     ]) {
         try {
             return JSON.parse(candidate);

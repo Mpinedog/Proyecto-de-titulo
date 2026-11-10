@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { escapeControlCharsInStrings, extractJsonText, findJsonObject, parseLlmJson, repairInvalidEscapes } from "./llmJson";
+import { escapeControlCharsInStrings, escapeStrayQuotes, extractJsonText, findJsonObject, parseLlmJson, repairInvalidEscapes } from "./llmJson";
 
 describe("parseLlmJson", () => {
     it("lee JSON plano y JSON dentro de un bloque de código", () => {
@@ -54,6 +54,29 @@ describe("parseLlmJson", () => {
         expect(escapeControlCharsInStrings('{\n "a": "x\ny",\n "b": "\\"q\\"\t"\n}')).toBe('{\n "a": "x\\ny",\n "b": "\\"q\\"\\t"\n}');
         // Junto con LaTeX de una sola barra.
         expect(parseLlmJson<{ c: string }>('{"c": "usa $\\vec{v}$\ny sigue"}').c).toBe("usa $\\vec{v}$\ny sigue");
+    });
+
+    it("acepta comillas dobles sin escapar dentro de un texto", () => {
+        // Caso real (Gemini 3.6 Flash, 09-nov-2026): «la "corporeidad"» dentro del razonamiento.
+        const raw = '```json\n{\n  "puntaje_total": 41.5,\n  "razonamiento": "Menciona la interioridad y la "corporeidad" del cuerpo.",\n  "puntajes_por_pregunta": [{ "nombre": "P1", "puntaje": 4, "comentario": "Usa "máquina" bien." }]\n}\n```';
+        expect(() => JSON.parse(extractJsonText(raw))).toThrow();
+        const parsed = parseLlmJson<{ razonamiento: string; puntajes_por_pregunta: Array<{ comentario: string }> }>(raw);
+        expect(parsed.razonamiento).toBe('Menciona la interioridad y la "corporeidad" del cuerpo.');
+        expect(parsed.puntajes_por_pregunta[0].comentario).toBe('Usa "máquina" bien.');
+        // No cambia un JSON que ya es válido.
+        const ok = '{"a": "x \\"y\\"", "b": ["c", "d"], "e": {"f": "g"}}';
+        expect(escapeStrayQuotes(ok)).toBe(ok);
+    });
+
+    it("agrega la coma que falta entre dos campos en líneas distintas", () => {
+        // Caso real (Gemini 3.6 Flash, 09-nov-2026), junto con comillas internas y saltos de línea.
+        const raw = '{\n "razonamiento": "Usa la "unidad" de Spaemann.\n\nBien."\n "retroalimentacion_general": "Excelente.",\n "puntajes_por_pregunta": []\n}';
+        const parsed = parseLlmJson<{ razonamiento: string; retroalimentacion_general: string }>(raw);
+        expect(parsed.razonamiento).toBe('Usa la "unidad" de Spaemann.\n\nBien.');
+        expect(parsed.retroalimentacion_general).toBe("Excelente.");
+        // Una comilla interna seguida de coma y de texto («"acto impropio", pero…»).
+        const raw2 = '{"r": "habla de \\"torpeza\\" o \\"acto impropio", pero entiende lo íntimo.", "n": 1}';
+        expect(parseLlmJson<{ r: string; n: number }>(raw2)).toEqual({ r: 'habla de "torpeza" o "acto impropio", pero entiende lo íntimo.', n: 1 });
     });
 
     it("sigue fallando si el texto no es JSON", () => {
