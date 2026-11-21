@@ -75,16 +75,102 @@ export function findJsonObject(text: string): string | null {
     return null;
 }
 
-function tryParse(jsonText: string): unknown {
-    try {
-        return JSON.parse(jsonText);
-    } catch {
-        try {
-            return JSON.parse(repairInvalidEscapes(jsonText));
-        } catch {
-            return undefined;
+/**
+ * 09-nov-2026: escapa los caracteres de control (salto de línea, tabulación…)
+ * que vienen sin escapar dentro de un texto JSON. Gemini a veces escribe el
+ * «razonamiento» en varios párrafos con saltos de línea reales; JSON.parse los
+ * rechaza y, antes de esto, findJsonObject terminaba tomando el primer objeto
+ * válido de adentro (el puntaje de una sola pregunta) y la corrección fallaba
+ * como «respuesta deforme». Fuera de los textos no cambia nada.
+ */
+export function escapeControlCharsInStrings(jsonText: string): string {
+    let out = "";
+    let inString = false;
+    for (let i = 0; i < jsonText.length; i++) {
+        const ch = jsonText[i];
+        if (!inString) {
+            if (ch === '"') inString = true;
+            out += ch;
+            continue;
+        }
+        if (ch === "\\") {
+            out += ch + (jsonText[i + 1] ?? "");
+            i++;
+        } else if (ch === '"') {
+            inString = false;
+            out += ch;
+        } else if (ch < " ") {
+            out += ch === "\n" ? "\\n" : ch === "\r" ? "\\r" : ch === "\t" ? "\\t" : `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`;
+        } else {
+            out += ch;
         }
     }
+    return out;
+}
+
+/**
+ * 09-nov-2026: escapa las comillas dobles que el modelo dejó sin escapar dentro
+ * de un texto (`"menciona la "corporeidad" en..."`). Dentro de un texto, una
+ * comilla solo cierra el texto si lo que sigue (saltando espacios) es `,`, `}`,
+ * `]`, `:` o el final; si no, se toma como comilla interna y se escapa. Si lo
+ * que sigue es un salto de línea y otra comilla, cierra el texto y falta la coma
+ * entre dos campos (otro error real de Gemini): se agrega. Es una heurística: se
+ * usa solo cuando las otras reparaciones no bastan, y antes de escapar los
+ * saltos de línea, porque los necesita para decidir.
+ */
+export function escapeStrayQuotes(jsonText: string): string {
+    let out = "";
+    let inString = false;
+    for (let i = 0; i < jsonText.length; i++) {
+        const ch = jsonText[i];
+        if (!inString) {
+            if (ch === '"') inString = true;
+            out += ch;
+            continue;
+        }
+        if (ch === "\\") {
+            out += ch + (jsonText[i + 1] ?? "");
+            i++;
+        } else if (ch === '"') {
+            const rest = jsonText.slice(i + 1);
+            const m = rest.match(/^(\s*)([\s\S])/);
+            const gap = m?.[1] ?? "", next = m?.[2];
+            // Tras «,» o «:» tiene que venir algo que empiece un valor o un campo
+            // JSON; «"acto impropio", pero…» es una comilla interna.
+            const afterSep = rest.slice(gap.length + 1).match(/^\s*([\s\S])/)?.[1];
+            const startsValue = afterSep !== undefined && /["{[\-0-9tfn]/.test(afterSep);
+            if (next === undefined || "}]".includes(next) || ((next === "," || next === ":") && startsValue)) {
+                inString = false;
+                out += ch;
+            } else if (next === '"' && gap.includes("\n")) {
+                inString = false;
+                out += ch + ",";
+            } else {
+                out += '\\"';
+            }
+        } else {
+            out += ch;
+        }
+    }
+    return out;
+}
+
+function tryParse(jsonText: string): unknown {
+    const fixed = escapeControlCharsInStrings(repairInvalidEscapes(jsonText));
+    for (const candidate of [
+        jsonText,
+        repairInvalidEscapes(jsonText),
+        escapeControlCharsInStrings(jsonText),
+        fixed,
+        escapeControlCharsInStrings(escapeStrayQuotes(repairInvalidEscapes(jsonText))),
+    ]) {
+        try {
+            return JSON.parse(candidate);
+        } catch {
+            // probar la siguiente reparación
+        }
+    }
+    return undefined;
 }
 
 /**

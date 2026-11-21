@@ -11,6 +11,7 @@ const GEMINI_504 = apiError(504, '{"error":{"code":504,"message":"Deadline expir
 const GEMINI_429_MIN = apiError(429, '{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details.","status":"RESOURCE_EXHAUSTED","details":[{"quotaId":"GenerateRequestsPerMinutePerProjectPerModel"},{"retryDelay":"12s"}]}}');
 const GEMINI_429_DIA = apiError(429, '{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details.","status":"RESOURCE_EXHAUSTED","details":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"},{"retryDelay":"40s"}]}}');
 const ANTHROPIC_SALDO = apiError(400, '400 {"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}');
+const GEMINI_TOPE = apiError(403, '{"error":{"code":403,"message":"Spend cap breached for project: projects/123 for service: generativelanguage.googleapis.com.","status":"PERMISSION_DENIED"}}');
 const ANTHROPIC_529 = apiError(529, '529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}');
 
 describe("classifyProviderError", () => {
@@ -25,6 +26,7 @@ describe("classifyProviderError", () => {
     it("no reintenta la cuota diaria, la falta de saldo ni una solicitud inválida", () => {
         expect(classifyProviderError(GEMINI_429_DIA)).toMatchObject({ kind: "cuota_diaria", retryable: false });
         expect(classifyProviderError(ANTHROPIC_SALDO)).toMatchObject({ kind: "saldo", retryable: false });
+        expect(classifyProviderError(GEMINI_TOPE)).toMatchObject({ kind: "tope_gasto", retryable: false });
         expect(classifyProviderError(apiError(400, "400 Invalid argument: temperature"))).toMatchObject({ kind: "otro", retryable: false });
         expect(classifyProviderError(apiError(401, "401 invalid x-api-key"))).toMatchObject({ kind: "clave", retryable: false });
     });

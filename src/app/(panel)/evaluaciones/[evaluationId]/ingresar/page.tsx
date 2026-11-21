@@ -122,7 +122,7 @@ function matchStudent(filename: string, students: Student[]): { student: Student
 
     const base = filename.replace(/\.[^.]+$/, "");
 
-    // 1. RUT match — strip dots so "22.544.731-4" and "22544731-4" both work
+    // 1. RUT match — strip dots so "12.345.678-5" and "12345678-5" both work
     const rutBase = base.replace(/\./g, "");
     const rutMatch = rutBase.match(/\b(\d{7,8})-?([\dkK])\b/);
     if (rutMatch) {

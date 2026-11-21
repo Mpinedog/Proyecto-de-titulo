@@ -10,13 +10,14 @@
 // reintentos para no multiplicarlos):
 // - se reintenta: saturación (500, 502, 503, 529), plazo vencido (504,
 //   DEADLINE_EXCEEDED), errores de red y el límite por minuto (429);
-// - no se reintenta: falta de saldo, cuota diaria, clave rechazada ni errores
+// - no se reintenta: falta de saldo, tope de gasto, cuota diaria, clave rechazada ni errores
 //   de la solicitud (400): volver a pedir no cambia el resultado.
 // Espera exponencial con variación aleatoria (2 s, 4 s...) y un presupuesto de
 // tiempo total, para no pasarse del tope de la función en Vercel (300 s).
 
 export type ProviderErrorKind =
     | "saldo"
+    | "tope_gasto"
     | "cuota_diaria"
     | "limite"
     | "clave"
@@ -34,6 +35,7 @@ export interface ProviderErrorInfo {
 
 const RETRYABLE: Record<ProviderErrorKind, boolean> = {
     saldo: false,
+    tope_gasto: false,
     cuota_diaria: false,
     limite: true,
     clave: false,
@@ -84,6 +86,9 @@ export function classifyProviderError(e: unknown): ProviderErrorInfo {
     // Sin saldo. No se usa "billing" a secas: el 429 por minuto de Gemini
     // también dice "check your plan and billing details".
     if (/credit balance|no credits|insufficient_quota/i.test(message)) return info("saldo");
+    // Tope de gasto del proyecto de Google (403 PERMISSION_DENIED "Spend cap
+    // breached"): sin esto se confundía con una clave rechazada (08-nov-2026).
+    if (/spend(ing)? cap/i.test(message)) return info("tope_gasto");
     if (status === 429 || /RESOURCE_EXHAUSTED|rate.?limit|quota/i.test(message)) {
         // La cuota diaria se recupera recién al día siguiente.
         if (/per.?day|PerDay|daily/i.test(message)) return info("cuota_diaria");
@@ -102,6 +107,7 @@ export function classifyProviderError(e: unknown): ProviderErrorInfo {
 export function describeProviderErrorKind(kind: ProviderErrorKind): string | null {
     switch (kind) {
         case "saldo": return "la cuenta del proveedor no tiene saldo";
+        case "tope_gasto": return "la cuenta del proveedor llegó a su tope de gasto";
         case "cuota_diaria": return "se alcanzó la cuota diaria del proveedor";
         case "limite": return "se alcanzó el límite de uso del proveedor";
         case "clave": return "la clave de API fue rechazada";

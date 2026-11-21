@@ -194,6 +194,25 @@ export const MODELS: ModelInfo[] = [
     // Gemini 3: razonan siempre (por defecto nivel "high"); no se puede apagar,
     // lo mínimo que se usa es "low". Google recomienda no cambiar la
     // temperatura (1.0) en Gemini 3. Precios con prompts de hasta 200k tokens.
+    // 21-nov-2026: Gemini 4 Hydrogen (lanzado el 12-nov-2026), el sucesor de la
+    // línea Flash. Precio único en toda la ventana de 1M tokens; la caché es
+    // implícita (lectura a $0,075). Razona por defecto en nivel "high" (también
+    // acepta "xhigh", que la app todavía no pide: se mapea a "high"). Id
+    // verificado con la API el 21-nov-2026 (responde modelVersion gemini-4-hydrogen).
+    {
+        id: "gemini-4-hydrogen",
+        label: "Gemini 4 Hydrogen",
+        provider: "google",
+        generation: "actual",
+        pricing: { input: 1.5, output: 7.5, cacheWrite: 1.5, cacheRead: 0.075 },
+        pricingNote: "Precio único en toda la ventana de 1M tokens; la salida incluye el razonamiento (nivel alto por defecto).",
+        supportsTemperature: false,
+        thinkingStyle: "level",
+        thinksByDefault: true,
+        canDisableThinking: false,
+        thinkingHiddenByDefault: true,
+        efforts: ["low", "medium", "high"],
+    },
     {
         id: "gemini-3.1-pro-preview",
         label: "Gemini 3.1 Pro (preview)",
@@ -245,6 +264,8 @@ export const MODELS: ModelInfo[] = [
         provider: "google",
         generation: "actual",
         pricing: { input: 0.75, output: 3.75, cacheWrite: 0.75, cacheRead: 0.075 },
+        // 08-nov-2026: confirmado en la página de precios de Google (aistudio.google.com/docs/pricing).
+        pricingNote: "Precio vigente hasta el 31-dic-2026; desde el 1-ene-2027, $1,50 / $7,50.",
         minimalThinking: true,
         supportsTemperature: false,
         thinkingStyle: "level",
@@ -262,7 +283,7 @@ export const MODELS: ModelInfo[] = [
         provider: "google",
         generation: "actual",
         pricing: { input: 0.75, output: 3.75, cacheWrite: 0.75, cacheRead: 0.075 },
-        pricingNote: "Google lo atiende con Gemini 3.6 Flash; se usa ese precio.",
+        pricingNote: "Google lo atiende con Gemini 3.6 Flash; se usa ese precio (vigente hasta el 31-dic-2026; desde el 1-ene-2027, $1,50 / $7,50).",
         minimalThinking: true,
         supportsTemperature: false,
         thinkingStyle: "level",
