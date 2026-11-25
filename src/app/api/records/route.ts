@@ -14,7 +14,7 @@ export async function GET(request: NextRequest) {
             // 26-sep-2026: solo entregas de los cursos del profesor.
             where: { ...(assessmentId ? { assessmentId } : {}), assessment: { course: ownCoursesWhere(auth.session) } },
             include: {
-                student: { select: { id: true, name: true, email: true } },
+                student: { select: { id: true, name: true, email: true, rut: true } },
                 grading: {
                     include: {
                         gradingDetails: {

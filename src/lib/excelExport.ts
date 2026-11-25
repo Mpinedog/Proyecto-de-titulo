@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { isPlaceholderEmail } from "./studentIdentity";
 
 type GradeEntry = { grade: number | null; status: string } | null;
 
@@ -8,24 +9,32 @@ export function exportEvaluationExcel(params: {
     passingPct: number;
     criteria: Array<{ id: string; name: string; maxScore: number }>;
     submissions: Array<{
-        student: { name: string };
+        student: { name: string; rut?: string | null; email?: string | null };
         grading: {
             aiTotalScore: number | string;
             aiGrade: number | string | null;
             finalTotalScore: number | string | null;
             finalGrade: number | string | null;
+            // 25-nov-2026: la retroalimentación va en el Excel (la del profesor si la editó).
+            aiGeneralFeedback?: string | null;
+            finalGeneralFeedback?: string | null;
             status: string;
             gradingDetails: Array<{
                 rubricCriteriaId: string;
                 aiScore: number | string;
+                aiFeedback?: string | null;
                 finalScore: number | string | null;
             }>;
         } | null;
     }>;
 }) {
-    const { assessmentTitle, maxTotalScore, passingPct, criteria, submissions } = params;
+    const { assessmentTitle, maxTotalScore, passingPct, criteria } = params;
+    // 25-nov-2026: filas en orden alfabético por alumno, para pasarlas a la planilla del curso.
+    const submissions = [...params.submissions].sort((a, b) => a.student.name.localeCompare(b.student.name, "es"));
     const n = (v: number | string | null | undefined) => (v == null ? 0 : Number(v));
     const fmt = (v: number) => Math.round(v * 10) / 10;
+    const generalFeedback = (g: NonNullable<(typeof submissions)[number]["grading"]>) =>
+        (g.finalGeneralFeedback?.trim() || g.aiGeneralFeedback?.trim() || "");
 
     // 27-sep-2026: una corrección en PENDING (se reemplazó el archivo y falta
     // volver a corregir) no tiene nota — ver src/lib/gradingReset.ts.
@@ -34,10 +43,12 @@ export function exportEvaluationExcel(params: {
     // ── Sheet 1: Notas detalladas ──────────────────────────────────────────────
     const headers = [
         "Estudiante",
+        "RUT",
         ...criteria.map((c) => `${c.name} (/${c.maxScore})`),
         `Total (/${maxTotalScore})`,
         "Nota",
         "Estado",
+        "Retroalimentación general",
     ];
 
     const STATUS_LABELS: Record<string, string> = {
@@ -56,7 +67,7 @@ export function exportEvaluationExcel(params: {
         const total = g ? fmt(n(g.finalTotalScore ?? g.aiTotalScore)) : "";
         const grade = g ? fmt(n(g.finalGrade ?? g.aiGrade)) : "";
         const status = s.grading ? (STATUS_LABELS[s.grading.status] ?? s.grading.status) : "Sin calificar";
-        return [s.student.name, ...criteriaScores, total, grade, status];
+        return [s.student.name, s.student.rut ?? "", ...criteriaScores, total, grade, status, g ? generalFeedback(g) : ""];
     });
 
     // Stats rows
@@ -76,15 +87,15 @@ export function exportEvaluationExcel(params: {
         const grades = gradedSubs.map((s) => n(s.grading!.finalGrade ?? s.grading!.aiGrade));
         const avg = (arr: number[]) => fmt(arr.reduce((a, b) => a + b, 0) / arr.length);
 
-        statsRows.push(["Promedio", ...criteriaAvgs, avg(totals), avg(grades), ""]);
-        statsRows.push(["Máximo", ...criteria.map((c) => {
+        statsRows.push(["Promedio", "", ...criteriaAvgs, avg(totals), avg(grades), ""]);
+        statsRows.push(["Máximo", "", ...criteria.map((c) => {
             const scores = gradedSubs.map((s) => {
                 const d = s.grading?.gradingDetails.find((x) => x.rubricCriteriaId === c.id);
                 return d != null ? n(d.finalScore ?? d.aiScore) : null;
             }).filter((x): x is number => x !== null);
             return scores.length > 0 ? Math.max(...scores) : "";
         }), fmt(Math.max(...totals)), fmt(Math.max(...grades)), ""]);
-        statsRows.push(["Mínimo", ...criteria.map((c) => {
+        statsRows.push(["Mínimo", "", ...criteria.map((c) => {
             const scores = gradedSubs.map((s) => {
                 const d = s.grading?.gradingDetails.find((x) => x.rubricCriteriaId === c.id);
                 return d != null ? n(d.finalScore ?? d.aiScore) : null;
@@ -104,14 +115,53 @@ export function exportEvaluationExcel(params: {
     // Column widths
     ws["!cols"] = [
         { wch: 28 },
+        { wch: 12 },
         ...criteria.map(() => ({ wch: 16 })),
         { wch: 14 },
         { wch: 10 },
         { wch: 16 },
+        { wch: 80 },
+    ];
+
+    // ── Sheet 2: Retroalimentación (25-nov-2026) ───────────────────────────────
+    // Una fila por alumno: la retroalimentación general y el comentario de cada
+    // pregunta, junto a su puntaje, para devolverla a los alumnos.
+    const fbHeaders = [
+        "Estudiante",
+        "RUT",
+        "Correo",
+        "Nota",
+        "Retroalimentación general",
+        ...criteria.flatMap((c) => [`${c.name} (/${c.maxScore})`, `${c.name} — comentario`]),
+    ];
+    const fbRows = submissions.map((s) => {
+        const g = s.grading && s.grading.status !== "PENDING" ? s.grading : null;
+        const perQuestion = criteria.flatMap((c) => {
+            const d = g?.gradingDetails.find((x) => x.rubricCriteriaId === c.id);
+            return d != null ? [fmt(n(d.finalScore ?? d.aiScore)), d.aiFeedback?.trim() ?? ""] : ["", ""];
+        });
+        return [
+            s.student.name,
+            s.student.rut ?? "",
+            s.student.email && !isPlaceholderEmail(s.student.email) ? s.student.email : "",
+            g ? fmt(n(g.finalGrade ?? g.aiGrade)) : "",
+            g ? generalFeedback(g) : "",
+            ...perQuestion,
+        ];
+    });
+    const wsFb = XLSX.utils.aoa_to_sheet([fbHeaders, ...fbRows]);
+    wsFb["!cols"] = [
+        { wch: 28 },
+        { wch: 12 },
+        { wch: 30 },
+        { wch: 8 },
+        { wch: 80 },
+        ...criteria.flatMap(() => [{ wch: 10 }, { wch: 60 }]),
     ];
 
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Notas");
+    XLSX.utils.book_append_sheet(wb, wsFb, "Retroalimentación");
     XLSX.writeFile(wb, `${assessmentTitle} - Notas.xlsx`);
 }
 
