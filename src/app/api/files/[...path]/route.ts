@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
+import { courseAccess } from "@/lib/authz";
 import { UPLOADS_URL_PREFIX, assessmentIdFromFolder, contentTypeFor, parseUploadUrl, readUpload } from "@/lib/storage";
 
 // 26-sep-2026: única puerta de entrada a las pruebas y pautas subidas (ver
 // src/lib/storage.ts). next.config.ts reescribe /uploads/* hacia acá.
-// - Profesor: solo archivos de evaluaciones de sus cursos. ADMIN: todos.
+// - Profesor: solo archivos de evaluaciones de sus cursos (o con acceso). ADMIN: todos.
 // - Alumno: solo el archivo de su propia entrega.
 
 export async function GET(
@@ -31,11 +32,12 @@ export async function GET(
         const assessment = assessmentId
             ? await prisma.assessment.findUnique({
                   where: { id: assessmentId },
-                  select: { course: { select: { professorId: true } } },
+                  select: { course: { select: { professorId: true, collaborators: { select: { userId: true } } } } },
               })
             : null;
         if (!assessment) return NextResponse.json({ error: "Archivo no encontrado" }, { status: 404 });
-        if (assessment.course.professorId !== session.id) {
+        const { professorId, collaborators } = assessment.course;
+        if (!courseAccess(session, { professorId, collaboratorIds: collaborators.map((c) => c.userId) })) {
             return NextResponse.json({ error: "No autorizado" }, { status: 403 });
         }
     }

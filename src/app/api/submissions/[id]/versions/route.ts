@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
+import { courseAccess } from "@/lib/authz";
 
 export async function GET(
     _req: NextRequest,
@@ -15,7 +16,7 @@ export async function GET(
         where: { id },
         select: {
             id: true,
-            assessment: { select: { course: { select: { professorId: true } } } },
+            assessment: { select: { course: { select: { professorId: true, collaborators: { select: { userId: true } } } } } },
             grading: {
                 select: {
                     id: true,
@@ -73,8 +74,8 @@ export async function GET(
         return NextResponse.json({ error: "Entrega no encontrada" }, { status: 404 });
     }
 
-    const professorId = submission.assessment.course.professorId;
-    if (session.role !== "ADMIN" && session.id !== professorId) {
+    const { professorId, collaborators } = submission.assessment.course;
+    if (!courseAccess(session, { professorId, collaboratorIds: collaborators.map((c) => c.userId) })) {
         return NextResponse.json({ error: "No autorizado" }, { status: 403 });
     }
 

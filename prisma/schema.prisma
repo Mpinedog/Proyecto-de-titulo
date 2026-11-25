@@ -47,6 +47,7 @@ model User {
   correctionLimit        Int?  @map("correction_limit")
   maxTokensPerCorrection Int?  @map("max_tokens_per_correction")
   courses         Course[]     @relation("ProfessorCourses")
+  collaborations  CourseCollaborator[] @relation("CourseCollaborations")
   enrollments     Enrollment[]
   submissions     Submission[]
   auditedGradings Grading[]    @relation("AuditedGradings")
@@ -66,8 +67,26 @@ model Course {
   professor   User             @relation("ProfessorCourses", fields: [professorId], references: [id])
   enrollments Enrollment[]
   assessments Assessment[]
+  collaborators CourseCollaborator[]
 
   @@map("courses")
+}
+
+// 25-nov-2026: profesores con acceso a un curso además de su profesor a cargo
+// (Course.professorId). Operan el curso igual que él (matricular, evaluaciones,
+// corregir, revisar), pero no lo borran ni cambian quién tiene acceso. Lo dan
+// el ADMIN o el profesor a cargo (ver src/lib/authz.ts).
+model CourseCollaborator {
+  id        String   @id @default(uuid())
+  courseId  String   @map("course_id")
+  userId    String   @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  user      User     @relation("CourseCollaborations", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, userId])
+  @@index([userId])
+  @@map("course_collaborators")
 }
 
 model Enrollment {
