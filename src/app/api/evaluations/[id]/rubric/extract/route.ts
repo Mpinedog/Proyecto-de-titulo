@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
+import { courseAccess } from "@/lib/authz";
 import { loadStudentInput } from "@/lib/studentImage";
 import { extractRubricStructureFromPauta } from "@/lib/pautaStructure";
 import { parseUploadUrl, pautaFolder, saveUpload, uploadExists } from "@/lib/storage";
@@ -56,12 +57,14 @@ export async function POST(
 
         const assessment = await prisma.assessment.findUnique({
             where: { id },
-            include: { course: { select: { professorId: true, name: true } } },
+            include: { course: { select: { professorId: true, name: true, collaborators: { select: { userId: true } } } } },
         });
         if (!assessment) {
             return NextResponse.json({ success: false, error: "Evaluación no encontrada" }, { status: 404 });
         }
-        if (session.role !== "ADMIN" && session.id !== assessment.course.professorId) {
+        // 25-nov-2026: también los profesores con acceso al curso.
+        const { professorId, collaborators } = assessment.course;
+        if (!courseAccess(session, { professorId, collaboratorIds: collaborators.map((c) => c.userId) })) {
             return NextResponse.json({ success: false, error: "No autorizado" }, { status: 403 });
         }
 

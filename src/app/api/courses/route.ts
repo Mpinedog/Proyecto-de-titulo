@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { requireStaff, ownCoursesWhere, isAdmin } from "@/lib/authz";
+import { requireStaff, ownCoursesWhere, isAdmin, courseAccess } from "@/lib/authz";
+import { findStaffUser } from "@/lib/courseStaff";
 
 export async function GET() {
     const auth = await requireStaff();
@@ -12,6 +13,7 @@ export async function GET() {
             where: ownCoursesWhere(auth.session),
             include: {
                 professor: { select: { id: true, name: true } },
+                collaborators: { select: { userId: true } },
                 _count: {
                     select: {
                         assessments: true,
@@ -21,7 +23,16 @@ export async function GET() {
             },
             orderBy: { name: "asc" },
         });
-        return NextResponse.json({ success: true, courses });
+        // 25-nov-2026: access dice si la sesión está a cargo del curso o tiene acceso.
+        const session = auth.session;
+        return NextResponse.json({
+            success: true,
+            courses: courses.map(({ collaborators, ...c }) => ({
+                ...c,
+                collaboratorCount: collaborators.length,
+                access: courseAccess(session, { professorId: c.professorId, collaboratorIds: collaborators.map((x) => x.userId) }),
+            })),
+        });
     } catch {
         return NextResponse.json({ success: false, error: "Error al listar cursos" }, { status: 500 });
     }
@@ -51,6 +62,11 @@ export async function POST(request: NextRequest) {
         // 26-sep-2026: solo el ADMIN puede crear un curso a nombre de otro.
         if (professorId !== session.id && !isAdmin(session)) {
             return NextResponse.json({ success: false, error: "No autorizado" }, { status: 403 });
+        }
+        // 25-nov-2026: el profesor a cargo tiene que ser una cuenta de profesor o ADMIN.
+        if (professorId !== session.id) {
+            const target = await findStaffUser({ userId: professorId });
+            if ("error" in target) return NextResponse.json({ success: false, error: target.error }, { status: 400 });
         }
 
         const course = await prisma.course.create({

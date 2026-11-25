@@ -10,6 +10,11 @@ type Course = {
     code?: string | null;
     semester?: string | null;
     createdAt: string;
+    // 25-nov-2026: profesor a cargo y qué acceso tiene la sesión (ver /api/courses).
+    professorId: string;
+    professor?: { id: string; name: string };
+    access?: "admin" | "owner" | "collaborator" | null;
+    collaboratorCount?: number;
     // Ojo: son los nombres que devuelve /api/courses (modelos Assessment y
     // Enrollment), no "evaluations"/"records".
     _count: {
@@ -18,9 +23,16 @@ type Course = {
     };
 };
 
+type StaffOption = { id: string; name: string; email: string; role: string };
+
 export default function CursosPage() {
     const [courses, setCourses] = useState<Course[]>([]);
     const [loading, setLoading] = useState(true);
+
+    // 25-nov-2026: el ADMIN elige el profesor a cargo al crear un curso.
+    const [me, setMe] = useState<{ id: string; role: string } | null>(null);
+    const [staffOptions, setStaffOptions] = useState<StaffOption[]>([]);
+    const [ownerId, setOwnerId] = useState("");
 
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingCourse, setEditingCourse] = useState<Course | null>(null);
@@ -43,9 +55,22 @@ export default function CursosPage() {
     // motivo que en admin/usuarios/page.tsx).
     useEffect(() => { void Promise.resolve().then(loadCourses); }, []);
 
+    useEffect(() => {
+        void (async () => {
+            const acc = await fetch("/api/account").then((r) => r.json()).catch(() => null) as { user?: { id: string; role: string } } | null;
+            if (!acc?.user) return;
+            setMe(acc.user);
+            if (acc.user.role === "ADMIN") {
+                const u = await fetch("/api/admin/users").then((r) => r.json()).catch(() => null) as { users?: StaffOption[] } | null;
+                setStaffOptions((u?.users ?? []).filter((x) => x.role === "PROFESSOR" || x.role === "ADMIN"));
+            }
+        })();
+    }, []);
+
     function openCreate() {
         setEditingCourse(null);
         setCourseName("");
+        setOwnerId(me?.id ?? "");
         setIsModalOpen(true);
     }
 
@@ -75,7 +100,7 @@ export default function CursosPage() {
         const res = await fetch(url, {
             method,
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name }),
+            body: JSON.stringify(!editingCourse && ownerId && ownerId !== me?.id ? { name, professorId: ownerId } : { name }),
         });
 
         const data = await res.json();
@@ -168,6 +193,13 @@ export default function CursosPage() {
                                             {course.code ?? "—"}
                                             {course.semester ? ` · ${course.semester}` : ""}
                                         </p>
+                                        {(me?.role === "ADMIN" || course.access === "collaborator") && course.professor && (
+                                            <p className="small text-secondary mb-2 text-truncate">
+                                                Prof. {course.professor.name}
+                                                {course.access === "collaborator" && <span className="badge text-bg-light ms-2">Con acceso</span>}
+                                                {me?.role === "ADMIN" && (course.collaboratorCount ?? 0) > 0 && <> · +{course.collaboratorCount} con acceso</>}
+                                            </p>
+                                        )}
                                         <div className="d-flex gap-3 text-secondary small">
                                             <span className="d-inline-flex align-items-center gap-1">
                                                 <FileText size={13} />
@@ -192,6 +224,7 @@ export default function CursosPage() {
                                         >
                                             <Pencil size={14} />
                                         </button>
+                                        {course.access !== "collaborator" && (
                                         <button
                                             type="button"
                                             className="btn btn-sm btn-outline-danger"
@@ -210,6 +243,7 @@ export default function CursosPage() {
                                                 <Trash2 size={14} />
                                             )}
                                         </button>
+                                        )}
                                     </div>
                                 </div>
                             </Card>
@@ -253,6 +287,28 @@ export default function CursosPage() {
                         }}
                         autoFocus
                     />
+                    {!editingCourse && me?.role === "ADMIN" && staffOptions.length > 0 && (
+                        <div className="mt-3">
+                            <label className="form-label fw-medium" htmlFor="course-owner-select">
+                                Profesor a cargo
+                            </label>
+                            <select
+                                id="course-owner-select"
+                                className="form-select"
+                                value={ownerId}
+                                onChange={(e) => setOwnerId(e.target.value)}
+                            >
+                                {staffOptions.map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                        {s.name} · {s.email}{s.id === me.id ? " (tú)" : ""}
+                                    </option>
+                                ))}
+                            </select>
+                            <p className="small text-secondary mt-1 mb-0">
+                                Se puede cambiar después en la pestaña Profesores del curso.
+                            </p>
+                        </div>
+                    )}
                 </div>
             </Modal>
         </div>

@@ -1,12 +1,13 @@
 "use client";
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, BookOpen, Plus, Users, FileText, Upload, X, CheckCircle, BarChart2, Download } from "lucide-react";
+import { ArrowLeft, BookOpen, Plus, Users, FileText, Upload, X, CheckCircle, BarChart2, Download, UserCog } from "lucide-react";
 import { Card, Button, Modal } from "@/components/common";
 import { ClickableRow } from "@/components/ClickableRow";
 import { formatDuration } from "@/lib/duration";
 import { exportGradebookExcel } from "@/lib/excelExport";
 import { displayStudentEmail } from "@/lib/studentIdentity";
+import { CourseStaffTab } from "./CourseStaffTab";
 
 type Student = { id: string; name: string; email: string };
 type Enrollment = { id: string; student: Student };
@@ -30,6 +31,8 @@ type Course = {
     name: string;
     semester: string;
     professor: { id: string; name: string; email: string };
+    // 25-nov-2026: profesores con acceso al curso.
+    collaborators?: Array<{ user: { id: string; name: string; email: string } }>;
     assessments: Assessment[];
     enrollments: Enrollment[];
 };
@@ -131,7 +134,7 @@ async function parseXLSX(buffer: ArrayBuffer): Promise<StudentRow[]> {
 
 export default function CursoDetallePage({ params }: { params: Promise<{ courseId: string }> }) {
     const { courseId } = use(params);
-    const [tab, setTab] = useState<"evaluaciones" | "alumnos" | "notas">("evaluaciones");
+    const [tab, setTab] = useState<"evaluaciones" | "alumnos" | "notas" | "profesores">("evaluaciones");
     const [course, setCourse] = useState<Course | null>(null);
     const [loading, setLoading] = useState(true);
 
@@ -357,7 +360,8 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                     </div>
                     <h1 className="h2 fw-bold mb-1">{course.name}</h1>
                     <p className="text-secondary mb-0">
-                        Profesor: {course.professor.name} &middot; {course.enrollments.length} estudiantes &middot; {course.assessments.length} evaluaciones
+                        Profesor: {course.professor.name}
+                        {(course.collaborators?.length ?? 0) > 0 && <> (+{course.collaborators!.length} con acceso)</>} &middot; {course.enrollments.length} estudiantes &middot; {course.assessments.length} evaluaciones
                         {timing && timing.total.count > 0 && (
                             <> &middot; Corrección IA: {formatDuration(timing.total.totalMs)} en {timing.total.count} prueba{timing.total.count === 1 ? "" : "s"} ({formatDuration(timing.total.avgMs)} por prueba)</>
                         )}
@@ -388,7 +392,16 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                         <BarChart2 size={15} /> Notas
                     </button>
                 </li>
+                <li className="nav-item">
+                    <button type="button" className={`nav-link d-flex align-items-center gap-2 ${tab === "profesores" ? "active" : ""}`} onClick={() => setTab("profesores")}>
+                        <UserCog size={15} /> Profesores
+                    </button>
+                </li>
             </ul>
+
+            {tab === "profesores" && (
+                <CourseStaffTab courseId={courseId} courseName={course.name} onChanged={() => void loadCourse()} />
+            )}
 
             {tab === "evaluaciones" && (
                 <Card className="border-0">

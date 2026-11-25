@@ -2,6 +2,7 @@ import Link from "next/link";
 import { BookOpen, Clock, AlertCircle, Users, ClipboardList, CheckCircle2, ArrowRight } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
+import { ownCoursesWhere } from "@/lib/authz";
 import { PageHeader, Panel, StatCard, EmptyState, SectionHeader } from "@/components/common";
 import { ClickableRow } from "@/components/ClickableRow";
 
@@ -24,7 +25,8 @@ function gradingStatusClass(status: string) {
 
 export default async function Dashboard() {
     const session = await getSession();
-    const mine = session?.role === "PROFESSOR" ? { professorId: session.id } : {};
+    // 25-nov-2026: cursos a cargo y cursos con acceso (ver ownCoursesWhere).
+    const mine = session?.role === "PROFESSOR" ? ownCoursesWhere(session) : {};
 
     const courses = await prisma.course.findMany({
         where: mine,
@@ -38,7 +40,7 @@ export default async function Dashboard() {
         where: {
             grading: { status: "AI_GRADED" },
             ...(session?.role === "PROFESSOR"
-                ? { assessment: { course: { professorId: session.id } } }
+                ? { assessment: { course: mine } }
                 : {}),
         },
         include: {
@@ -56,7 +58,7 @@ export default async function Dashboard() {
         where: {
             status: "PUBLISHED",
             ...(session?.role === "PROFESSOR"
-                ? { submission: { assessment: { course: { professorId: session.id } } } }
+                ? { submission: { assessment: { course: mine } } }
                 : {}),
         },
     });
