@@ -135,3 +135,18 @@ describe("plantillas del Grader", () => {
         expect(GRADER_INSTRUCTIONS_TEMPLATE).toContain("{{formato_json}}");
     });
 });
+
+// 26-nov-2026: una pregunta bonus se marca en la lista y sube el tope del total.
+describe("preguntas bonus en el prompt del Grader", () => {
+    it("marca la pregunta bonus y permite un total sobre el máximo", () => {
+        const ctx: GradingContext = {
+            ...base,
+            maxTotalScore: 12,
+            criteria: [...(base.criteria ?? []), { id: "c-bonus", name: "P14", maxScore: 10, isBonus: true }],
+        };
+        const p = buildGraderPrompts(ctx, routing, null);
+        expect(p.user).toContain('- "P14" (puntaje máximo: 10; BONUS: puntos extra que se suman al total, pero no forman parte de los 12 puntos de la prueba)');
+        expect(p.user).toContain("entre 0 y 22");
+        expect(p.user).toContain("por eso puede pasar de 12");
+    });
+});

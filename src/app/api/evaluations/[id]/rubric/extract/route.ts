@@ -6,6 +6,7 @@ import { loadStudentInput } from "@/lib/studentImage";
 import { extractRubricStructureFromPauta } from "@/lib/pautaStructure";
 import { parseUploadUrl, pautaFolder, saveUpload, uploadExists } from "@/lib/storage";
 import { getRoutingPolicies } from "@/lib/routingPolicies";
+import { rubricMaxTotal } from "@/lib/grading";
 
 // 30-ago-2026: corrección holística — este endpoint solo sube/reemplaza el
 // archivo de la pauta y lo deja como `rubricFileUrl` de la evaluación — la
@@ -127,7 +128,7 @@ export async function POST(
             // El puntaje máximo de la evaluación se deriva de la pauta: suma de
             // los puntajes de cada pregunta extraída. Ya no se pide a mano al
             // crear la evaluación (ver dashboard/.../evaluaciones/nueva).
-            const maxTotalScore = extracted.reduce((sum, c) => sum + Number(c.maxScore), 0);
+            const maxTotalScore = rubricMaxTotal(extracted);
             await prisma.$transaction([
                 prisma.rubricCriteria.deleteMany({ where: { assessmentId: id } }),
                 prisma.rubricCriteria.createMany({
@@ -137,6 +138,7 @@ export async function POST(
                         maxScore: c.maxScore,
                         description: c.description,
                         referenceAnswer: c.referenceAnswer,
+                        isBonus: c.isBonus,
                     })),
                 }),
                 prisma.assessment.update({ where: { id }, data: { maxTotalScore } }),

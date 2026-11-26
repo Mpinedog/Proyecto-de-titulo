@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { parseLlmJson } from "@/lib/llmJson";
-import { DEFAULT_PASSING_PCT, percentageToGrade } from "@/lib/grading";
+import { DEFAULT_PASSING_PCT, percentageToGrade, rubricBonusTotal } from "@/lib/grading";
 import { GRADING_TOOLS, runGradingTool } from "@/lib/gradingTools";
 import { markTraceFailed, runLlm } from "@/lib/llmRun";
 import type { RoutingDecision } from "@/lib/router";
@@ -71,7 +71,7 @@ export interface GradingContext {
     // desglose (compatibilidad con evaluaciones sin estructura extraída).
     // 06-nov-2026: enunciado y respuesta de referencia, solo para la variable
     // {{preguntas_detalle}} (no van en la plantilla por defecto).
-    criteria?: Array<{ id: string; name: string; maxScore: number; description?: string | null; referenceAnswer?: string | null }>;
+    criteria?: Array<{ id: string; name: string; maxScore: number; description?: string | null; referenceAnswer?: string | null; isBonus?: boolean }>;
     // 18-oct-2026: corrección en dos pasos. Si viene, el Grader corrige sobre
     // esta transcripción del examen (Agente de Ingesta, transcriber.ts) en vez
     // de leer el archivo; la pauta sigue adjunta como archivo.
@@ -189,7 +189,7 @@ export const GRADER_VARIABLES: Array<{ name: string; where: "system" | "instrucc
     { name: "curso", where: "instrucciones", description: "Nombre del curso (en la corrección rápida, el nombre de la asignatura)." },
     { name: "asignatura", where: "instrucciones", description: "Asignatura que decidió el Router (Álgebra Lineal, Cálculo, …)." },
     { name: "descripcion", where: "instrucciones", description: "Descripción de la evaluación, o \"Sin descripción\"." },
-    { name: "puntaje_maximo", where: "instrucciones", description: "Suma de los puntajes máximos de las preguntas." },
+    { name: "puntaje_maximo", where: "instrucciones", description: "Suma de los puntajes máximos de las preguntas (sin las bonus)." },
     { name: "lista_preguntas", where: "instrucciones", description: "La lista fija de preguntas con su puntaje máximo (solo códigos), para el desglose. Vacía si no hay preguntas." },
     { name: "preguntas_detalle", where: "instrucciones", description: "Lo mismo, pero con el enunciado y la respuesta de referencia que extrajo el Agente de pauta. No va en la plantilla por defecto (la pauta ya viene adjunta)." },
     { name: "herramientas", where: "instrucciones", description: "Instrucciones de las herramientas de cálculo; vacía si no se usan (requieren dos pasos y Gemini)." },
@@ -220,7 +220,12 @@ export function graderVariables(ctx: GraderPromptInputs, subjectLabel: string, w
     // solo el total, igual que antes del 09-sep-2026.
     const criteria = ctx.criteria ?? [];
     const hasCriteria = criteria.length > 0;
-    const criteriaListText = criteria.map((c) => `- "${c.name}" (puntaje máximo: ${c.maxScore})`).join("\n");
+    // 26-nov-2026: preguntas de puntos extra (bonus): suman al total, que puede pasar del máximo.
+    const bonusTotal = rubricBonusTotal(criteria);
+    const scoreCeiling = Math.round((ctx.maxTotalScore + bonusTotal) * 100) / 100;
+    const criterionLine = (c: (typeof criteria)[number]) =>
+        `- "${c.name}" (puntaje máximo: ${c.maxScore}${c.isBonus ? `; BONUS: puntos extra que se suman al total, pero no forman parte de los ${ctx.maxTotalScore} puntos de la prueba` : ""})`;
+    const criteriaListText = criteria.map(criterionLine).join("\n");
 
     const breakdownSection = hasCriteria
         ? `
@@ -235,7 +240,7 @@ ${criteriaListText}
 === PREGUNTAS DE LA PAUTA (lista fija, no la cambies) ===
 ${criteria
     .map((c) => {
-        const lines = [`- "${c.name}" (puntaje máximo: ${c.maxScore})`];
+        const lines = [criterionLine(c)];
         if (c.description?.trim()) lines.push(`  Enunciado: ${c.description.trim()}`);
         if (c.referenceAnswer?.trim()) lines.push(`  Respuesta de referencia: ${c.referenceAnswer.trim()}`);
         return lines.join("\n");
@@ -269,12 +274,12 @@ ${criteria
             ? `La respuesta del estudiante NO viene como archivo: va en este mensaje, en la sección "TRANSCRIPCIÓN DEL EXAMEN", como una transcripción literal de lo que escribió a mano, hecha antes de esta corrección. Corrige sobre esa transcripción. "[tachado]" marca contenido que el alumno tachó, "[ilegible]" lo que no se pudo leer y "[dudoso]" una lectura incierta; "RESULTADO FINAL:" marca lo que el alumno destacó como respuesta. Si una parte que decide el puntaje está marcada "[ilegible]" o "[dudoso]", dilo en el comentario de esa pregunta y baja tu "confianza".`
             : `La respuesta del estudiante también viene adjunta a este mensaje (imagen o PDF del examen, manuscrito u otro). Léela directamente desde el archivo adjunto — no hay transcripción de texto por separado.`,
         instruccion_total: hasCriteria
-            ? `2. El puntaje total (entre 0 y ${ctx.maxTotalScore}, pueden ser decimales) es la suma de los puntajes por pregunta del punto 5, como lo define la pauta.`
+            ? `2. El puntaje total (entre 0 y ${scoreCeiling}, pueden ser decimales) es la suma de los puntajes por pregunta del punto 5, como lo define la pauta${bonusTotal > 0 ? `, incluidos los puntos extra de las preguntas BONUS (por eso puede pasar de ${ctx.maxTotalScore})` : ""}.`
             : `2. Da un solo puntaje total entre 0 y ${ctx.maxTotalScore} (pueden ser decimales) — internamente puedes sumar el puntaje de cada pregunta según la pauta, pero el resultado que entregas en "puntaje_total" es un único total.`,
         instruccion_desglose: breakdownInstruction,
         formato_json: `Responde ÚNICAMENTE con un objeto JSON válido con esta estructura exacta:
 {
-  "puntaje_total": <número entre 0 y ${ctx.maxTotalScore}>,
+  "puntaje_total": <número entre 0 y ${scoreCeiling}>,
   "razonamiento": "<análisis pregunta por pregunta, paso a paso, contra la pauta>",
   "retroalimentacion_general": "<comentario global sobre el desempeño del estudiante>",
   "confianza": <número entre 0 y 1 indicando tu confianza en la evaluación>${breakdownContract}
@@ -429,7 +434,10 @@ export async function gradeSubmission(
     }
 
     const maxScore = ctx.maxTotalScore;
-    const holisticTotalScore = Math.max(0, Math.min(maxScore, Number(parsed.puntaje_total) || 0));
+    // 26-nov-2026: con preguntas bonus el puntaje puede pasar del máximo; la
+    // nota igual queda topada en 7,0 (percentageToGrade).
+    const scoreCeiling = maxScore + rubricBonusTotal(ctx.criteria ?? []);
+    const holisticTotalScore = Math.max(0, Math.min(scoreCeiling, Number(parsed.puntaje_total) || 0));
 
     // 09-sep-2026: mapea el desglose que devolvió la IA (por nombre) contra
     // ctx.criteria (la lista canónica que se le pasó en el prompt) para
@@ -470,7 +478,7 @@ export async function gradeSubmission(
     // usa el total holístico y queda registrado en totalSource.
     const hasAllQuestionScores = !!ctx.criteria && ctx.criteria.length > 0 && questionScores.length === ctx.criteria.length;
     const questionSum = Math.round(questionScores.reduce((sum, q) => sum + q.score, 0) * 100) / 100;
-    const totalScore = hasAllQuestionScores ? Math.min(maxScore, questionSum) : holisticTotalScore;
+    const totalScore = hasAllQuestionScores ? Math.min(scoreCeiling, questionSum) : holisticTotalScore;
     const totalSource: GradingResult["totalSource"] = hasAllQuestionScores ? "suma_por_pregunta" : "total_ia";
     const porcentaje = maxScore > 0 ? (totalScore / maxScore) * 100 : 0;
     const nota = percentageToGrade(porcentaje, passingPercentage);

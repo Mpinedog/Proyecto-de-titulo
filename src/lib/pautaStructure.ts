@@ -24,6 +24,8 @@ export interface ExtractedCriterion {
     description: string | null;
     referenceAnswer: string | null;
     maxScore: number;
+    // 26-nov-2026: pregunta de puntos extra (no cuenta en el máximo de la prueba).
+    isBonus: boolean;
 }
 
 // 27-sep-2026: el Agente de pauta también clasifica la asignatura de la
@@ -106,7 +108,8 @@ Convierte esta pauta en una lista de preguntas evaluables. Para cada pregunta o 
 4. Usa el puntaje exacto asignado en la pauta para "puntaje_maximo" (número, puede ser decimal).
 5. No agrupes sub-preguntas en una sola si la pauta les asigna puntaje por separado — cada una es una entrada independiente.
 6. No inventes preguntas que no estén en la pauta.
-7. Clasifica la asignatura de la prueba en UNA de estas claves. Usa como pista el nombre del curso, el título y la descripción de la evaluación: si nombran el ramo (p. ej. "Álgebra Lineal", "Cálculo I"), esa es una señal fuerte. Confírmalo con el contenido de las preguntas; si el curso o el título son genéricos (p. ej. "Prueba 1") o no calzan con las preguntas, decide por el contenido. Si ninguna clave calza, usa "general":
+7. Si la pauta dice que una pregunta es bonus, de puntos extra o voluntaria (su puntaje se suma aparte y NO forma parte del puntaje total de la prueba), marca "es_bonus": true. En todas las demás, "es_bonus": false.
+8. Clasifica la asignatura de la prueba en UNA de estas claves. Usa como pista el nombre del curso, el título y la descripción de la evaluación: si nombran el ramo (p. ej. "Álgebra Lineal", "Cálculo I"), esa es una señal fuerte. Confírmalo con el contenido de las preguntas; si el curso o el título son genéricos (p. ej. "Prueba 1") o no calzan con las preguntas, decide por el contenido. Si ninguna clave calza, usa "general":
 ${subjectList}
 
 Responde ÚNICAMENTE con un objeto JSON válido con esta estructura exacta:
@@ -118,7 +121,8 @@ Responde ÚNICAMENTE con un objeto JSON válido con esta estructura exacta:
       "nombre": "<código o nombre corto de la pregunta>",
       "descripcion": "<enunciado breve, o null>",
       "respuesta_referencia": "<solución completa tal como aparece en la pauta, o null>",
-      "puntaje_maximo": <número>
+      "puntaje_maximo": <número>,
+      "es_bonus": <true o false>
     }
   ]
 }`;
@@ -132,6 +136,7 @@ interface ClaudeExtractionResponse {
         descripcion: string | null;
         respuesta_referencia: string | null;
         puntaje_maximo: number;
+        es_bonus?: boolean;
     }>;
 }
 
@@ -237,6 +242,7 @@ export async function extractRubricStructureFromPauta(
             description: c.descripcion?.trim() || null,
             referenceAnswer: c.respuesta_referencia?.trim() || null,
             maxScore: Math.max(0, Number(c.puntaje_maximo) || 0),
+            isBonus: c.es_bonus === true,
         }));
     // Solo se acepta una clave de la lista; cualquier otra cosa queda sin asignatura.
     const subject = subjects.some((s) => s.subject === parsed.asignatura) ? parsed.asignatura! : null;

@@ -4,7 +4,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { Clock, ArrowLeft, Brain, Check, Eye, History, Pencil, RefreshCw, Save, Trash2, Upload, Download, FileText, X, BarChart2, Inbox, AlertCircle, ClipboardCheck, Send } from "lucide-react";
 import { Card, Button, Modal, PageHeader, StatCard } from "@/components/common";
-import { DEFAULT_PASSING_PCT, percentageToGrade } from "@/lib/grading";
+import { DEFAULT_PASSING_PCT, percentageToGrade, rubricBonusTotal, rubricMaxTotal } from "@/lib/grading";
 import { exportEvaluationExcel } from "@/lib/excelExport";
 import { formatDuration } from "@/lib/duration";
 import { uploadPautaFile } from "@/lib/uploadClient";
@@ -24,6 +24,7 @@ type RubricCriteria = {
     maxScore: string | number;
     description: string | null;
     referenceAnswer: string | null;
+    isBonus?: boolean;
 };
 
 type GradingDetail = {
@@ -156,6 +157,7 @@ type CriteriaForm = {
     maxScore: number | "";
     description: string;
     referenceAnswer: string;
+    isBonus: boolean;
 };
 
 function num(val: string | number | null | undefined): number {
@@ -291,6 +293,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                     maxScore: num(c.maxScore),
                     description: c.description ?? "",
                     referenceAnswer: c.referenceAnswer ?? "",
+                    isBonus: c.isBonus === true,
                 })),
             );
             setSubjectCategory(ev.subjectCategory ?? "");
@@ -320,7 +323,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     function addBlankCriterion() {
         setCriteriaList((prev) => [
             ...prev,
-            { tempId: `new-${Date.now()}-${prev.length}`, name: "", maxScore: "", description: "", referenceAnswer: "" },
+            { tempId: `new-${Date.now()}-${prev.length}`, name: "", maxScore: "", description: "", referenceAnswer: "", isBonus: false },
         ]);
     }
 
@@ -336,18 +339,19 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
         if (criteriaList.length === 0) { alert("Define al menos un criterio."); return; }
         const invalid = criteriaList.some((c) => !c.name.trim() || !c.maxScore || Number(c.maxScore) <= 0);
         if (invalid) { alert("Cada criterio necesita un nombre y un puntaje máximo mayor que 0."); return; }
+        if (criteriaList.every((c) => c.isBonus)) { alert("Al menos una pregunta tiene que contar para el puntaje máximo (no todas pueden ser bonus)."); return; }
         setIsSaving(true);
         const res = await fetch(`/api/evaluations/${evaluationId}/rubric`, {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ criterios: criteriaList.map((c) => ({ name: c.name, maxScore: Number(c.maxScore), description: c.description || null, referenceAnswer: c.referenceAnswer || null })) }),
+            body: JSON.stringify({ criterios: criteriaList.map((c) => ({ name: c.name, maxScore: Number(c.maxScore), description: c.description || null, referenceAnswer: c.referenceAnswer || null, isBonus: c.isBonus })) }),
         });
         const result = await res.json() as { success: boolean; evaluation?: Assessment; error?: string };
         if (!result.success) { alert(result.error ?? "Error al guardar rúbrica."); }
         else if (result.evaluation) {
             // Preserve course and other fields the rubric endpoint doesn't return
             setAssessment((prev) => prev ? { ...prev, rubricCriteria: result.evaluation!.rubricCriteria } : prev);
-            setCriteriaList(result.evaluation.rubricCriteria.map((c) => ({ tempId: c.id, name: c.name, maxScore: num(c.maxScore), description: c.description ?? "", referenceAnswer: c.referenceAnswer ?? "" })));
+            setCriteriaList(result.evaluation.rubricCriteria.map((c) => ({ tempId: c.id, name: c.name, maxScore: num(c.maxScore), description: c.description ?? "", referenceAnswer: c.referenceAnswer ?? "", isBonus: c.isBonus === true })));
             alert("Rúbrica guardada correctamente.");
         }
         setIsSaving(false);
@@ -403,7 +407,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                 subjectCategoryReason: ev.subjectCategoryReason,
             } : prev);
             setSubjectCategory(ev.subjectCategory ?? "");
-            setCriteriaList(ev.rubricCriteria.map((c) => ({ tempId: c.id, name: c.name, maxScore: num(c.maxScore), description: c.description ?? "", referenceAnswer: c.referenceAnswer ?? "" })));
+            setCriteriaList(ev.rubricCriteria.map((c) => ({ tempId: c.id, name: c.name, maxScore: num(c.maxScore), description: c.description ?? "", referenceAnswer: c.referenceAnswer ?? "", isBonus: c.isBonus === true })));
         } else if (data.rubricFileUrl) {
             setAssessment((prev) => prev ? { ...prev, rubricFileUrl: data.rubricFileUrl! } : prev);
         }
@@ -522,6 +526,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                 maxScore: Number(c.maxScore),
                 description: c.description ?? "",
                 referenceAnswer: c.referenceAnswer ?? "",
+                isBonus: false,
             })),
         );
         setShowLoadTemplate(false);
@@ -628,7 +633,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
             assessmentTitle: assessment.title,
             maxTotalScore: num(assessment.maxTotalScore),
             passingPct: assessment.aiPassingPct ?? DEFAULT_PASSING_PCT,
-            criteria: criteria.map((c) => ({ id: c.id, name: c.name, maxScore: num(c.maxScore) })),
+            criteria: criteria.map((c) => ({ id: c.id, name: c.name, maxScore: num(c.maxScore), isBonus: c.isBonus === true })),
             submissions,
         });
     }
@@ -881,7 +886,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                     <th>Estudiante</th>
                                     {criteria.map((c) => (
                                         <th key={c.id} className="text-center text-nowrap">
-                                            {c.name}<div className="text-secondary fw-normal small">/{num(c.maxScore)}</div>
+                                            {c.name}<div className="text-secondary fw-normal small">/{num(c.maxScore)}{c.isBonus ? " bonus" : ""}</div>
                                         </th>
                                     ))}
                                     <th className="text-center">Total</th>
@@ -1226,7 +1231,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                             )}
                             {criteriaList.map((c) => (
                                 <div key={c.tempId} className="row g-2 align-items-center mb-2">
-                                    <div className="col-5">
+                                    <div className="col-4">
                                         <input
                                             type="text"
                                             className="form-control form-control-sm"
@@ -1236,7 +1241,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                             onChange={(e) => updateCriterion(c.tempId, { name: e.target.value })}
                                         />
                                     </div>
-                                    <div className="col-3">
+                                    <div className="col-2">
                                         <input
                                             type="number"
                                             min={0} step={0.5}
@@ -1246,6 +1251,19 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                             value={c.maxScore}
                                             onChange={(e) => updateCriterion(c.tempId, { maxScore: e.target.value === "" ? "" : Number(e.target.value) })}
                                         />
+                                    </div>
+                                    {/* 26-nov-2026: puntos extra: suman al puntaje del alumno, no al máximo. */}
+                                    <div className="col-2">
+                                        <div className="form-check mb-0" title="Puntos extra: se suman al puntaje del alumno, pero no al puntaje máximo de la prueba. La nota igual queda topada en 7,0.">
+                                            <input
+                                                id={`bonus-${c.tempId}`}
+                                                type="checkbox"
+                                                className="form-check-input"
+                                                checked={c.isBonus}
+                                                onChange={(e) => updateCriterion(c.tempId, { isBonus: e.target.checked })}
+                                            />
+                                            <label className="form-check-label small" htmlFor={`bonus-${c.tempId}`}>Bonus</label>
+                                        </div>
                                     </div>
                                     <div className="col-3">
                                         <input
@@ -1264,6 +1282,16 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                     </div>
                                 </div>
                             ))}
+                            {criteriaList.length > 0 && (() => {
+                                const base = rubricMaxTotal(criteriaList.map((c) => ({ maxScore: Number(c.maxScore || 0), isBonus: c.isBonus })));
+                                const bonus = rubricBonusTotal(criteriaList.map((c) => ({ maxScore: Number(c.maxScore || 0), isBonus: c.isBonus })));
+                                return (
+                                    <p className="small text-secondary mb-2">
+                                        Puntaje máximo de la prueba: <strong className="text-dark">{base} pts</strong>
+                                        {bonus > 0 && <> · más {bonus} pts de bonus (la nota igual queda topada en 7,0)</>}
+                                    </p>
+                                );
+                            })()}
                             {criteriaList.length > 0 && (
                                 <button type="button" className="btn btn-primary btn-sm d-inline-flex align-items-center gap-2 mt-1" disabled={isSaving} onClick={() => void saveRubric()}>
                                     {isSaving ? <span className="spinner-border spinner-border-sm" role="status" /> : <Save size={14} />}
