@@ -282,6 +282,19 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
             : f));
     }
 
+    // 26-nov-2026: exámenes anónimos (Gestión Financiera, por folio): el alumno
+    // es el nombre del archivo. "Folio_01.pdf" → "Folio 01". Solo completa las
+    // filas pendientes que siguen vacías; las demás no se tocan.
+    function fillFromFileNames() {
+        setFiles((prev) => prev.map((f) => {
+            if (f.status !== "pending" || f.studentText.trim()) return f;
+            const text = f.file.name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").replace(/\s+/g, " ").trim();
+            const typed = resolveTypedStudent(text, students);
+            const matchLevel: MatchLevel = typed.kind === "enrolled" ? "manual" : typed.kind === "new" ? "new" : "none";
+            return { ...f, studentText: text, studentId: typed.kind === "enrolled" ? typed.studentId : null, matchLevel };
+        }));
+    }
+
     // 10-sep-2026: `res.json()` revienta si el servidor responde algo que no es
     // JSON (una página de error 500, un 413 por archivo grande). Como esa
     // excepción salía de uploadOne y de handleUploadAll sin que nadie la
@@ -611,6 +624,16 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                             <AlertCircle size={13} className="me-1" />
                             {unmatched.length} sin asignar
                         </span>
+                    )}
+                    {unmatched.length > 0 && (
+                        <button
+                            type="button"
+                            className="btn btn-link btn-sm p-0"
+                            onClick={fillFromFileNames}
+                            title={"Para exámenes anónimos (p. ej. \"Folio_01.pdf\" → alumno \"Folio 01\"). Solo completa los que están vacíos."}
+                        >
+                            Usar el nombre del archivo como alumno
+                        </button>
                     )}
                     {succeeded.length > 0 && (
                         <span className="text-secondary">{succeeded.length} ingresados</span>

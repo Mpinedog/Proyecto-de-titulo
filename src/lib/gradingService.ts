@@ -39,7 +39,7 @@ export interface PreparedGrading {
         aiPassingPct: number | null;
         aiSystemPrompt: string | null;
         aiExtraContext: string | null;
-        criteria: Array<{ id: string; name: string; maxScore: number }>;
+        criteria: Array<{ id: string; name: string; maxScore: number; isBonus: boolean }>;
     };
     // transcription: la guardada en la entrega, solo si salió del archivo actual;
     // transcriptionEdited: si el profesor la corrigió en la consola.
@@ -109,7 +109,7 @@ export async function prepareGrading(assessmentId: string, submissionId: string)
             aiPassingPct: assessment.aiPassingPct,
             aiSystemPrompt: assessment.aiSystemPrompt,
             aiExtraContext: assessment.aiExtraContext,
-            criteria: assessment.rubricCriteria.map((c) => ({ id: c.id, name: c.name, maxScore: Number(c.maxScore) })),
+            criteria: assessment.rubricCriteria.map((c) => ({ id: c.id, name: c.name, maxScore: Number(c.maxScore), isBonus: c.isBonus })),
         },
         submission: {
             id: submission.id,

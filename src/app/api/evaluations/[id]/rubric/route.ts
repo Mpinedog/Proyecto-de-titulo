@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAssessmentAccess } from "@/lib/authz";
+import { rubricMaxTotal } from "@/lib/grading";
 
 type CriteriaInput = {
     name: string;
     maxScore: number;
     description?: string | null;
     referenceAnswer?: string | null;
+    isBonus?: boolean;
 };
 
 export async function PUT(
@@ -28,8 +30,16 @@ export async function PUT(
             );
         }
 
-        // El puntaje máximo de la evaluación se deriva de la pauta: suma de los criterios.
-        const maxTotalScore = criterios.reduce((sum, c) => sum + Number(c.maxScore), 0);
+        if (criterios.every((c) => c.isBonus)) {
+            return NextResponse.json(
+                { success: false, error: "Al menos una pregunta tiene que contar para el puntaje máximo (no todas pueden ser bonus)" },
+                { status: 400 },
+            );
+        }
+
+        // El puntaje máximo de la evaluación se deriva de la pauta: suma de los
+        // criterios, sin las preguntas de puntos extra.
+        const maxTotalScore = rubricMaxTotal(criterios);
 
         // Reemplaza todos los criterios de la evaluación en una transacción
         await prisma.$transaction([
@@ -41,6 +51,7 @@ export async function PUT(
                     maxScore: Number(c.maxScore),
                     description: c.description ?? null,
                     referenceAnswer: c.referenceAnswer ?? null,
+                    isBonus: c.isBonus === true,
                 })),
             }),
             prisma.assessment.update({ where: { id }, data: { maxTotalScore } }),

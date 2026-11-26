@@ -7,7 +7,7 @@ export function exportEvaluationExcel(params: {
     assessmentTitle: string;
     maxTotalScore: number;
     passingPct: number;
-    criteria: Array<{ id: string; name: string; maxScore: number }>;
+    criteria: Array<{ id: string; name: string; maxScore: number; isBonus?: boolean }>;
     submissions: Array<{
         student: { name: string; rut?: string | null; email?: string | null };
         grading: {
@@ -44,7 +44,7 @@ export function exportEvaluationExcel(params: {
     const headers = [
         "Estudiante",
         "RUT",
-        ...criteria.map((c) => `${c.name} (/${c.maxScore})`),
+        ...criteria.map((c) => `${c.name} (/${c.maxScore}${c.isBonus ? " bonus" : ""})`),
         `Total (/${maxTotalScore})`,
         "Nota",
         "Estado",
@@ -132,7 +132,7 @@ export function exportEvaluationExcel(params: {
         "Correo",
         "Nota",
         "Retroalimentación general",
-        ...criteria.flatMap((c) => [`${c.name} (/${c.maxScore})`, `${c.name} — comentario`]),
+        ...criteria.flatMap((c) => [`${c.name} (/${c.maxScore}${c.isBonus ? " bonus" : ""})`, `${c.name} — comentario`]),
     ];
     const fbRows = submissions.map((s) => {
         const g = s.grading && s.grading.status !== "PENDING" ? s.grading : null;

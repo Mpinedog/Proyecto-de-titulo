@@ -30,3 +30,16 @@ export function percentageToGrade(
     const grade = 4 + (3 * (safePercentage - safePassing)) / (100 - safePassing);
     return roundToOneDecimal(clamp(grade, 1, 7));
 }
+
+// 26-nov-2026: preguntas de puntos extra (RubricCriteria.isBonus). El máximo de
+// la evaluación es la suma de las preguntas normales; las bonus suman al
+// puntaje del alumno, pero no al máximo, y percentageToGrade topa la nota en 7,0.
+export function rubricMaxTotal(criteria: Array<{ maxScore: number | string | { toString(): string }; isBonus?: boolean | null }>): number {
+    const total = criteria.filter((c) => !c.isBonus).reduce((sum, c) => sum + Number(c.maxScore), 0);
+    return Math.round(total * 100) / 100;
+}
+
+export function rubricBonusTotal(criteria: Array<{ maxScore: number | string | { toString(): string }; isBonus?: boolean | null }>): number {
+    const total = criteria.filter((c) => c.isBonus).reduce((sum, c) => sum + Number(c.maxScore), 0);
+    return Math.round(total * 100) / 100;
+}

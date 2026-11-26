@@ -141,6 +141,9 @@ model RubricCriteria {
   description     String?
   maxScore        Decimal         @map("max_score")
   referenceAnswer String?         @map("reference_answer")
+  // 26-nov-2026: pregunta de puntos extra (bonus). Suma al puntaje del alumno
+  // pero no al máximo de la evaluación; la nota sigue topada en 7,0.
+  isBonus         Boolean         @default(false) @map("is_bonus")
   assessment      Assessment           @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
   gradingDetails  GradingDetail[]
   versionDetails  GradingVersionDetail[]
