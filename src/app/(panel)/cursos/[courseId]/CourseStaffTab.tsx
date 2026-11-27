@@ -5,11 +5,13 @@ import { Card, Button } from "@/components/common";
 
 // 25-nov-2026: quién opera el curso. El profesor a cargo (lo cambia solo el
 // ADMIN) y los profesores con acceso (los agregan o quitan el ADMIN y el
-// profesor a cargo). Las cuentas se crean por invitación en Usuarios.
+// profesor a cargo). Las cuentas se crean por invitación en Usuarios; a un
+// invitado sin cuenta el acceso le queda pendiente en su invitación.
 
 type Person = { id: string; name: string; email: string };
 type Access = "admin" | "owner" | "collaborator";
-type StaffData = { professor: Person; collaborators: Array<Person & { since: string }>; access: Access };
+type PendingInvite = { id: string; email: string; name: string | null; expiresAt: string };
+type StaffData = { professor: Person; collaborators: Array<Person & { since: string }>; pending: PendingInvite[]; access: Access };
 type StaffOption = Person & { role: string };
 
 export function CourseStaffTab({ courseId, courseName, onChanged }: {
@@ -23,12 +25,13 @@ export function CourseStaffTab({ courseId, courseName, onChanged }: {
     const [newOwner, setNewOwner] = useState("");
     const [email, setEmail] = useState("");
     const [busy, setBusy] = useState(false);
+    const [notice, setNotice] = useState("");
 
     const load = useCallback(async () => {
         const res = await fetch(`/api/courses/${courseId}/collaborators`);
         const json = await res.json() as { success: boolean; error?: string } & Partial<StaffData>;
         if (json.success && json.professor && json.collaborators && json.access) {
-            setData({ professor: json.professor, collaborators: json.collaborators, access: json.access });
+            setData({ professor: json.professor, collaborators: json.collaborators, pending: json.pending ?? [], access: json.access });
             setNewOwner(json.professor.id);
             if (json.access === "admin") {
                 // Solo el ADMIN ve la lista de cuentas (para elegir sin escribir el correo).
@@ -74,9 +77,27 @@ export function CourseStaffTab({ courseId, courseName, onChanged }: {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ email: value }),
             });
-            const json = await res.json() as { success: boolean; error?: string };
+            const json = await res.json() as { success: boolean; error?: string; pendingInvitation?: boolean };
             if (!json.success) setError(json.error ?? "No se pudo dar acceso.");
             else setEmail("");
+            setNotice(json.success && json.pendingInvitation
+                ? `${value} todavía no crea su cuenta: tendrá acceso a este curso apenas acepte su invitación.`
+                : "");
+            await load();
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    async function removePending(invite: PendingInvite) {
+        if (!window.confirm(`¿Quitarle a ${invite.email} el acceso pendiente a "${courseName}"? Su invitación sigue vigente.`)) return;
+        setBusy(true);
+        setError("");
+        setNotice("");
+        try {
+            const res = await fetch(`/api/courses/${courseId}/collaborators?invitationId=${encodeURIComponent(invite.id)}`, { method: "DELETE" });
+            const json = await res.json() as { success: boolean; error?: string };
+            if (!json.success) setError(json.error ?? "No se pudo quitar el acceso.");
             await load();
         } finally {
             setBusy(false);
@@ -110,6 +131,7 @@ export function CourseStaffTab({ courseId, courseName, onChanged }: {
     return (
         <div className="d-flex flex-column gap-3">
             {error && <div className="alert alert-danger mb-0">{error}</div>}
+            {notice && <div className="alert alert-info mb-0">{notice}</div>}
 
             <Card className="border-0">
                 <h2 className="h6 fw-semibold d-flex align-items-center gap-2 mb-3">
@@ -152,7 +174,7 @@ export function CourseStaffTab({ courseId, courseName, onChanged }: {
                     Pueden matricular alumnos, crear evaluaciones, corregir, revisar y exportar notas. No pueden borrar el curso ni cambiar quién tiene acceso.
                 </p>
 
-                {data.collaborators.length === 0 ? (
+                {data.collaborators.length === 0 && data.pending.length === 0 ? (
                     <p className="text-secondary mb-0">Nadie más tiene acceso a este curso.</p>
                 ) : (
                     <ul className="list-group list-group-flush mb-0">
@@ -166,6 +188,26 @@ export function CourseStaffTab({ courseId, courseName, onChanged }: {
                                         onClick={() => void removeCollaborator(c)}
                                         disabled={busy}
                                         aria-label={`Quitar acceso a ${c.name}`}
+                                        title="Quitar acceso"
+                                    >
+                                        <Trash2 size={14} />
+                                    </button>
+                                )}
+                            </li>
+                        ))}
+                        {data.pending.map((p) => (
+                            <li key={p.id} className="list-group-item px-0 d-flex justify-content-between align-items-center gap-2">
+                                <span className="text-truncate">
+                                    <strong>{p.name || p.email}</strong>{p.name && <span className="text-secondary"> · {p.email}</span>}
+                                    <span className="badge text-bg-warning ms-2">Invitación pendiente</span>
+                                </span>
+                                {canManage && (
+                                    <button
+                                        type="button"
+                                        className="btn btn-sm btn-outline-danger flex-shrink-0"
+                                        onClick={() => void removePending(p)}
+                                        disabled={busy}
+                                        aria-label={`Quitar acceso pendiente a ${p.email}`}
                                         title="Quitar acceso"
                                     >
                                         <Trash2 size={14} />
@@ -203,7 +245,7 @@ export function CourseStaffTab({ courseId, courseName, onChanged }: {
                             </datalist>
                         )}
                         <p className="small text-secondary mt-2 mb-0">
-                            La persona tiene que tener cuenta en Mateo. Si no la tiene, invítala primero desde Usuarios.
+                            La persona tiene que tener cuenta en Mateo o una invitación pendiente (desde Usuarios). Si solo está invitada, tendrá acceso apenas cree su cuenta.
                         </p>
                     </div>
                 )}

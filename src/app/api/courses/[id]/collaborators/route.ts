@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireCourseAccess, requireCourseManage } from "@/lib/authz";
-import { courseStaff, findStaffUser } from "@/lib/courseStaff";
+import { addCourseToPendingInvitation, courseStaff, findStaffUser } from "@/lib/courseStaff";
 
 // 25-nov-2026: profesores con acceso a un curso (CourseCollaborator), además
 // del profesor a cargo. Ver la lista: cualquiera con acceso al curso. Dar o
@@ -28,7 +28,14 @@ export async function POST(request: NextRequest, context: Ctx) {
     try {
         const body = await request.json().catch(() => null);
         const target = await findStaffUser({ userId: body?.userId, email: body?.email });
-        if ("error" in target) return NextResponse.json({ success: false, error: target.error }, { status: 400 });
+        if ("error" in target) {
+            // Sin cuenta todavía, pero invitado: el acceso queda guardado en la
+            // invitación y se aplica cuando la acepte.
+            if (!body?.userId && (await addCourseToPendingInvitation(body?.email, id))) {
+                return NextResponse.json({ success: true, pendingInvitation: true, ...(await courseStaff(id)) });
+            }
+            return NextResponse.json({ success: false, error: target.error }, { status: 400 });
+        }
         if (target.id === auth.course.professorId) {
             return NextResponse.json({ success: false, error: `${target.name} ya está a cargo de este curso.` }, { status: 400 });
         }
@@ -44,17 +51,28 @@ export async function POST(request: NextRequest, context: Ctx) {
     }
 }
 
-/** Quita el acceso: DELETE /api/courses/[id]/collaborators?userId=... */
+/** Quita el acceso: DELETE ?userId=... o, a un invitado sin cuenta, ?invitationId=... */
 export async function DELETE(request: NextRequest, context: Ctx) {
     const { id } = await context.params;
     const auth = await requireCourseManage(id);
     if (!auth.ok) return auth.response;
 
     const userId = request.nextUrl.searchParams.get("userId")?.trim();
-    if (!userId) return NextResponse.json({ success: false, error: "Falta el profesor" }, { status: 400 });
+    const invitationId = request.nextUrl.searchParams.get("invitationId")?.trim();
+    if (!userId && !invitationId) return NextResponse.json({ success: false, error: "Falta el profesor" }, { status: 400 });
 
     try {
-        await prisma.courseCollaborator.deleteMany({ where: { courseId: id, userId } });
+        if (invitationId) {
+            const invitation = await prisma.invitation.findUnique({ where: { id: invitationId }, select: { courseIds: true } });
+            if (invitation) {
+                await prisma.invitation.update({
+                    where: { id: invitationId },
+                    data: { courseIds: invitation.courseIds.filter((c) => c !== id) },
+                });
+            }
+        } else {
+            await prisma.courseCollaborator.deleteMany({ where: { courseId: id, userId } });
+        }
         return NextResponse.json({ success: true, ...(await courseStaff(id)) });
     } catch {
         return NextResponse.json({ success: false, error: "No se pudo quitar el acceso" }, { status: 500 });

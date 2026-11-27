@@ -445,6 +445,8 @@ model Invitation {
   // Cuenta creada al aceptar la invitación.
   userId      String?   @map("user_id")
   invitedById String?   @map("invited_by_id")
+  // 26-nov-2026: cursos a los que tendrá acceso al aceptar (CourseCollaborator).
+  courseIds   String[]  @default([]) @map("course_ids")
   createdAt   DateTime  @default(now()) @map("created_at")
   invitedBy   User?     @relation("InvitationsSent", fields: [invitedById], references: [id], onDelete: SetNull)
 
