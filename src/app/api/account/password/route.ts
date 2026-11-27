@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity, requestIp } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { hashPassword, isHashedPassword, passwordProblem, verifyHashedPassword } from "@/lib/password";
@@ -37,5 +38,6 @@ export async function POST(request: NextRequest) {
     }
 
     await prisma.user.update({ where: { id: user.id }, data: { password: hashPassword(newPassword) } });
+    await logActivity({ userId: user.id, action: "auth.password_changed", ip: requestIp(request.headers) });
     return NextResponse.json({ success: true });
 }

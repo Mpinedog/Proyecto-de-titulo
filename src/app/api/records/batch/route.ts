@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { requireAssessmentAccess, requireStaff } from "@/lib/authz";
 import { parseUploadUrl, submissionsFolder, uploadExists } from "@/lib/storage";
@@ -232,6 +233,7 @@ export async function POST(request: NextRequest) {
             );
         }
 
+        await logActivity({ userId: staff.session.id, action: "submissions.uploaded", assessmentId, details: { count: saved, errors: errors.length } });
         return NextResponse.json({ success: true, saved, results, errors });
     } catch (e) {
         console.error("[records/batch]", e);

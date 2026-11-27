@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { invitationLink, invitationStatus, newInviteToken } from "@/lib/invitations";
@@ -15,7 +16,8 @@ async function requireAdmin() {
 }
 
 export async function POST(request: NextRequest, context: { params: Promise<{ id: string }> }) {
-    if (!(await requireAdmin())) return NextResponse.json({ success: false, error: "No autorizado" }, { status: 403 });
+    const admin = await requireAdmin();
+    if (!admin) return NextResponse.json({ success: false, error: "No autorizado" }, { status: 403 });
     const { id } = await context.params;
 
     const current = await prisma.invitation.findUnique({ where: { id }, select: { acceptedAt: true, email: true } });
@@ -30,11 +32,13 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
 
     const { token, tokenHash, expiresAt } = newInviteToken();
     await prisma.invitation.update({ where: { id }, data: { tokenHash, expiresAt, revokedAt: null } });
+    await logActivity({ userId: admin.id, action: "admin.invitation_created", details: { email: current.email, renewed: true } });
     return NextResponse.json({ success: true, link: invitationLink(request.nextUrl.origin, token), expiresAt });
 }
 
 export async function DELETE(_request: NextRequest, context: { params: Promise<{ id: string }> }) {
-    if (!(await requireAdmin())) return NextResponse.json({ success: false, error: "No autorizado" }, { status: 403 });
+    const admin = await requireAdmin();
+    if (!admin) return NextResponse.json({ success: false, error: "No autorizado" }, { status: 403 });
     const { id } = await context.params;
 
     const current = await prisma.invitation.findUnique({ where: { id } });
@@ -46,5 +50,6 @@ export async function DELETE(_request: NextRequest, context: { params: Promise<{
         );
     }
     await prisma.invitation.update({ where: { id }, data: { revokedAt: current.revokedAt ?? new Date() } });
+    await logActivity({ userId: admin.id, action: "admin.invitation_revoked", details: { email: current.email } });
     return NextResponse.json({ success: true });
 }

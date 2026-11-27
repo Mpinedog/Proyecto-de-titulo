@@ -46,6 +46,9 @@ model User {
   createdAt       DateTime     @default(now()) @map("created_at")
   correctionLimit        Int?  @map("correction_limit")
   maxTokensPerCorrection Int?  @map("max_tokens_per_correction")
+  // 27-nov-2026: último momento en que la cuenta usó la app (se actualiza
+  // como mucho cada 5 minutos, ver src/lib/activity.ts).
+  lastSeenAt      DateTime?    @map("last_seen_at")
   courses         Course[]     @relation("ProfessorCourses")
   collaborations  CourseCollaborator[] @relation("CourseCollaborations")
   enrollments     Enrollment[]
@@ -54,6 +57,7 @@ model User {
   rubricTemplates RubricTemplate[]
   traces          EvaluationTrace[] @relation("TraceProfessor")
   invitationsSent Invitation[] @relation("InvitationsSent")
+  activityEvents  ActivityEvent[]
 
   @@map("users")
 }
@@ -737,4 +741,33 @@ model GradingJobItem {
   @@index([jobId, status])
   @@index([submissionId])
   @@map("grading_job_items")
+}
+
+// 27-nov-2026: registro de actividad de los usuarios (src/lib/activity.ts):
+// quién hizo qué y cuándo (entradas, correcciones, revisiones, cambios en
+// cursos y evaluaciones, administración). Lo ve el ADMIN en Administración →
+// Actividad. Los ids de curso, evaluación y entrega no son claves foráneas:
+// el registro se conserva aunque se borre lo que menciona. No guarda nombres
+// de alumnos: solo ids y conteos.
+model ActivityEvent {
+  id           String   @id @default(uuid())
+  // Quién: la cuenta que actuó (null en un login fallido con un correo que no existe).
+  userId       String?  @map("user_id")
+  // auth.login, grading.ai, course.created, ... (ver ACTIVITY_ACTIONS)
+  action       String
+  // Correo escrito en un login fallido.
+  email        String?
+  courseId     String?  @map("course_id")
+  assessmentId String?  @map("assessment_id")
+  submissionId String?  @map("submission_id")
+  // Detalle de la acción (títulos, conteos, nota), para mostrarla sin consultar lo borrado.
+  details      Json?
+  ip           String?
+  createdAt    DateTime @default(now()) @map("created_at")
+  user         User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([action, createdAt])
+  @@index([createdAt])
+  @@map("activity_events")
 }

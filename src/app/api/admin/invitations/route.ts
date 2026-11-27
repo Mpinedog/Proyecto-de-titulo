@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { isValidEmail, normalizeEmail } from "@/lib/studentIdentity";
@@ -71,6 +72,7 @@ export async function POST(request: NextRequest) {
             select: { id: true, email: true, name: true, role: true, expiresAt: true },
         });
     });
+    await logActivity({ userId: admin.id, action: "admin.invitation_created", details: { email: invitation.email, role: invitation.role } });
 
     return NextResponse.json(
         { success: true, invitation, link: invitationLink(request.nextUrl.origin, token) },

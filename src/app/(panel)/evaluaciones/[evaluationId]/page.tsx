@@ -6,6 +6,7 @@ import { Clock, ArrowLeft, Brain, Check, Eye, History, Pencil, RefreshCw, Save, 
 import { Card, Button, Modal, PageHeader, StatCard } from "@/components/common";
 import { DEFAULT_PASSING_PCT, percentageToGrade, rubricBonusTotal, rubricMaxTotal } from "@/lib/grading";
 import { exportEvaluationExcel } from "@/lib/excelExport";
+import { reportActivity } from "@/lib/activityClient";
 import { formatDuration } from "@/lib/duration";
 import { uploadPautaFile } from "@/lib/uploadClient";
 import { effortLabel, getModel, modelBadgeClass, modelLabel, modelsByProvider, thinkingLabel, type Provider } from "@/lib/models";
@@ -687,6 +688,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
             criteria: criteria.map((c) => ({ id: c.id, name: c.name, maxScore: num(c.maxScore), isBonus: c.isBonus === true })),
             submissions,
         });
+        reportActivity("export.excel", { assessmentId: evaluationId, rows: submissions.length });
     }
 
     // 26-sep-2026: el cliente llamaba a /grade una vez por entrega, en serie,

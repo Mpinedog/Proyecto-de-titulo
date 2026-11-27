@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity, requestIp } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { buildSessionCookie, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS } from "@/lib/session";
 import { hashPassword, passwordProblem } from "@/lib/password";
@@ -92,6 +93,12 @@ export async function POST(request: NextRequest, context: { params: Promise<{ to
                 });
             }
             return created;
+        });
+        await logActivity({
+            userId: user.id,
+            action: "auth.account_created",
+            ip: requestIp(request.headers),
+            details: { role: user.role, courses: invitation.courseIds.length },
         });
 
         const response = NextResponse.json({ success: true, redirectTo: "/inicio" });

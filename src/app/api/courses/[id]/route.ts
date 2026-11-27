@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { courseTiming } from "@/lib/gradingTiming";
 import { prisma } from "@/lib/prisma";
 import { requireCourseAccess, requireCourseManage, isAdmin } from "@/lib/authz";
@@ -91,6 +92,12 @@ export async function PUT(
             }
             return tx.course.update({ where: { id }, data, include: { professor: { select: { id: true, name: true } } } });
         });
+        await logActivity({
+            userId: auth.session.id,
+            action: "course.updated",
+            courseId: id,
+            details: { name: course.name, ...(data.professorId ? { newProfessorId: data.professorId } : {}) },
+        });
         return NextResponse.json({ success: true, course });
     } catch {
         return NextResponse.json({ success: false, error: "Error al actualizar curso" }, { status: 500 });
@@ -109,7 +116,8 @@ export async function DELETE(
         // 26-sep-2026: se borran también los archivos (pruebas y pautas) de
         // sus evaluaciones; antes quedaban huérfanos en el servidor.
         const assessments = await prisma.assessment.findMany({ where: { courseId: id }, select: { id: true } });
-        await prisma.course.delete({ where: { id } });
+        const deleted = await prisma.course.delete({ where: { id } });
+        await logActivity({ userId: auth.session.id, action: "course.deleted", courseId: id, details: { name: deleted.name, assessments: assessments.length } });
         await deleteUploadFolders(assessments.flatMap((a) => [submissionsFolder(a.id), pautaFolder(a.id)]));
         return NextResponse.json({ success: true });
     } catch {

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { DEFAULT_PASSING_PCT } from "@/lib/grading";
 import { checkCorrectionLimit } from "@/lib/correctionLimit";
 import { requireAssessmentAccess } from "@/lib/authz";
@@ -24,6 +25,7 @@ export async function POST(
     const { id } = await context.params;
     const auth = await requireAssessmentAccess(id);
     if (!auth.ok) return auth.response;
+    let submissionForLog: string | null = null;
 
     try {
         // Los ADMIN no están sujetos al límite de correcciones del profesor.
@@ -45,12 +47,21 @@ export async function POST(
             return NextResponse.json({ success: false, error: "submissionId es requerido" }, { status: 400 });
         }
 
+        submissionForLog = submissionId;
         const prepared = await prepareGrading(id, submissionId);
         const result = await runGrading(prepared, {
             passingPercentage,
             maxTokens: limitCheck.maxTokensPerCorrection,
         });
         await saveGrading(prepared, result, Date.now() - startTime);
+        await logActivity({
+            userId: auth.session.id,
+            action: "grading.ai",
+            courseId: auth.assessment.courseId,
+            assessmentId: id,
+            submissionId,
+            details: { grade: result.nota, model: result.modelUsed, via: "individual", ms: Date.now() - startTime },
+        });
 
         return NextResponse.json({
             success: true,
@@ -70,6 +81,16 @@ export async function POST(
             executionTimeMs: result.executionTimeMs,
         });
     } catch (error) {
+        if (submissionForLog) {
+            await logActivity({
+                userId: auth.session.id,
+                action: "grading.ai_failed",
+                courseId: auth.assessment.courseId,
+                assessmentId: id,
+                submissionId: submissionForLog,
+                details: { error: error instanceof Error ? error.message.slice(0, 300) : "error", via: "individual" },
+            });
+        }
         if (error instanceof GradingError) {
             return NextResponse.json({ success: false, error: error.message }, { status: error.status });
         }

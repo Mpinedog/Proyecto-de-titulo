@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { isAdmin, requireStaff } from "@/lib/authz";
 import { PROVIDERS, catalogModels, modelLabel, supportsToolLoop, type Provider } from "@/lib/models";
 import { ensureModelCatalog } from "@/lib/bedrockCatalog";
@@ -82,5 +83,6 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ success: false, error: `Ya existe una ruta con la clave "${parsed.data.subject}".` }, { status: 409 });
     }
     const policy = await prisma.routingPolicy.create({ data: { ...parsed.data, source: "manual" } });
+    await logActivity({ userId: auth.session.id, action: "admin.routing_updated", details: { subject: policy.subject, model: policy.model, twoStep: policy.twoStep, change: "creada" } });
     return NextResponse.json({ success: true, policy, warnings: parsed.warnings });
 }

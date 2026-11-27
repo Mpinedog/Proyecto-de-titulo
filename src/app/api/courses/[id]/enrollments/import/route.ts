@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { requireCourseAccess } from "@/lib/authz";
 import {
@@ -114,6 +115,14 @@ export async function POST(
             }
         }
 
+        if (newEnrollments + completedPlaceholders > 0) {
+            await logActivity({
+                userId: auth.session.id,
+                action: "course.students_enrolled",
+                courseId,
+                details: { count: newEnrollments + completedPlaceholders, viaImport: true, errors: errors.length },
+            });
+        }
         return NextResponse.json({ success: true, newUsers, newEnrollments, alreadyEnrolled, completedPlaceholders, errors });
     } catch (e) {
         console.error(e);

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { requireStaff, requireCourseAccess, ownCoursesWhere } from "@/lib/authz";
 
@@ -51,6 +52,7 @@ export async function POST(request: NextRequest) {
             data: { courseId, title, description, maxTotalScore },
         });
 
+        await logActivity({ userId: staff.session.id, action: "assessment.created", courseId, assessmentId: assessment.id, details: { title } });
         return NextResponse.json({ success: true, evaluation: assessment }, { status: 201 });
     } catch {
         return NextResponse.json({ success: false, error: "Error al crear evaluación" }, { status: 500 });

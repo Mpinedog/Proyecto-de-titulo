@@ -1,4 +1,5 @@
 import { after, NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { requireAssessmentAccess } from "@/lib/authz";
 import { checkCorrectionLimit } from "@/lib/correctionLimit";
@@ -110,6 +111,15 @@ export async function POST(request: NextRequest, context: Ctx) {
         const origin = request.nextUrl.origin;
         const chains = Math.min(JOB_CHAINS, added);
         after(() => Promise.all(Array.from({ length: chains }, () => kickJob(origin, jobId))));
+    }
+    if (added > 0) {
+        await logActivity({
+            userId: auth.session.impersonatedBy?.id ?? auth.session.id,
+            action: "grading.batch_started",
+            courseId: auth.assessment.courseId,
+            assessmentId: id,
+            details: { count: added, jobId },
+        });
     }
     console.info(`[gradingJobs] ${auth.session.id} encoló ${added} entrega(s) en ${jobId} (evaluación ${id})`);
     return NextResponse.json({ success: true, added, job: await jobSnapshot(jobId) });

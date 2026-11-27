@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { requireCourseAccess } from "@/lib/authz";
 import { normalizeRut, normalizeEmail, isValidEmail, formatStudentName } from "@/lib/studentIdentity";
@@ -123,6 +124,7 @@ export async function POST(
                         include: { student: { select: { id: true, name: true, email: true } } },
                     });
                 });
+                await logActivity({ userId: auth.session.id, action: "course.students_enrolled", courseId, details: { count: 1 } });
                 return NextResponse.json({ success: true, enrollment, createdUser: false, completedPlaceholder: true });
             }
             // 21-sep-2026: contraseña default hasheada, no en texto plano
@@ -150,6 +152,7 @@ export async function POST(
             include: { student: { select: { id: true, name: true, email: true } } },
         });
 
+        await logActivity({ userId: auth.session.id, action: "course.students_enrolled", courseId, details: { count: 1 } });
         return NextResponse.json({ success: true, enrollment, createdUser }, { status: 201 });
     } catch (e) {
         return errorResponse("Error al inscribir al alumno", e);
@@ -201,10 +204,12 @@ export async function DELETE(
             }
 
             await prisma.enrollment.delete({ where: { id: enrollment.id } });
+            await logActivity({ userId: auth.session.id, action: "course.student_removed", courseId, details: { count: 1 } });
             return NextResponse.json({ success: true, deleted: 1 });
         }
 
         const { count } = await prisma.enrollment.deleteMany({ where: { courseId } });
+        if (count > 0) await logActivity({ userId: auth.session.id, action: "course.student_removed", courseId, details: { count, all: true } });
         return NextResponse.json({ success: true, deleted: count });
     } catch (e) {
         return errorResponse("Error al eliminar inscripciones", e);

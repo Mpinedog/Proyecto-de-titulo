@@ -7,6 +7,7 @@ import {
     SESSION_COOKIE_NAME,
 } from "./session";
 import { isDevStage } from "./stage";
+import { recordPresence } from "./activity";
 
 export type SessionUser = {
     id: string;
@@ -25,8 +26,13 @@ export async function getSession(): Promise<SessionUser | null> {
     if (cookie?.value) {
         const parsed = await parseSessionCookie(cookie.value);
         if (parsed) {
-            const user = await prisma.user.findUnique({ where: { id: parsed.id }, select: USER_SELECT });
-            if (user) {
+            const found = await prisma.user.findUnique({ where: { id: parsed.id }, select: { ...USER_SELECT, lastSeenAt: true } });
+            if (found) {
+                // 27-nov-2026: último acceso y «entradas» (src/lib/activity.ts).
+                // Siempre de la cuenta real: el ADMIN que personifica no cuenta
+                // como un acceso del profesor.
+                const { lastSeenAt, ...user } = found;
+                await recordPresence(user.id, lastSeenAt);
                 const viewing = user.role === "ADMIN" ? await impersonatedProfessor(cookieStore, user.id) : null;
                 if (viewing) return { ...(viewing as SessionUser), impersonatedBy: { id: user.id, name: user.name } };
                 return user as SessionUser;
