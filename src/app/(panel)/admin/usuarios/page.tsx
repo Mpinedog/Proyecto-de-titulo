@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Pencil, Trash2, Search, Infinity, UserPlus, Copy, Check, Mail, RefreshCw, Ban } from "lucide-react";
+import { Pencil, Trash2, Search, Infinity, UserPlus, Copy, Check, Mail, RefreshCw, Ban, Eye } from "lucide-react";
 import { AdminTabs } from "../AdminTabs";
 import { DEFAULT_MAX_TOKENS } from "@/lib/models";
 import { displayStudentEmail } from "@/lib/studentIdentity";
@@ -210,6 +210,19 @@ export default function UsuariosPage() {
             setCopied(false);
             alert("No se pudo copiar automáticamente: selecciona el link y cópialo a mano.");
         }
+    }
+
+    // 26-nov-2026: ver la app como un profesor, en solo lectura (una hora).
+    async function viewAs(u: User) {
+        if (!window.confirm(`¿Ver Mateo como ${u.name}?\nVerás lo mismo que ve esta persona, en solo lectura: no podrás cambiar nada hasta volver a tu cuenta.`)) return;
+        const res = await fetch("/api/admin/impersonation", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ userId: u.id }),
+        });
+        const data = await res.json().catch(() => null) as { success: boolean; error?: string; redirectTo?: string } | null;
+        if (data?.success) window.location.assign(data.redirectTo ?? "/inicio");
+        else alert(data?.error ?? "No se pudo ver la app como esta persona.");
     }
 
     function openEdit(u: User) {
@@ -485,6 +498,17 @@ export default function UsuariosPage() {
                                             </td>
                                             <td className="text-end">
                                                 <div className="d-flex gap-1 justify-content-end">
+                                                    {u.role === "PROFESSOR" && (
+                                                        <button
+                                                            type="button"
+                                                            className="btn btn-outline-primary btn-sm"
+                                                            onClick={() => void viewAs(u)}
+                                                            title={`Ver la app como ${u.name} (solo lectura)`}
+                                                            aria-label={`Ver la app como ${u.name}`}
+                                                        >
+                                                            <Eye size={13} />
+                                                        </button>
+                                                    )}
                                                     <button
                                                         type="button"
                                                         className="btn btn-outline-secondary btn-sm"

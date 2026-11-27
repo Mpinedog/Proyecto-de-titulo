@@ -88,3 +88,42 @@ export async function parseSessionCookie(value: string): Promise<SessionInfo | n
         return null;
     }
 }
+
+// 26-nov-2026: personificación (solo ADMIN). Una segunda cookie firmada dice a
+// qué profesor está viendo el ADMIN; la cookie de sesión del ADMIN no cambia.
+// getSession() devuelve al profesor solo si esta cookie es válida, no venció
+// y la firmó el mismo ADMIN de la sesión. El campo `kind` impide usar una
+// cookie de sesión como de personificación o al revés.
+
+export const IMPERSONATION_COOKIE_NAME = "examai_impersonate";
+export const IMPERSONATION_MAX_AGE_SECONDS = 60 * 60;
+
+export type ImpersonationInfo = { adminId: string; targetId: string };
+
+export async function buildImpersonationCookie(adminId: string, targetId: string): Promise<string> {
+    const exp = Math.floor(Date.now() / 1000) + IMPERSONATION_MAX_AGE_SECONDS;
+    const payload = toBase64Url(encoder.encode(JSON.stringify({ kind: "impersonation", adminId, targetId, exp })));
+    const signature = new Uint8Array(await crypto.subtle.sign("HMAC", await getKey(), encoder.encode(payload)));
+    return `${payload}.${toBase64Url(signature)}`;
+}
+
+export async function parseImpersonationCookie(value: string): Promise<ImpersonationInfo | null> {
+    const dot = value.indexOf(".");
+    if (dot <= 0 || dot === value.length - 1) return null;
+    const payload = value.slice(0, dot);
+    const key = await getKey();
+    try {
+        if (!(await crypto.subtle.verify("HMAC", key, fromBase64Url(value.slice(dot + 1)), encoder.encode(payload)))) return null;
+        const data = JSON.parse(decoder.decode(fromBase64Url(payload))) as Record<string, unknown>;
+        if (data.kind !== "impersonation" || typeof data.adminId !== "string" || typeof data.targetId !== "string") return null;
+        if (typeof data.exp !== "number" || data.exp < Date.now() / 1000) return null;
+        return { adminId: data.adminId, targetId: data.targetId };
+    } catch {
+        return null;
+    }
+}
+
+/** Métodos que no cambian nada: los únicos permitidos mientras se personifica. */
+export function isReadOnlyMethod(method: string): boolean {
+    return method === "GET" || method === "HEAD" || method === "OPTIONS";
+}
