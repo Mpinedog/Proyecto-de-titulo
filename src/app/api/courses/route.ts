@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { requireStaff, ownCoursesWhere, isAdmin, courseAccess } from "@/lib/authz";
 import { findStaffUser } from "@/lib/courseStaff";
@@ -74,6 +75,7 @@ export async function POST(request: NextRequest) {
             include: { professor: { select: { id: true, name: true } } },
         });
 
+        await logActivity({ userId: session.id, action: "course.created", courseId: course.id, details: { name: course.name, semester: course.semester } });
         return NextResponse.json({ success: true, course }, { status: 201 });
     } catch {
         return NextResponse.json({ success: false, error: "Error al crear curso" }, { status: 500 });

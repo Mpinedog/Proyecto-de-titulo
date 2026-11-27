@@ -5,6 +5,7 @@ const TABS = [
     { key: "resumen", href: "/admin", label: "Resumen" },
     { key: "ejecuciones", href: "/admin/ejecuciones", label: "Ejecuciones" },
     { key: "usuarios", href: "/admin/usuarios", label: "Usuarios" },
+    { key: "actividad", href: "/admin/actividad", label: "Actividad" },
     { key: "laboratorio", href: "/admin/laboratorio", label: "Laboratorio de transcripción" },
 ] as const;
 

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { isAdmin, requireStaff } from "@/lib/authz";
 import { prisma } from "@/lib/prisma";
 import { parsePolicyInput } from "@/lib/routingPolicyEdit";
@@ -35,6 +36,7 @@ export async function PATCH(request: NextRequest, context: Params) {
     if ("error" in parsed) return NextResponse.json({ success: false, error: parsed.error }, { status: 400 });
     // parsed.data.subject es current.subject (forzado arriba): no cambia.
     const policy = await prisma.routingPolicy.update({ where: { id }, data: { ...parsed.data, source: "manual" } });
+    await logActivity({ userId: auth.session.id, action: "admin.routing_updated", details: { subject: policy.subject, model: policy.model, twoStep: policy.twoStep, change: "editada" } });
     return NextResponse.json({ success: true, policy, warnings: parsed.warnings });
 }
 
@@ -50,5 +52,6 @@ export async function DELETE(_request: NextRequest, context: Params) {
     // Las evaluaciones de esta asignatura quedan sin asignatura (onDelete: SetNull) y usan General.
     const assessments = await prisma.assessment.count({ where: { subjectCategory: current.subject } });
     await prisma.routingPolicy.delete({ where: { id } });
+    await logActivity({ userId: auth.session.id, action: "admin.routing_updated", details: { subject: current.subject, change: "borrada" } });
     return NextResponse.json({ success: true, assessments });
 }

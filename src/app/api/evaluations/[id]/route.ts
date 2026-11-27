@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { requireAssessmentAccess } from "@/lib/authz";
 import { deleteUploadFolders, pautaFolder, submissionsFolder } from "@/lib/storage";
@@ -111,6 +112,13 @@ export async function PUT(
         }
 
         const updated = await prisma.assessment.update({ where: { id }, data });
+        await logActivity({
+            userId: auth.session.id,
+            action: "assessment.updated",
+            courseId: auth.assessment.courseId,
+            assessmentId: id,
+            details: { title: updated.title, fields: Object.keys(data) },
+        });
         return NextResponse.json({ success: true, evaluation: updated });
     } catch {
         return NextResponse.json({ success: false, error: "Error al actualizar evaluación" }, { status: 500 });
@@ -126,7 +134,8 @@ export async function DELETE(
     if (!auth.ok) return auth.response;
 
     try {
-        await prisma.assessment.delete({ where: { id } });
+        const deleted = await prisma.assessment.delete({ where: { id } });
+        await logActivity({ userId: auth.session.id, action: "assessment.deleted", courseId: auth.assessment.courseId, assessmentId: id, details: { title: deleted.title } });
         // 26-sep-2026: también sus archivos; antes quedaban huérfanos.
         await deleteUploadFolders([submissionsFolder(id), pautaFolder(id)]);
         return NextResponse.json({ success: true });

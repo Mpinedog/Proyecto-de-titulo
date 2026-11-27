@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { requireSubmissionAccess } from "@/lib/authz";
 import { checkCorrectionLimit } from "@/lib/correctionLimit";
@@ -134,6 +135,7 @@ export async function POST(_request: NextRequest, context: { params: Promise<{ i
     try {
         const transcription = await transcribeExam(input, { assessmentId: auth.submission.assessmentId, submissionId: id });
         await storeTranscription(id, submission.fileUrl, transcription);
+        await logActivity({ userId: auth.session.id, action: "transcription.redone", assessmentId: auth.submission.assessmentId, submissionId: id });
     } catch (e) {
         return NextResponse.json({ success: false, error: `No se pudo transcribir el examen: ${describeProviderError(e)}.` }, { status: 502 });
     }
@@ -169,6 +171,7 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
             transcriptionEditedById: auth.session.id,
         },
     });
+    await logActivity({ userId: auth.session.id, action: "transcription.edited", assessmentId: auth.submission.assessmentId, submissionId: id, details: { chars: text.length } });
     const updated = await loadState(id);
     return NextResponse.json(updated!.body);
 }

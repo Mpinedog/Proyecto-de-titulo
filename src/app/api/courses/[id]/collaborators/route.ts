@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { requireCourseAccess, requireCourseManage } from "@/lib/authz";
 import { addCourseToPendingInvitation, courseStaff, findStaffUser } from "@/lib/courseStaff";
@@ -32,6 +33,7 @@ export async function POST(request: NextRequest, context: Ctx) {
             // Sin cuenta todavía, pero invitado: el acceso queda guardado en la
             // invitación y se aplica cuando la acepte.
             if (!body?.userId && (await addCourseToPendingInvitation(body?.email, id))) {
+                await logActivity({ userId: auth.session.id, action: "course.access_granted", courseId: id, details: { email: String(body?.email ?? ""), pendingInvitation: true } });
                 return NextResponse.json({ success: true, pendingInvitation: true, ...(await courseStaff(id)) });
             }
             return NextResponse.json({ success: false, error: target.error }, { status: 400 });
@@ -45,6 +47,7 @@ export async function POST(request: NextRequest, context: Ctx) {
             update: {},
             create: { courseId: id, userId: target.id },
         });
+        await logActivity({ userId: auth.session.id, action: "course.access_granted", courseId: id, details: { targetUserId: target.id, targetName: target.name } });
         return NextResponse.json({ success: true, ...(await courseStaff(id)) });
     } catch {
         return NextResponse.json({ success: false, error: "No se pudo dar acceso al curso" }, { status: 500 });
@@ -73,6 +76,12 @@ export async function DELETE(request: NextRequest, context: Ctx) {
         } else {
             await prisma.courseCollaborator.deleteMany({ where: { courseId: id, userId } });
         }
+        await logActivity({
+            userId: auth.session.id,
+            action: "course.access_removed",
+            courseId: id,
+            details: userId ? { targetUserId: userId } : { invitationId: invitationId ?? null },
+        });
         return NextResponse.json({ success: true, ...(await courseStaff(id)) });
     } catch {
         return NextResponse.json({ success: false, error: "No se pudo quitar el acceso" }, { status: 500 });

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { courseAccess } from "@/lib/authz";
@@ -154,6 +155,13 @@ export async function POST(
             include: { rubricCriteria: { orderBy: { name: "asc" } } },
         });
 
+        await logActivity({
+            userId: session.id,
+            action: "assessment.pauta_read",
+            courseId: updated?.courseId ?? null,
+            assessmentId: id,
+            details: { questions: updated?.rubricCriteria.length ?? 0, model: pautaModel ?? null, warning: structureWarning ?? null },
+        });
         return NextResponse.json({
             success: true,
             rubricFileUrl,

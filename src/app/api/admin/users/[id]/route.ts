@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { hashPassword, passwordProblem } from "@/lib/password";
@@ -66,6 +67,7 @@ export async function PATCH(
         select: { id: true, name: true, email: true, role: true, createdAt: true, correctionLimit: true, maxTokensPerCorrection: true },
     });
 
+    await logActivity({ userId: session.id, action: "admin.user_updated", details: { targetUserId: user.id, targetName: user.name, fields: Object.keys(data) } });
     return NextResponse.json({ success: true, user });
 }
 
@@ -84,6 +86,7 @@ export async function DELETE(
         return NextResponse.json({ error: "No puedes eliminarte a ti mismo" }, { status: 400 });
     }
 
-    await prisma.user.delete({ where: { id } });
+    const removed = await prisma.user.delete({ where: { id } });
+    await logActivity({ userId: session.id, action: "admin.user_deleted", details: { targetUserId: id, targetName: removed.name, targetEmail: removed.email } });
     return NextResponse.json({ success: true });
 }

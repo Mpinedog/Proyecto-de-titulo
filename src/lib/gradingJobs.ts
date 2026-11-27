@@ -4,6 +4,7 @@ import { GradingError, prepareGrading, runGrading, saveGrading } from "./grading
 import { classifyProviderError } from "./llmRetry";
 import { describeProviderError } from "./pautaStructure";
 import { jobKey } from "./gradingJobKey";
+import { logActivity } from "./activity";
 
 export { isValidJobKey } from "./gradingJobKey";
 
@@ -156,7 +157,7 @@ export async function processNext(jobId: string): Promise<boolean> {
             assessmentId: true,
             createdById: true,
             passingPercentage: true,
-            assessment: { select: { course: { select: { professorId: true } } } },
+            assessment: { select: { courseId: true, course: { select: { professorId: true } } } },
         },
     });
     if (!job || job.status !== "running") return false;
@@ -201,11 +202,27 @@ export async function processNext(jobId: string): Promise<boolean> {
             where: { id: item.id },
             data: { status: "done", grade: result.nota, error: null, finishedAt: new Date() },
         });
+        await logActivity({
+            userId: job.createdById,
+            action: "grading.ai",
+            courseId: job.assessment.courseId,
+            assessmentId: job.assessmentId,
+            submissionId: item.submissionId,
+            details: { grade: result.nota, model: result.modelUsed, via: "lote", jobId, ms: Date.now() - startedAt },
+        });
     } catch (error) {
         console.error("[gradingJobs] falló una entrega", jobId, item.submissionId, error);
         await prisma.gradingJobItem.update({
             where: { id: item.id },
             data: { status: "error", error: errorMessage(error), finishedAt: new Date() },
+        });
+        await logActivity({
+            userId: job.createdById,
+            action: "grading.ai_failed",
+            courseId: job.assessment.courseId,
+            assessmentId: job.assessmentId,
+            submissionId: item.submissionId,
+            details: { error: errorMessage(error).slice(0, 300), via: "lote", jobId },
         });
     }
     await prisma.gradingJob.update({ where: { id: jobId }, data: { updatedAt: new Date() } }).catch(() => null);

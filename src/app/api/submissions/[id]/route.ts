@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { requireSubmissionAccess } from "@/lib/authz";
 
@@ -136,6 +137,13 @@ export async function PATCH(
             },
         });
 
+        await logActivity({
+            userId: session.id,
+            action: newStatus === "PUBLISHED" ? "grading.published" : "grading.reviewed",
+            assessmentId: auth.submission.assessmentId,
+            submissionId: id,
+            details: { grade: body.finalGrade ?? null, score: body.finalTotalScore ?? null },
+        });
         return NextResponse.json({ success: true, submission: updated });
     } catch {
         return NextResponse.json({ success: false, error: "Error al actualizar calificación" }, { status: 500 });

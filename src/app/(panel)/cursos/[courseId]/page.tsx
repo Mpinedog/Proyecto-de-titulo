@@ -6,6 +6,7 @@ import { Card, Button, Modal } from "@/components/common";
 import { ClickableRow } from "@/components/ClickableRow";
 import { formatDuration } from "@/lib/duration";
 import { exportGradebookExcel } from "@/lib/excelExport";
+import { reportActivity } from "@/lib/activityClient";
 import { displayStudentEmail } from "@/lib/studentIdentity";
 import { CourseStaffTab } from "./CourseStaffTab";
 
@@ -660,6 +661,7 @@ export default function CursoDetallePage({ params }: { params: Promise<{ courseI
                         assessmentAverages,
                         overallAverage,
                     });
+                    reportActivity("export.excel", { courseId, rows: rows.length });
                 }
 
                 return (

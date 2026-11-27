@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { DEFAULT_PASSING_PCT, percentageToGrade } from "@/lib/grading";
 import { requireAssessmentAccess } from "@/lib/authz";
@@ -94,6 +95,14 @@ export async function PATCH(
             }
         });
 
+        await logActivity({
+            userId: auth.session.id,
+            action: "grading.scores_edited",
+            courseId: auth.assessment.courseId,
+            assessmentId,
+            submissionId,
+            details: { questions: body.scores?.length ?? 0, grade, score: totalScore },
+        });
         return NextResponse.json({ success: true, totalScore, grade, status: newStatus });
     } catch (e) {
         console.error(e);

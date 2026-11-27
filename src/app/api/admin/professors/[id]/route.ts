@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 
@@ -37,5 +38,6 @@ export async function PATCH(
         select: { id: true, correctionLimit: true, maxTokensPerCorrection: true },
     });
 
+    await logActivity({ userId: session.id, action: "admin.limits_updated", details: { targetUserId: id, correctionLimit: user.correctionLimit, maxTokensPerCorrection: user.maxTokensPerCorrection } });
     return NextResponse.json({ success: true, user });
 }

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity, requestIp } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import {
@@ -40,6 +41,7 @@ export async function POST(request: NextRequest) {
     }
 
     console.info(`[personificación] inicio: admin ${session.id} ve la app como ${target.id}`);
+    await logActivity({ userId: session.id, action: "admin.impersonation_started", ip: requestIp(request.headers), details: { targetUserId: target.id, targetName: target.name } });
     const response = NextResponse.json({ success: true, redirectTo: "/inicio" });
     response.cookies.set(
         IMPERSONATION_COOKIE_NAME,
@@ -53,6 +55,7 @@ export async function DELETE() {
     const session = await getSession();
     if (session?.impersonatedBy) {
         console.info(`[personificación] fin: admin ${session.impersonatedBy.id} deja de ver la app como ${session.id}`);
+        await logActivity({ userId: session.impersonatedBy.id, action: "admin.impersonation_ended", details: { targetUserId: session.id, targetName: session.name } });
     }
     const response = NextResponse.json({ success: true, redirectTo: "/admin/usuarios" });
     response.cookies.set(IMPERSONATION_COOKIE_NAME, "", cookieOptions(0));

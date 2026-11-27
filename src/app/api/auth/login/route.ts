@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { buildSessionCookie, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS } from "@/lib/session";
 import { hashPassword, isHashedPassword, verifyHashedPassword } from "@/lib/password";
@@ -35,6 +36,7 @@ export async function POST(request: NextRequest) {
 
         if (!user) {
             await recordLoginFailure(normalizedEmail, ip);
+            await logActivity({ userId: null, action: "auth.login_failed", email: normalizedEmail, ip, details: { reason: "sin cuenta" } });
             return NextResponse.json({ success: false, error: "Credenciales inválidas" }, { status: 401 });
         }
 
@@ -52,6 +54,7 @@ export async function POST(request: NextRequest) {
 
         if (!passwordOk) {
             await recordLoginFailure(normalizedEmail, ip);
+            await logActivity({ userId: user.id, action: "auth.login_failed", email: normalizedEmail, ip, details: { reason: "contraseña incorrecta" } });
             return NextResponse.json({ success: false, error: "Credenciales inválidas" }, { status: 401 });
         }
         await clearLoginFailures(normalizedEmail);
@@ -69,6 +72,11 @@ export async function POST(request: NextRequest) {
         if (!isHashedPassword(user.password)) {
             await prisma.user.update({ where: { id: user.id }, data: { password: hashPassword(password) } });
         }
+
+        // 27-nov-2026: registro de actividad. El último acceso queda al día para
+        // que la primera página no cuente además una «entrada» aparte.
+        await prisma.user.update({ where: { id: user.id }, data: { lastSeenAt: new Date() } }).catch(() => null);
+        await logActivity({ userId: user.id, action: "auth.login", ip });
 
         const cookieValue = await buildSessionCookie(user.id, user.role, user.name);
         const redirectTo = "/inicio";

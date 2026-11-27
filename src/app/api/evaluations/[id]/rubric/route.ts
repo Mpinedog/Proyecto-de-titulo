@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { requireAssessmentAccess } from "@/lib/authz";
 import { rubricMaxTotal } from "@/lib/grading";
@@ -62,6 +63,13 @@ export async function PUT(
             include: { rubricCriteria: { orderBy: { name: "asc" } } },
         });
 
+        await logActivity({
+            userId: auth.session.id,
+            action: "assessment.rubric_saved",
+            courseId: auth.assessment.courseId,
+            assessmentId: id,
+            details: { questions: updated?.rubricCriteria.length ?? 0 },
+        });
         return NextResponse.json({ success: true, evaluation: updated });
     } catch {
         return NextResponse.json({ success: false, error: "Error al guardar rúbrica" }, { status: 500 });
