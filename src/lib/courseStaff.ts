@@ -43,8 +43,43 @@ export async function courseStaff(courseId: string) {
         },
     });
     if (!course) return null;
+    const pending = await prisma.invitation.findMany({
+        where: { ...pendingInvitationWhere(), courseIds: { has: courseId } },
+        select: { id: true, email: true, name: true, expiresAt: true },
+        orderBy: { email: "asc" },
+    });
     return {
         professor: course.professor,
         collaborators: course.collaborators.map((c) => ({ ...c.user, since: c.createdAt })),
+        pending,
     };
+}
+
+/** Invitaciones que todavía se pueden aceptar. */
+export function pendingInvitationWhere() {
+    return { acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } };
+}
+
+/**
+ * 26-nov-2026: dar acceso a un curso a alguien invitado que aún no crea su
+ * cuenta. El curso queda en su invitación pendiente y, al aceptarla, pasa a
+ * ser profesor con acceso (ver /api/invitations/[token]). null si no hay
+ * invitación pendiente para ese correo.
+ */
+export async function addCourseToPendingInvitation(email: unknown, courseId: string) {
+    const normalized = typeof email === "string" ? normalizeEmail(email) : "";
+    if (!normalized) return null;
+    const invitation = await prisma.invitation.findFirst({
+        where: { email: normalized, ...pendingInvitationWhere(), role: { in: ["PROFESSOR", "ADMIN"] } },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, courseIds: true },
+    });
+    if (!invitation) return null;
+    if (!invitation.courseIds.includes(courseId)) {
+        await prisma.invitation.update({
+            where: { id: invitation.id },
+            data: { courseIds: { push: courseId } },
+        });
+    }
+    return invitation.id;
 }

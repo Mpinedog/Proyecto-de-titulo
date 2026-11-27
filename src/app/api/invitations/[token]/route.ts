@@ -83,6 +83,14 @@ export async function POST(request: NextRequest, context: { params: Promise<{ to
                 select: { id: true, name: true, role: true },
             });
             await tx.invitation.update({ where: { id: invitation.id }, data: { userId: created.id } });
+            // 26-nov-2026: cursos a los que se le dio acceso antes de crear la cuenta.
+            if (invitation.courseIds.length > 0) {
+                const courses = await tx.course.findMany({ where: { id: { in: invitation.courseIds } }, select: { id: true } });
+                await tx.courseCollaborator.createMany({
+                    data: courses.map((c) => ({ courseId: c.id, userId: created.id })),
+                    skipDuplicates: true,
+                });
+            }
             return created;
         });
 
