@@ -142,8 +142,17 @@ function matchStudent(filename: string, students: Student[]): { student: Student
     let best: Student | null = null;
     let bestScore = 0;
 
+    // 26-nov-2026: los números identifican (folio, número de lista). "Folio_04"
+    // y "Folio 01" comparten "folio" y quedaban como "Probable": si el archivo
+    // y el alumno traen números, tienen que ser los mismos.
+    const asNumber = (w: string) => String(Number(w));
+    const fileNumbers = new Set([...fileWords].filter((w) => /^\d+$/.test(w)).map(asNumber));
+
     for (const student of students) {
         const nameWords = [...tokenize(student.name)];
+
+        const nameNumbers = nameWords.filter((w) => /^\d+$/.test(w)).map(asNumber);
+        if (fileNumbers.size > 0 && nameNumbers.length > 0 && !nameNumbers.every((n) => fileNumbers.has(n))) continue;
 
         const wordScore = nameWords.filter((w) => fileWords.has(w)).length / Math.max(nameWords.length, 1);
 
