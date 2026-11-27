@@ -1,6 +1,11 @@
 import { cookies } from "next/headers";
 import { prisma } from "./prisma";
-import { parseSessionCookie, SESSION_COOKIE_NAME } from "./session";
+import {
+    IMPERSONATION_COOKIE_NAME,
+    parseImpersonationCookie,
+    parseSessionCookie,
+    SESSION_COOKIE_NAME,
+} from "./session";
 import { isDevStage } from "./stage";
 
 export type SessionUser = {
@@ -8,7 +13,11 @@ export type SessionUser = {
     name: string;
     email: string;
     role: "STUDENT" | "PROFESSOR" | "ADMIN";
+    /** 26-nov-2026: el ADMIN que está viendo la app como este profesor (solo lectura). */
+    impersonatedBy?: { id: string; name: string };
 };
+
+const USER_SELECT = { id: true, name: true, email: true, role: true } as const;
 
 export async function getSession(): Promise<SessionUser | null> {
     const cookieStore = await cookies();
@@ -16,11 +25,12 @@ export async function getSession(): Promise<SessionUser | null> {
     if (cookie?.value) {
         const parsed = await parseSessionCookie(cookie.value);
         if (parsed) {
-            const user = await prisma.user.findUnique({
-                where: { id: parsed.id },
-                select: { id: true, name: true, email: true, role: true },
-            });
-            if (user) return user as SessionUser;
+            const user = await prisma.user.findUnique({ where: { id: parsed.id }, select: USER_SELECT });
+            if (user) {
+                const viewing = user.role === "ADMIN" ? await impersonatedProfessor(cookieStore, user.id) : null;
+                if (viewing) return { ...(viewing as SessionUser), impersonatedBy: { id: user.id, name: user.name } };
+                return user as SessionUser;
+            }
         }
     }
 
@@ -39,4 +49,17 @@ export async function getSession(): Promise<SessionUser | null> {
     }
 
     return null;
+}
+
+/**
+ * 26-nov-2026: profesor que el ADMIN está viendo (cookie de personificación
+ * válida, firmada para este mismo ADMIN y que apunta a una cuenta PROFESSOR), o null.
+ */
+async function impersonatedProfessor(cookieStore: Awaited<ReturnType<typeof cookies>>, adminId: string) {
+    const value = cookieStore.get(IMPERSONATION_COOKIE_NAME)?.value;
+    if (!value) return null;
+    const info = await parseImpersonationCookie(value);
+    if (!info || info.adminId !== adminId) return null;
+    const target = await prisma.user.findUnique({ where: { id: info.targetId }, select: USER_SELECT });
+    return target?.role === "PROFESSOR" ? target : null;
 }
