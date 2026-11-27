@@ -129,6 +129,7 @@ model Assessment {
   rubricCriteria   RubricCriteria[]
   submissions      Submission[]
   traces           EvaluationTrace[]
+  gradingJobs      GradingJob[]
 
   @@index([courseId])
   @@map("assessments")
@@ -176,6 +177,7 @@ model Submission {
   student        User       @relation(fields: [studentId], references: [id])
   grading        Grading?
   traces         EvaluationTrace[]
+  gradingJobItems GradingJobItem[]
 
   @@unique([assessmentId, studentId])
   @@index([assessmentId])
@@ -693,4 +695,46 @@ model BedrockModel {
   updatedAt           DateTime @updatedAt @map("updated_at")
 
   @@map("bedrock_models")
+}
+
+// 27-nov-2026: corrección por lotes en el servidor (src/lib/gradingJobs.ts).
+// Antes "Calificar todo" corría en el navegador, una entrega tras otra, y la
+// página tenía que quedar abierta. Ahora se crea un trabajo con una fila por
+// entrega y el servidor las corrige solo, encadenando una llamada por entrega.
+model GradingJob {
+  id                String           @id @default(uuid())
+  assessmentId      String           @map("assessment_id")
+  createdById       String?          @map("created_by_id")
+  // running | done | cancelled | stopped (límite de correcciones alcanzado)
+  status            String           @default("running")
+  passingPercentage Float            @map("passing_percentage")
+  stopReason        String?          @map("stop_reason")
+  createdAt         DateTime         @default(now()) @map("created_at")
+  updatedAt         DateTime         @updatedAt @map("updated_at")
+  finishedAt        DateTime?        @map("finished_at")
+  assessment        Assessment       @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  items             GradingJobItem[]
+
+  @@index([assessmentId, createdAt])
+  @@map("grading_jobs")
+}
+
+model GradingJobItem {
+  id           String     @id @default(uuid())
+  jobId        String     @map("job_id")
+  submissionId String     @map("submission_id")
+  position     Int
+  // pending | running | done | error | cancelled
+  status       String     @default("pending")
+  attempts     Int        @default(0)
+  error        String?
+  grade        Float?
+  startedAt    DateTime?  @map("started_at")
+  finishedAt   DateTime?  @map("finished_at")
+  job          GradingJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, status])
+  @@index([submissionId])
+  @@map("grading_job_items")
 }
