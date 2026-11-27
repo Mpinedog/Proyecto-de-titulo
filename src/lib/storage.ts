@@ -215,8 +215,20 @@ export async function saveUpload(folder: string, originalName: string, bytes: Bu
 }
 
 function uniqueName(originalName: string): string {
-    const safeOriginal = originalName.replace(/[^a-zA-Z0-9.\-_]/g, "_").replace(/^[._-]+/, "") || "archivo";
-    return `${Date.now()}-${randomUUID().slice(0, 8)}-${safeOriginal}`;
+    return `${Date.now()}-${randomUUID().slice(0, 8)}-${safeUploadName(originalName)}`;
+}
+
+/**
+ * Nombre original apto para guardar: solo letras, dígitos, ".", "-" y "_".
+ * 27-nov-2026: también colapsa los puntos seguidos. «Ana Pérez G..pdf»
+ * se guardaba con «..» y parseUploadUrl (que rechaza «..» para que nadie salga
+ * de su carpeta) lo daba por inválido después de haberlo subido.
+ */
+export function safeUploadName(originalName: string): string {
+    return originalName
+        .replace(/[^a-zA-Z0-9.\-_]/g, "_")
+        .replace(/\.{2,}/g, ".")
+        .replace(/^[._-]+/, "") || "archivo";
 }
 
 /** Tamaño máximo de un archivo subido directo al bucket. */
