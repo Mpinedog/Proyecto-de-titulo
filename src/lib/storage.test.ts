@@ -4,6 +4,7 @@ import {
     contentTypeFor,
     parseUploadUrl,
     pautaFolder,
+    safeUploadName,
     submissionsFolder,
 } from "./storage";
 
@@ -57,5 +58,20 @@ describe("contentTypeFor", () => {
     it("devuelve octet-stream para lo demás (el presign lo rechaza)", () => {
         expect(contentTypeFor("a.exe")).toBe("application/octet-stream");
         expect(contentTypeFor("sin-extension")).toBe("application/octet-stream");
+    });
+});
+
+// 27-nov-2026: «Ana Pérez G..pdf» se guardaba con «..» y después parseUploadUrl
+// lo rechazaba como archivo inválido.
+describe("safeUploadName", () => {
+    it("colapsa puntos seguidos y el nombre resultante es una URL válida", () => {
+        const name = safeUploadName("Ana Pérez G..pdf");
+        expect(name).toBe("Ana_P_rez_G.pdf");
+        expect(parseUploadUrl(`/uploads/abc-123/1700000000-ab12cd34-${name}`)).not.toBeNull();
+    });
+    it("no deja empezar con punto ni quedar vacío", () => {
+        expect(safeUploadName("..pdf")).toBe("pdf");
+        expect(safeUploadName("ñ")).toBe("archivo");
+        expect(safeUploadName("")).toBe("archivo");
     });
 });

@@ -5,6 +5,7 @@ import { ArrowLeft, Upload, X, CheckCircle, AlertCircle, FolderOpen, FileText, I
 import { Card } from "@/components/common";
 import { uploadSubmissionFile } from "@/lib/uploadClient";
 import { displayStudentEmail, normalizeStudentName, resolveTypedStudent } from "@/lib/studentIdentity";
+import { matchStudentFile } from "@/lib/studentFileMatch";
 
 type Student = { id: string; name: string; email: string };
 type Enrollment = { id: string; student: Student };
@@ -90,88 +91,7 @@ function entryStudentKey(entry: FileEntry, students: Student[]): string | null {
     return null;
 }
 
-// ─── Matching logic ───────────────────────────────────────────────────────────
-
-// Canonical normalization applied to BOTH stored names and filenames.
-// Strips accents, lowercases, keeps only letters/digits/spaces.
-// Mirrors the normalization used at import time so word sets align.
-function norm(s: string): string {
-    return s
-        .normalize("NFD")
-        .replace(/[̀-ͯ]/g, "")   // combining diacritics → gone (á→a, ñ→n)
-        .toLowerCase()
-        .replace(/[^a-z0-9\s]/g, " ")       // slash, dash, dot, etc. → space
-        .replace(/\s+/g, " ")
-        .trim();
-}
-
-// Split CamelCase tokens before normalization: BalbiCapellaro → Balbi Capellaro
-function splitCamelCase(s: string): string {
-    return s.replace(/([a-z])([A-Z])/g, "$1 $2");
-}
-
-// Tokenize a name or filename to a comparable word set
-function tokenize(s: string): Set<string> {
-    return new Set(
-        norm(splitCamelCase(s).replace(/[_\-]/g, " "))
-            .split(/\s+/)
-            .filter((w) => w.length >= 2),
-    );
-}
-
-function matchStudent(filename: string, students: Student[]): { student: Student | null; level: MatchLevel } {
-    if (students.length === 0) return { student: null, level: "none" };
-
-    const base = filename.replace(/\.[^.]+$/, "");
-
-    // 1. RUT match — strip dots so "12.345.678-5" and "12345678-5" both work
-    const rutBase = base.replace(/\./g, "");
-    const rutMatch = rutBase.match(/\b(\d{7,8})-?([\dkK])\b/);
-    if (rutMatch) {
-        const rutKey = `${rutMatch[1]}-${rutMatch[2].toLowerCase()}`;
-        const found = students.find((s) => s.email.startsWith(rutKey));
-        if (found) return { student: found, level: "rut" };
-    }
-
-    // 2a. Word overlap — works for CamelCase / underscore / space separated filenames
-    const fileWords = tokenize(base);
-
-    // 2b. Substring search — works for fully-concatenated lowercase filenames
-    //     e.g. "balbicapellaroclementeandres" contains "balbi", "capellaro", "clemente"
-    //     Use words >= 4 chars to keep false-positive rate low
-    const fileFlat = norm(base.replace(/[_\-]/g, ""));
-
-    let best: Student | null = null;
-    let bestScore = 0;
-
-    // 26-nov-2026: los números identifican (folio, número de lista). "Folio_04"
-    // y "Folio 01" comparten "folio" y quedaban como "Probable": si el archivo
-    // y el alumno traen números, tienen que ser los mismos.
-    const asNumber = (w: string) => String(Number(w));
-    const fileNumbers = new Set([...fileWords].filter((w) => /^\d+$/.test(w)).map(asNumber));
-
-    for (const student of students) {
-        const nameWords = [...tokenize(student.name)];
-
-        const nameNumbers = nameWords.filter((w) => /^\d+$/.test(w)).map(asNumber);
-        if (fileNumbers.size > 0 && nameNumbers.length > 0 && !nameNumbers.every((n) => fileNumbers.has(n))) continue;
-
-        const wordScore = nameWords.filter((w) => fileWords.has(w)).length / Math.max(nameWords.length, 1);
-
-        const substrHits = nameWords.filter((w) => w.length >= 4 && fileFlat.includes(w)).length;
-        const substrScore = substrHits / Math.max(nameWords.length, 1);
-
-        const score = Math.max(wordScore, substrScore);
-        if (score > bestScore) {
-            bestScore = score;
-            best = student;
-        }
-    }
-
-    if (bestScore >= 0.6) return { student: best, level: "high" };
-    if (bestScore >= 0.3) return { student: best, level: "low" };
-    return { student: null, level: "none" };
-}
+// Sugerencia del alumno por el nombre del archivo: src/lib/studentFileMatch.ts.
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -186,7 +106,7 @@ function isGradable(file: File): boolean {
 }
 
 function makeEntry(file: File, students: Student[]): FileEntry {
-    const { student, level } = matchStudent(file.name, students);
+    const { student, level } = matchStudentFile(file.name, students);
     return {
         id: `${file.name}-${file.size}-${Date.now()}`,
         file,
