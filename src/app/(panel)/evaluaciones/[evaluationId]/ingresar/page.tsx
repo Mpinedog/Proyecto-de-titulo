@@ -57,6 +57,8 @@ type FileEntry = {
     status: "pending" | "uploading" | "success" | "error";
     message: string;
     createdStudent?: boolean;
+    // 27-nov-2026: entrega registrada que queda en la cola de corrección del servidor.
+    queuedSubmissionId?: string;
 };
 
 // El alumno de una fila: un matriculado, uno nuevo que se crea al ingresar, o
@@ -142,8 +144,17 @@ function matchStudent(filename: string, students: Student[]): { student: Student
     let best: Student | null = null;
     let bestScore = 0;
 
+    // 26-nov-2026: los números identifican (folio, número de lista). "Folio_04"
+    // y "Folio 01" comparten "folio" y quedaban como "Probable": si el archivo
+    // y el alumno traen números, tienen que ser los mismos.
+    const asNumber = (w: string) => String(Number(w));
+    const fileNumbers = new Set([...fileWords].filter((w) => /^\d+$/.test(w)).map(asNumber));
+
     for (const student of students) {
         const nameWords = [...tokenize(student.name)];
+
+        const nameNumbers = nameWords.filter((w) => /^\d+$/.test(w)).map(asNumber);
+        if (fileNumbers.size > 0 && nameNumbers.length > 0 && !nameNumbers.every((n) => fileNumbers.has(n))) continue;
 
         const wordScore = nameWords.filter((w) => fileWords.has(w)).length / Math.max(nameWords.length, 1);
 
@@ -206,6 +217,7 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
     const [files, setFiles] = useState<FileEntry[]>([]);
     const [dragging, setDragging] = useState(false);
     const [uploading, setUploading] = useState(false);
+    const [queuedCount, setQueuedCount] = useState(0);
 
     const inputFilesRef = useRef<HTMLInputElement>(null);
     const inputFolderRef = useRef<HTMLInputElement>(null);
@@ -371,38 +383,39 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
             return { ...registered, status: "success", message: "Subido — formato no soportado para calificación directa (solo imágenes y PDF)" };
         }
 
-        // 3. Corrección automática: si hay pauta configurada, se manda a
-        // calificar de inmediato (Router + Grader) mirando la foto directo,
-        // igual que el botón "Calificar con IA" de la consola de auditoría.
+        // 3. Corrección automática: si hay pauta configurada, la entrega queda
+        // en la cola de corrección del servidor (27-nov-2026, ver
+        // src/lib/gradingJobs.ts), que la corrige aunque se cierre la página.
         // El resultado queda en estado AI_GRADED — el profesor lo sigue
-        // revisando/editando antes de publicarlo, no se salta el HITL, solo
-        // se ahorra el paso manual.
+        // revisando antes de publicarlo, no se salta el HITL.
         if (!hasPauta) {
             return { ...registered, status: "success", message: "Ingresado — sin pauta subida, no se calificó" };
         }
-        // Esta llamada es la lenta: la IA lee la pauta y el examen completos.
-        // En un PDF escaneado de varias páginas puede tardar bastante, así que
-        // se dice explícitamente en vez de dejar un spinner mudo.
-        setPhase("Corrigiendo con IA... (puede tardar)");
+        return { ...registered, status: "success", message: "Ingresado — en cola para corregir con IA", queuedSubmissionId: submissionId };
+    }, [evaluationId, hasPauta, readJson, students]);
+
+    // 27-nov-2026: las entregas subidas se corrigen en el servidor, todas en un
+    // mismo trabajo; el progreso se ve en la evaluación.
+    async function enqueueGrading(submissionIds: string[]) {
+        const markQueued = (message: string) => setFiles((prev) => prev.map((f) =>
+            f.queuedSubmissionId && submissionIds.includes(f.queuedSubmissionId) ? { ...f, message } : f));
         try {
-            const gradeRes = await fetch(`/api/evaluations/${evaluationId}/grade`, {
+            const res = await fetch(`/api/evaluations/${evaluationId}/grading-jobs`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ submissionId }),
+                body: JSON.stringify({ submissionIds }),
             });
-            const gradeData = await readJson<{ success: boolean; nota?: number; error?: string }>(gradeRes, "Al calificar");
-            if (gradeData.success) {
-                return { ...registered, status: "success", message: `Corregido — nota ${gradeData.nota}` };
+            const data = await readJson<{ success: boolean; error?: string }>(res, "Al encolar la corrección");
+            if (data.success) {
+                setQueuedCount((n) => n + submissionIds.length);
+                markQueued("Ingresado — corrigiéndose con IA en el servidor");
+            } else {
+                markQueued(`Ingresado — no se pudo calificar: ${data.error ?? "error desconocido"}`);
             }
-            return { ...registered, status: "success", message: `Ingresado — no se pudo calificar: ${gradeData.error ?? "error desconocido"}` };
         } catch (e) {
-            // La entrega YA quedó guardada; solo falló la corrección, así que
-            // esto no es un error de ingreso — se puede reintentar desde la
-            // consola de auditoría con "Calificar con IA".
-            const detalle = e instanceof Error ? e.message : "error de red";
-            return { ...registered, status: "success", message: `Ingresado — no se pudo calificar: ${detalle}` };
+            markQueued(`Ingresado — no se pudo calificar: ${e instanceof Error ? e.message : "error de red"}`);
         }
-    }, [evaluationId, hasPauta, readJson, students]);
+    }
 
     async function handleUploadAll() {
         const pending = files.filter((f) => f.status === "pending");
@@ -465,6 +478,7 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
         const replaceIds = new Set(replacements.map((f) => f.id));
 
         setUploading(true);
+        const queued: string[] = [];
         try {
             for (const entry of pending) {
                 setFiles((prev) => prev.map((f) => f.id === entry.id ? { ...f, status: "uploading", message: "Subiendo archivo..." } : f));
@@ -486,8 +500,10 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                         message: e instanceof Error ? e.message : "Error inesperado al procesar el archivo",
                     };
                 }
+                if (result.queuedSubmissionId) queued.push(result.queuedSubmissionId);
                 setFiles((prev) => prev.map((f) => f.id === entry.id ? result : f));
             }
+            if (queued.length > 0) await enqueueGrading(queued);
         } finally {
             setUploading(false);
             // Refresca las entregas existentes para que los avisos de
@@ -654,9 +670,9 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                                     {succeeded.filter((f) => f.createdStudent).length} alumno{succeeded.filter((f) => f.createdStudent).length !== 1 ? "s" : ""} nuevo{succeeded.filter((f) => f.createdStudent).length !== 1 ? "s" : ""} agregado{succeeded.filter((f) => f.createdStudent).length !== 1 ? "s" : ""} al curso, sin correo.
                                 </p>
                             )}
-                            {succeeded.some((f) => f.message.startsWith("Corregido")) && (
+                            {queuedCount > 0 && (
                                 <p className="text-success small mb-1">
-                                    {succeeded.filter((f) => f.message.startsWith("Corregido")).length} calificados automáticamente con IA — revísalos antes de publicar.
+                                    {queuedCount} se están corrigiendo con IA en el servidor. Puedes cerrar esta página: el progreso se ve en la evaluación. Revísalos antes de publicar.
                                 </p>
                             )}
                             {succeeded.some((f) => f.message.startsWith("Subido")) && (

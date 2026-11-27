@@ -96,6 +96,9 @@ type GradingVersion = {
     auditedTotalScore: number | string | null;
     auditedGrade: number | string | null;
     auditedStatus: string | null;
+    // 27-nov-2026: transcripción usada (null = corrección en un paso).
+    transcriptionUsed: string | null;
+    transcriptionEdited: boolean;
     traces: { agentRole: string; chainOfThought: string | null; thinking: string | null; notes: string | null }[];
     details: GradingVersionDetail[];
 };
@@ -122,6 +125,17 @@ type Submission = {
     fileUrl: string | null;
     submittedAt: string;
     grading: Grading | null;
+};
+
+// 27-nov-2026: trabajo de corrección por lotes en el servidor (src/lib/gradingJobs.ts).
+type GradingJobView = {
+    id: string;
+    status: "running" | "done" | "cancelled" | "stopped";
+    stopReason: string | null;
+    total: number;
+    counts: { pending: number; running: number; done: number; error: number; cancelled: number };
+    running: string[];
+    errors: Array<{ submissionId: string; studentName: string; error: string }>;
 };
 
 type CorrectionTimingView = {
@@ -215,8 +229,14 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     const [pautaWarning, setPautaWarning] = useState<string | null>(null);
     // 11-oct-2026: aviso informativo (p. ej. la pauta se leyó con un modelo de respaldo).
     const [pautaNotice, setPautaNotice] = useState<string | null>(null);
-    const [gradingAll, setGradingAll] = useState(false);
-    const [gradeAllProgress, setGradeAllProgress] = useState<{ done: number; total: number } | null>(null);
+    // 27-nov-2026: "Calificar todo" encola las entregas en el servidor; acá
+    // solo se muestra el progreso (se puede cerrar la página).
+    const [job, setJob] = useState<GradingJobView | null>(null);
+    const [jobStarting, setJobStarting] = useState(false);
+    // Trabajo que se vio corriendo en esta visita: su resumen se muestra al terminar.
+    const [watchedJobId, setWatchedJobId] = useState<string | null>(null);
+    const [dismissedJobId, setDismissedJobId] = useState<string | null>(null);
+    const lastJobProgress = useRef(-1);
     const rubricInputRef = useRef<HTMLInputElement>(null);
 
     // AI config state. 27-sep-2026: el modelo y la temperatura vacíos ("" /
@@ -312,6 +332,37 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     }, [evaluationId]);
 
     useEffect(() => { void loadData(); }, [loadData]);
+
+    // Refresca solo la tabla de entregas (sin el spinner de página completa).
+    const refreshSubmissions = useCallback(async () => {
+        const res = await fetch(`/api/records?assessmentId=${evaluationId}`).catch(() => null);
+        const data = await res?.json().catch(() => null) as { success: boolean; submissions?: Submission[]; records?: Submission[] } | null;
+        if (data?.success) setSubmissions(data.submissions ?? data.records ?? []);
+    }, [evaluationId]);
+
+    const loadJob = useCallback(async () => {
+        const res = await fetch(`/api/evaluations/${evaluationId}/grading-jobs`).catch(() => null);
+        const data = await res?.json().catch(() => null) as { success: boolean; job: GradingJobView | null } | null;
+        if (!data?.success) return;
+        setJob(data.job);
+        if (data.job?.status === "running") setWatchedJobId(data.job.id);
+    }, [evaluationId]);
+
+    useEffect(() => { void Promise.resolve().then(loadJob); }, [loadJob]);
+
+    // Mientras corre, se consulta el progreso cada 4 s.
+    useEffect(() => {
+        if (job?.status !== "running") return;
+        const timer = setInterval(() => { void loadJob(); }, 4000);
+        return () => clearInterval(timer);
+    }, [job?.status, loadJob]);
+
+    // Cada vez que termina una entrega (o el trabajo), se refresca la tabla.
+    const jobProgress = job ? job.counts.done + job.counts.error + job.counts.cancelled : -1;
+    useEffect(() => {
+        if (lastJobProgress.current !== -1 && jobProgress !== lastJobProgress.current) void refreshSubmissions();
+        lastJobProgress.current = jobProgress;
+    }, [jobProgress, refreshSubmissions]);
 
     // 09-sep-2026: vuelven a estar en uso — al subir la pauta, la IA propone
     // esta lista automáticamente (ver uploadPauta/pautaStructure.ts); estas
@@ -638,13 +689,10 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
         });
     }
 
-    // 26-sep-2026: "Calificar con IA" ya no usa un endpoint aparte que
-    // corregía todo el lote dentro de UNA request HTTP (riesgo de timeout con
-    // cursos grandes, sin progreso visible y ~200 líneas duplicadas de
-    // /grade). Ahora el cliente llama a /grade una vez por entrega, en serie:
-    // mismo camino que "Calificar" en una fila, progreso visible, y un error
-    // en una entrega no detiene las demás. Si se alcanza el límite de
-    // correcciones del profesor (429), se detiene el lote.
+    // 26-sep-2026: el cliente llamaba a /grade una vez por entrega, en serie,
+    // y la página tenía que quedar abierta. 27-nov-2026: ahora el lote se
+    // encola en el servidor (/api/evaluations/[id]/grading-jobs, ver
+    // src/lib/gradingJobs.ts), que corrige solo; acá se muestra el progreso.
     async function gradeAll() {
         if (!assessment?.rubricFileUrl) { alert("Sube la pauta de corrección antes de calificar con IA (pestaña Rúbrica)."); return; }
         if (assessment.rubricCriteria.length === 0) { alert("La pauta está subida, pero la evaluación no tiene preguntas con puntaje. Vuelve a leer la pauta con IA o define las preguntas en la pestaña Rúbrica antes de calificar."); return; }
@@ -663,62 +711,42 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
             ? `Todas las entregas ya tienen calificación. ¿Volver a calificar las ${targets.length} con IA?\n\nLas revisiones del profesor quedan guardadas en el historial de versiones.`
             : `¿Calificar con IA ${targets.length} entrega${targets.length === 1 ? "" : "s"} sin corregir?`;
         const omitidas = skipped > 0 ? `\n\nSe omiten ${skipped} sin archivo calificable.` : "";
-        // Estimación: entregas × promedio (de esta evaluación si ya tiene correcciones).
+        // Estimación: entregas × promedio, con dos correcciones en paralelo.
         const perTest = timing?.estimateAvgMs ?? 60_000;
         const fuente = timing?.estimateSource === "evaluacion" ? "en esta evaluación"
             : timing?.estimateSource === "general" ? "en todas las correcciones hasta ahora"
             : "de referencia";
-        const estimado = `\n\nTiempo estimado: ${formatDuration(targets.length * perTest)} (${formatDuration(perTest)} por prueba ${fuente}; se corrigen una tras otra).`;
+        const estimado = `\n\nTiempo estimado: ${formatDuration(Math.ceil(targets.length / 2) * perTest)} (${formatDuration(perTest)} por prueba ${fuente}; dos a la vez). Se corrige en el servidor: puedes cerrar esta página.`;
         if (!confirm(`${aviso}${omitidas}${estimado}\n\nCada corrección usa créditos de la API de IA.`)) return;
-        const startedAt = Date.now();
 
-        let graded = 0;
-        const errors: string[] = [];
-        let stoppedByLimit: string | null = null;
-        setGradingAll(true);
-        setGradeAllProgress({ done: 0, total: targets.length });
+        setJobStarting(true);
         try {
-            for (const submission of targets) {
-                setGradingRows((prev) => ({ ...prev, [submission.id]: true }));
-                try {
-                    const res = await fetch(`/api/evaluations/${evaluationId}/grade`, {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                            submissionId: submission.id,
-                            passingPercentage: assessment.aiPassingPct ?? DEFAULT_PASSING_PCT,
-                        }),
-                    });
-                    const data = await res.json().catch(() => ({ success: false, error: `Respuesta inválida del servidor (HTTP ${res.status})` })) as { success: boolean; error?: string };
-                    if (res.status === 429) {
-                        stoppedByLimit = data.error ?? "Límite de correcciones IA alcanzado.";
-                        break;
-                    }
-                    if (data.success) graded++;
-                    else errors.push(`${submission.student.name}: ${data.error ?? "Error al calificar"}`);
-                } catch (e) {
-                    errors.push(`${submission.student.name}: ${e instanceof Error ? e.message : "Error de red"}`);
-                } finally {
-                    setGradingRows((prev) => ({ ...prev, [submission.id]: false }));
-                    setGradeAllProgress((prev) => prev ? { ...prev, done: prev.done + 1 } : prev);
-                }
+            const res = await fetch(`/api/evaluations/${evaluationId}/grading-jobs`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    submissionIds: targets.map((s) => s.id),
+                    passingPercentage: assessment.aiPassingPct ?? DEFAULT_PASSING_PCT,
+                }),
+            });
+            const data = await res.json().catch(() => null) as { success: boolean; error?: string; job?: GradingJobView } | null;
+            if (!data?.success || !data.job) {
+                alert(data?.error ?? `No se pudo iniciar la corrección (HTTP ${res.status}).`);
+                return;
             }
+            setJob(data.job);
+            setWatchedJobId(data.job.id);
         } finally {
-            setGradingAll(false);
-            setGradeAllProgress(null);
+            setJobStarting(false);
         }
+    }
 
-        const lines = [
-            "Calificación completada:",
-            `✓ Calificadas: ${graded}`,
-            `— Omitidas (sin archivo soportado): ${skipped}`,
-            `✗ Errores: ${errors.length}`,
-            `⏱ Tiempo total: ${formatDuration(Date.now() - startedAt)}${graded > 0 ? ` (${formatDuration((Date.now() - startedAt) / graded)} por prueba)` : ""}`,
-        ];
-        if (stoppedByLimit) lines.push("", `Se detuvo el lote: ${stoppedByLimit}`);
-        if (errors.length > 0) lines.push("", ...errors.slice(0, 5), ...(errors.length > 5 ? [`... y ${errors.length - 5} más`] : []));
-        alert(lines.join("\n"));
-        await loadData();
+    async function stopJob() {
+        if (!confirm("¿Detener la corrección? La entrega que se está corrigiendo termina; las que faltan quedan sin corregir.")) return;
+        const res = await fetch(`/api/evaluations/${evaluationId}/grading-jobs`, { method: "DELETE" });
+        const data = await res.json().catch(() => null) as { success: boolean; error?: string; job?: GradingJobView } | null;
+        if (data?.job) setJob(data.job);
+        else if (!data?.success) alert(data?.error ?? "No se pudo detener la corrección.");
     }
 
     async function removeRubricFile() {
@@ -738,6 +766,10 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     if (!assessment.course) return null;
 
     const criteria = assessment.rubricCriteria;
+    const jobRunning = job?.status === "running";
+    const gradingAll = jobStarting || jobRunning;
+    const isRowBusy = (submissionId: string) => !!gradingRows[submissionId] || (jobRunning && !!job?.running.includes(submissionId));
+    const showJob = !!job && (jobRunning || (job.id === watchedJobId && job.id !== dismissedJobId));
     const gradedSubmissions = submissions.filter((s) => s.grading !== null && s.grading.status !== "PENDING");
     const aiGradedCount = submissions.filter((s) => s.grading?.status === "AI_GRADED").length;
     const auditedCount = submissions.filter((s) => s.grading?.status === "HUMAN_AUDITED").length;
@@ -797,7 +829,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                             title={!hasRubric ? "Sube la pauta primero" : missingQuestions ? "La evaluación no tiene preguntas con puntaje (pestaña Rúbrica)" : "Calificar todas las entregas pendientes con IA"}
                         >
                             {gradingAll
-                                ? <><span className="spinner-border spinner-border-sm" role="status" /> Calificando{gradeAllProgress ? ` ${gradeAllProgress.done}/${gradeAllProgress.total}` : ""}...</>
+                                ? <><span className="spinner-border spinner-border-sm" role="status" /> Calificando{job && jobRunning ? ` ${job.counts.done + job.counts.error}/${job.total}` : ""}...</>
                                 : <><Brain size={15} /> Calificar todo</>}
                         </button>
                         <Link href={`/evaluaciones/${evaluationId}/ingresar`} className="btn btn-primary btn-sm d-flex align-items-center gap-2">
@@ -837,6 +869,46 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                     />
                 </div>
             </div>
+
+            {showJob && job && (
+                <div
+                    className={`alert small py-2 px-3 mb-3 ${jobRunning ? "alert-info" : job.status === "done" && job.counts.error === 0 ? "alert-success" : "alert-warning"}`}
+                    role="status"
+                >
+                    <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <span>
+                            {jobRunning ? (
+                                <>
+                                    Corrigiendo con IA en el servidor: <strong>{job.counts.done + job.counts.error} de {job.total}</strong>
+                                    {job.counts.error > 0 && ` · ${job.counts.error} con error`}. Puedes cerrar esta página; la corrección sigue.
+                                </>
+                            ) : job.status === "done" ? (
+                                <>Corrección terminada: <strong>{job.counts.done} corregida{job.counts.done === 1 ? "" : "s"}</strong>{job.counts.error > 0 && `, ${job.counts.error} con error`}.</>
+                            ) : job.status === "cancelled" ? (
+                                <>Corrección detenida: {job.counts.done} corregida{job.counts.done === 1 ? "" : "s"}, {job.counts.cancelled} sin corregir.</>
+                            ) : (
+                                <>Corrección detenida: {job.stopReason}</>
+                            )}
+                        </span>
+                        {jobRunning ? (
+                            <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => void stopJob()}>Detener</button>
+                        ) : (
+                            <button type="button" className="btn-close" aria-label="Cerrar aviso" onClick={() => setDismissedJobId(job.id)} />
+                        )}
+                    </div>
+                    {jobRunning && (
+                        <div className="progress mt-2" style={{ height: 6 }} role="progressbar" aria-valuenow={job.counts.done + job.counts.error} aria-valuemin={0} aria-valuemax={job.total}>
+                            <div className="progress-bar" style={{ width: `${Math.round(100 * (job.counts.done + job.counts.error) / Math.max(job.total, 1))}%` }} />
+                        </div>
+                    )}
+                    {job.errors.length > 0 && (
+                        <ul className="mb-0 mt-2 ps-3">
+                            {job.errors.slice(0, 5).map((e) => <li key={e.submissionId}>{e.studentName}: {e.error}</li>)}
+                            {job.errors.length > 5 && <li>… y {job.errors.length - 5} más</li>}
+                        </ul>
+                    )}
+                </div>
+            )}
 
             {missingQuestions && (
                 <div className="alert alert-danger small py-2 px-3 mb-3" role="alert">
@@ -1022,7 +1094,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                     </div>
                                                 ) : (
                                                     <div className="d-flex gap-1 justify-content-end flex-nowrap">
-                                                        {gradingRows[submission.id] ? (
+                                                        {isRowBusy(submission.id) ? (
                                                             <button type="button" className="btn btn-outline-primary btn-sm" disabled aria-label="Calificando">
                                                                 <span className="spinner-border spinner-border-sm" role="status" />
                                                             </button>
@@ -1049,7 +1121,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                         ) : (
                                                             <span className="text-secondary small" title="Sin archivo calificable (solo JPG/PNG/WEBP/GIF y PDF por ahora)">Sin archivo</span>
                                                         )}
-                                                        {!gradingRows[submission.id] && (
+                                                        {!isRowBusy(submission.id) && (
                                                             <>
                                                                 {/* 30-ago-2026: edición inline por criterio es solo
                                                                 para entregas calificadas antes de la corrección
@@ -1737,6 +1809,14 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                     hour: "2-digit", minute: "2-digit",
                                 });
                                 const isLatest = v.versionNumber === historyVersions[historyVersions.length - 1].versionNumber;
+                                // 27-nov-2026: aviso si la transcripción es bastante más corta que la de
+                                // la versión anterior que tenía una (una re-transcripción que perdió contenido).
+                                const prevTranscription = historyVersions
+                                    .filter((x) => x.versionNumber < v.versionNumber && x.transcriptionUsed)
+                                    .at(-1)?.transcriptionUsed ?? null;
+                                const transcriptionShrank = !!v.transcriptionUsed && !!prevTranscription
+                                    && v.transcriptionUsed !== prevTranscription
+                                    && v.transcriptionUsed.length < prevTranscription.length * 0.8;
                                 return (
                                     <div key={v.id} className="accordion-item border rounded-3 mb-2 overflow-hidden">
                                         <h2 className="accordion-header">
@@ -1772,6 +1852,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                     {v.effort && <span className="text-secondary small">Esfuerzo: <strong>{effortLabel(v.effort)}</strong></span>}
                                                     {v.temperature != null && <span className="text-secondary small">Temp: <strong>{v.temperature}</strong></span>}
                                                     {v.examType && <span className="text-secondary small">Tipo (Router anterior): <strong>{v.examType}</strong></span>}
+                                                    <span className="text-secondary small">Corrección: <strong>{v.transcriptionUsed ? "dos pasos" : "un paso"}</strong></span>
                                                     <span className="text-secondary small">Tokens: <strong>{v.promptTokens + v.completionTokens}</strong></span>
                                                     <span className="text-secondary small">Tiempo: <strong>{(v.executionTimeMs / 1000).toFixed(1)}s</strong></span>
                                                 </div>
@@ -1819,6 +1900,22 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                             </tbody>
                                                         </table>
                                                     </div>
+                                                )}
+
+                                                {v.transcriptionUsed && (
+                                                    <details className="mt-2">
+                                                        <summary className="text-secondary small version-cot-summary">
+                                                            Transcripción usada ({v.transcriptionUsed.length.toLocaleString("es-CL")} caracteres{v.transcriptionEdited ? ", editada por el profesor" : ""})
+                                                            {transcriptionShrank && (
+                                                                <span className="badge text-bg-warning ms-2">
+                                                                    {Math.round(100 * (1 - v.transcriptionUsed.length / (prevTranscription?.length ?? 1)))} % más corta que la versión anterior
+                                                                </span>
+                                                            )}
+                                                        </summary>
+                                                        <div className="mt-2 font-monospace p-2 bg-light rounded-3 version-cot">
+                                                            <span className="text-secondary" style={{ whiteSpace: "pre-wrap" }}>{v.transcriptionUsed}</span>
+                                                        </div>
+                                                    </details>
                                                 )}
 
                                                 {/* Chain of thought — collapsible (26-sep-2026: desde el registro de ejecuciones) */}

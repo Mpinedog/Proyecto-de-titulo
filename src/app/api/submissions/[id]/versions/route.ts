@@ -44,6 +44,10 @@ export async function GET(
                             completionTokens: true,
                             executionTimeMs: true,
                             createdAt: true,
+                            // 27-nov-2026: transcripción sobre la que corrigió (dos pasos),
+                            // para ver en el historial si una re-transcripción perdió contenido.
+                            transcriptionUsed: true,
+                            transcriptionEdited: true,
                             // 26-sep-2026: nota del profesor archivada en esta
                             // versión (ver src/lib/gradingReset.ts) y el
                             // razonamiento del Grader desde el registro de
