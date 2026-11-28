@@ -8,6 +8,7 @@ import { DEFAULT_PASSING_PCT, percentageToGrade, rubricBonusTotal, rubricMaxTota
 import { exportEvaluationExcel } from "@/lib/excelExport";
 import { reportActivity } from "@/lib/activityClient";
 import { formatDuration } from "@/lib/duration";
+import { DOUBTFUL_RANGE_HELP, DOUBTFUL_RANGE_LABEL, needsPriorityReview } from "@/lib/reviewFlags";
 import { uploadPautaFile } from "@/lib/uploadClient";
 import { effortLabel, getModel, modelBadgeClass, modelLabel, modelsByProvider, thinkingLabel, type Provider } from "@/lib/models";
 import { AnalyticsTab } from "./AnalyticsTab";
@@ -776,6 +777,8 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     const aiGradedCount = submissions.filter((s) => s.grading?.status === "AI_GRADED").length;
     const auditedCount = submissions.filter((s) => s.grading?.status === "HUMAN_AUDITED").length;
     const publishedCount = submissions.filter((s) => s.grading?.status === "PUBLISHED").length;
+    // 28-nov-2026: notas de la IA sin revisar que quedaron cerca del 4,0 (src/lib/reviewFlags.ts).
+    const priorityCount = submissions.filter((s) => needsPriorityReview(s.grading?.status, num(s.grading?.finalGrade ?? s.grading?.aiGrade))).length;
     const notas = gradedSubmissions.map((s) => num(s.grading?.aiGrade));
     const totales = gradedSubmissions.map((s) => num(s.grading?.aiTotalScore));
     // 30-ago-2026: corrección holística — "hay rúbrica" ahora significa "hay
@@ -953,6 +956,14 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                             <Download size={14} /> Exportar Excel
                         </button>
                     </div>
+                    {aiGradedCount > 0 && (
+                        <div className="alert alert-warning small py-2 px-3 mb-3" role="note">
+                            <strong>{aiGradedCount === 1 ? "1 nota es una propuesta de la IA" : `${aiGradedCount} notas son propuestas de la IA`}</strong>
+                            {" "}que nadie ha revisado. Revísalas antes de entregarlas a los alumnos
+                            {priorityCount > 0 && <>, empezando por {priorityCount === 1 ? "la marcada" : `las ${priorityCount} marcadas`} «{DOUBTFUL_RANGE_LABEL}», donde un error pequeño cambia el aprobado</>}.
+                            {" "}En el Excel aparecen como «Sin revisar».
+                        </div>
+                    )}
                     <div className="table-responsive">
                         <table className="table table-hover align-middle mb-0">
                             <thead>
@@ -1063,9 +1074,18 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                         <option value="PUBLISHED">Publicado</option>
                                                     </select>
                                                 ) : submission.grading ? (
-                                                    <span className={`app-soft-badge ${statusClass(submission.grading.status)}`}>
-                                                        {statusLabel(submission.grading.status)}
-                                                    </span>
+                                                    <>
+                                                        <span className={`app-soft-badge ${statusClass(submission.grading.status)}`}>
+                                                            {statusLabel(submission.grading.status)}
+                                                        </span>
+                                                        {needsPriorityReview(submission.grading.status, num(submission.grading.finalGrade ?? submission.grading.aiGrade)) && (
+                                                            <div>
+                                                                <span className="badge bg-danger-subtle text-danger fw-medium mt-1" title={DOUBTFUL_RANGE_HELP}>
+                                                                    {DOUBTFUL_RANGE_LABEL}
+                                                                </span>
+                                                            </div>
+                                                        )}
+                                                    </>
                                                 ) : <span className="text-secondary small">—</span>}
                                             </td>
 

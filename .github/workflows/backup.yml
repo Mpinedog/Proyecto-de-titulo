@@ -1,0 +1,69 @@
+# 28-nov-2026: respaldo diario de la base de producción (Supabase).
+# El plan Free de Supabase no hace respaldos y `npm run db:backup` depende de un
+# PC con Docker abierto. Este workflow corre pg_dump (misma versión mayor que el
+# servidor), comprime y cifra el archivo con una clave propia (gpg, AES-256) y lo
+# guarda como artifact del workflow por 30 días. El repo es privado, pero el
+# respaldo trae datos de alumnos: por eso va cifrado.
+#
+# Secrets (Settings → Secrets and variables → Actions):
+#   BACKUP_DATABASE_URL  URL de conexión directa (la DIRECT_URL de .env.supabase)
+#   BACKUP_PASSPHRASE    clave para cifrar; guárdala también fuera de GitHub
+#
+# Restaurar (ver docs/deploy-vercel.md, «Respaldo diario»):
+#   gpg --decrypt examai-<fecha>.sql.gz.gpg | gunzip > examai-<fecha>.sql
+#   psql "<url de una base vacía>" -f examai-<fecha>.sql
+#
+# Si falla, GitHub avisa por correo a quien hizo el último cambio en este archivo.
+name: Respaldo diario
+
+on:
+  schedule:
+    - cron: "30 7 * * *" # 04:30 en Chile (horario de verano)
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Respaldo de la base
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PG_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+    steps:
+      - name: Revisar secrets
+        run: |
+          [ -n "$PG_URL" ] || { echo "::error::Falta el secret BACKUP_DATABASE_URL"; exit 1; }
+          [ -n "$BACKUP_PASSPHRASE" ] || { echo "::error::Falta el secret BACKUP_PASSPHRASE"; exit 1; }
+
+      - name: pg_dump, comprimir y cifrar
+        run: |
+          set -euo pipefail
+          # La URL va como variable de entorno al contenedor, nunca en la línea de comandos.
+          num=$(docker run --rm -e PG_URL postgres:17-alpine sh -c 'psql "$PG_URL" -tAc "SHOW server_version_num"' | tr -d '[:space:]')
+          major=$((num / 10000))
+          echo "Postgres del servidor: $major"
+          stamp=$(date -u +%Y-%m-%dT%H-%M)
+          file="examai-$stamp.sql.gz.gpg"
+          docker run --rm -e PG_URL "postgres:$major-alpine" \
+            sh -c 'pg_dump "$PG_URL" --schema=public --no-owner --no-privileges' \
+            | gzip -9 \
+            | gpg --batch --yes --pinentry-mode loopback --symmetric --cipher-algo AES256 --passphrase-fd 3 --output "$file" 3<<<"$BACKUP_PASSPHRASE"
+          size=$(stat -c %s "$file")
+          [ "$size" -gt 10000 ] || { echo "::error::El respaldo quedó casi vacío ($size bytes)"; exit 1; }
+          echo "FILE=$file" >> "$GITHUB_ENV"
+          echo "Respaldo: $file ($((size / 1024)) KB, cifrado)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Guardar como artifact (30 días)
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.FILE }}
+          path: ${{ env.FILE }}
+          retention-days: 30
+          if-no-files-found: error
+          compression-level: 0
