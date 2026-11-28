@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx";
 import { isPlaceholderEmail } from "./studentIdentity";
+import { DOUBTFUL_RANGE_LABEL, isUnreviewed, needsPriorityReview } from "./reviewFlags";
 
 type GradeEntry = { grade: number | null; status: string } | null;
 
@@ -48,12 +49,15 @@ export function exportEvaluationExcel(params: {
         `Total (/${maxTotalScore})`,
         "Nota",
         "Estado",
+        // 28-nov-2026: notas de la IA sin revisar que quedaron cerca del 4,0 (ver reviewFlags.ts).
+        "Revisar primero",
         "Retroalimentación general",
     ];
 
     const STATUS_LABELS: Record<string, string> = {
         PENDING: "Pendiente",
-        AI_GRADED: "Calificado IA",
+        // 28-nov-2026: antes «Calificado IA»; la nota de la IA es una propuesta.
+        AI_GRADED: "Sin revisar (propuesta IA)",
         HUMAN_AUDITED: "Auditado",
         PUBLISHED: "Publicado",
     };
@@ -67,7 +71,8 @@ export function exportEvaluationExcel(params: {
         const total = g ? fmt(n(g.finalTotalScore ?? g.aiTotalScore)) : "";
         const grade = g ? fmt(n(g.finalGrade ?? g.aiGrade)) : "";
         const status = s.grading ? (STATUS_LABELS[s.grading.status] ?? s.grading.status) : "Sin calificar";
-        return [s.student.name, s.student.rut ?? "", ...criteriaScores, total, grade, status, g ? generalFeedback(g) : ""];
+        const priority = g && needsPriorityReview(g.status, n(g.finalGrade ?? g.aiGrade)) ? DOUBTFUL_RANGE_LABEL : "";
+        return [s.student.name, s.student.rut ?? "", ...criteriaScores, total, grade, status, priority, g ? generalFeedback(g) : ""];
     });
 
     // Stats rows
@@ -107,6 +112,10 @@ export function exportEvaluationExcel(params: {
         statsRows.push([]);
         statsRows.push([`Aprobados: ${passing}/${grades.length} (${Math.round((passing / grades.length) * 100)}%)`, "", "", "", "", "", ""]);
         statsRows.push([`Porcentaje de aprobación configurado: ${passingPct}%`, "", "", "", "", "", ""]);
+        const unreviewed = gradedSubs.filter((s) => isUnreviewed(s.grading!.status)).length;
+        if (unreviewed > 0) {
+            statsRows.push([`Sin revisar: ${unreviewed} de ${gradedSubs.length} notas son propuestas de la IA que ningún profesor ha revisado.`]);
+        }
     }
 
     const aoa = [headers, ...dataRows, ...statsRows];
@@ -119,6 +128,7 @@ export function exportEvaluationExcel(params: {
         ...criteria.map(() => ({ wch: 16 })),
         { wch: 14 },
         { wch: 10 },
+        { wch: 26 },
         { wch: 16 },
         { wch: 80 },
     ];
@@ -131,6 +141,7 @@ export function exportEvaluationExcel(params: {
         "RUT",
         "Correo",
         "Nota",
+        "Estado",
         "Retroalimentación general",
         ...criteria.flatMap((c) => [`${c.name} (/${c.maxScore}${c.isBonus ? " bonus" : ""})`, `${c.name} — comentario`]),
     ];
@@ -145,6 +156,7 @@ export function exportEvaluationExcel(params: {
             s.student.rut ?? "",
             s.student.email && !isPlaceholderEmail(s.student.email) ? s.student.email : "",
             g ? fmt(n(g.finalGrade ?? g.aiGrade)) : "",
+            s.grading ? (STATUS_LABELS[s.grading.status] ?? s.grading.status) : "Sin calificar",
             g ? generalFeedback(g) : "",
             ...perQuestion,
         ];
@@ -155,6 +167,7 @@ export function exportEvaluationExcel(params: {
         { wch: 12 },
         { wch: 30 },
         { wch: 8 },
+        { wch: 26 },
         { wch: 80 },
         ...criteria.flatMap(() => [{ wch: 10 }, { wch: 60 }]),
     ];
@@ -186,6 +199,8 @@ export function exportGradebookExcel(params: {
         "Email",
         ...assessments.map((a) => `${a.title} (/${a.maxTotalScore})`),
         "Promedio",
+        // 28-nov-2026: cuántas de las notas de la fila son propuestas de la IA sin revisar.
+        "Notas sin revisar",
     ];
 
     const dataRows = students.map((s) => [
@@ -196,6 +211,7 @@ export function exportGradebookExcel(params: {
             return g?.grade != null ? fmt(g.grade) : "";
         }),
         fmt(s.average),
+        assessments.filter((a) => isUnreviewed(s.grades[a.id]?.status)).length || "",
     ]);
 
     const avgRow = [
@@ -205,13 +221,18 @@ export function exportGradebookExcel(params: {
         fmt(overallAverage),
     ];
 
-    const aoa = [headers, ...dataRows, [], avgRow];
+    const unreviewed = students.reduce((sum, s) => sum + assessments.filter((a) => isUnreviewed(s.grades[a.id]?.status)).length, 0);
+    const noteRows = unreviewed > 0
+        ? [[`Sin revisar: ${unreviewed} notas son propuestas de la IA que ningún profesor ha revisado (columna «Notas sin revisar»).`]]
+        : [];
+    const aoa = [headers, ...dataRows, [], avgRow, ...noteRows];
     const ws = XLSX.utils.aoa_to_sheet(aoa);
     ws["!cols"] = [
         { wch: 28 },
         { wch: 28 },
         ...assessments.map(() => ({ wch: 18 })),
         { wch: 12 },
+        { wch: 18 },
     ];
 
     const wb = XLSX.utils.book_new();

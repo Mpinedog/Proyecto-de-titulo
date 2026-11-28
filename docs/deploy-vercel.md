@@ -39,6 +39,27 @@ cambio al schema es una migración (sección 5).
 `npm run db:backup` deja un `.sql` en `backups/` (pg_dump vía Docker; trae datos
 reales, está en `.gitignore`). Correrlo antes de cada migración.
 
+**Respaldo diario (28-nov-2026):** `.github/workflows/backup.yml` corre todos los
+días a las 04:30 (hora de Chile): pg_dump de la misma versión mayor que el
+servidor, comprimido y cifrado con gpg (AES-256), guardado como artifact del
+workflow por 30 días (Actions → Respaldo diario → la corrida → Artifacts). Necesita
+dos secrets del repo: `BACKUP_DATABASE_URL` (la `DIRECT_URL` de `.env.supabase`) y
+`BACKUP_PASSPHRASE` (guárdala también fuera de GitHub: sin ella el respaldo no se
+puede abrir). Se puede lanzar a mano con «Run workflow». Para restaurar:
+
+```bash
+gpg --decrypt examai-<fecha>.sql.gz.gpg | gunzip > examai-<fecha>.sql
+psql "<url de una base vacía>" -f examai-<fecha>.sql
+```
+
+**Monitor de corrección (28-nov-2026):** `.github/workflows/monitor.yml` llama cada
+3 horas a `/api/health/grading` con `CRON_SECRET` (secret del repo, mismo valor que
+en Vercel). Si en las últimas 4 horas falló el Grader o el Agente de pauta, una
+entrega de un lote quedó en error o un lote lleva más de 30 min sin avanzar, la
+corrida falla y GitHub avisa por correo a quien hizo el último cambio en el
+workflow. De paso reanuda los lotes cortados, que antes solo se reanudaban si
+alguien abría la página de la evaluación.
+
 **Data API:** la app no usa `supabase-js`. Desactivar la Data API (Project
 Settings → Data API) o activar RLS en todas las tablas; si no, las tablas de
 `public` quedan expuestas por REST con la llave `anon`.
@@ -141,6 +162,7 @@ login de Vercel).
 - Cargar saldo en Anthropic o definir `PAUTA_MODEL` y cambiar la tabla de ruteo: sin
   saldo el Agente de pauta usa Gemini de respaldo, pero las correcciones siguen
   enrutadas a Sonnet 4.6 y fallan.
-- Cambiar las contraseñas de los usuarios que crea el seed.
+- ~~Cambiar las contraseñas de los usuarios que crea el seed~~: verificado el 28-nov-2026,
+  ninguna cuenta de admin o profesor en producción usa `demo1234` ni otra contraseña común.
 - Revisar la Data API de Supabase (arriba).
 - Fijar un tope de gasto mensual en las consolas de Anthropic, OpenAI y Google.
