@@ -3,6 +3,7 @@ import { logActivity, requestIp } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { buildSessionCookie, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS } from "@/lib/session";
 import { hashPassword, passwordProblem } from "@/lib/password";
+import { DEFAULT_PROFESSOR_COST_LIMIT_USD } from "@/lib/costLimit";
 import {
     hashInviteToken,
     invitationStatus,
@@ -80,7 +81,11 @@ export async function POST(request: NextRequest, context: { params: Promise<{ to
                 throw new AccountExists();
             }
             const created = await tx.user.create({
-                data: { email: invitation.email, name, role: invitation.role, password: hashPassword(password) },
+                data: {
+                    email: invitation.email, name, role: invitation.role, password: hashPassword(password),
+                    // 29-nov-2026: los profesores parten con tope de gasto en IA; el ADMIN no tiene.
+                    costLimitUsd: invitation.role === "PROFESSOR" ? DEFAULT_PROFESSOR_COST_LIMIT_USD : null,
+                },
                 select: { id: true, name: true, role: true },
             });
             await tx.invitation.update({ where: { id: invitation.id }, data: { userId: created.id } });

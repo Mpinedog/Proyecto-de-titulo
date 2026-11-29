@@ -131,6 +131,10 @@ export function describeDetails(action: string, raw: Prisma.JsonValue | null): s
     if (num(d.correctionLimit) !== null || d.correctionLimit === null && "correctionLimit" in d) {
         parts.push(`límite ${num(d.correctionLimit) ?? "sin límite"}`);
     }
+    if (num(d.costLimitUsd) !== null || d.costLimitUsd === null && "costLimitUsd" in d) {
+        const v = num(d.costLimitUsd);
+        parts.push(`tope ${v === null ? "sin tope" : `US$ ${v.toFixed(2).replace(".", ",")}`}`);
+    }
     return parts.join(" · ");
 }
 

@@ -16,9 +16,10 @@ export async function PATCH(
     const body = await request.json() as {
         correctionLimit?: number | null;
         maxTokensPerCorrection?: number | null;
+        costLimitUsd?: number | null;
     };
 
-    const data: { correctionLimit?: number | null; maxTokensPerCorrection?: number | null } = {};
+    const data: { correctionLimit?: number | null; maxTokensPerCorrection?: number | null; costLimitUsd?: number | null } = {};
 
     if ("correctionLimit" in body) {
         const v = body.correctionLimit === null ? null : Number(body.correctionLimit);
@@ -32,12 +33,19 @@ export async function PATCH(
         data.maxTokensPerCorrection = v;
     }
 
+    // 29-nov-2026: tope de gasto en IA en US$ (null = sin tope).
+    if ("costLimitUsd" in body) {
+        const v = body.costLimitUsd === null ? null : Number(body.costLimitUsd);
+        if (v !== null && (!Number.isFinite(v) || v < 0)) return NextResponse.json({ error: "Tope de gasto inválido" }, { status: 400 });
+        data.costLimitUsd = v === null ? null : Math.round(v * 100) / 100;
+    }
+
     const user = await prisma.user.update({
         where: { id },
         data,
-        select: { id: true, correctionLimit: true, maxTokensPerCorrection: true },
+        select: { id: true, correctionLimit: true, maxTokensPerCorrection: true, costLimitUsd: true },
     });
 
-    await logActivity({ userId: session.id, action: "admin.limits_updated", details: { targetUserId: id, correctionLimit: user.correctionLimit, maxTokensPerCorrection: user.maxTokensPerCorrection } });
+    await logActivity({ userId: session.id, action: "admin.limits_updated", details: { targetUserId: id, correctionLimit: user.correctionLimit, maxTokensPerCorrection: user.maxTokensPerCorrection, costLimitUsd: user.costLimitUsd } });
     return NextResponse.json({ success: true, user });
 }

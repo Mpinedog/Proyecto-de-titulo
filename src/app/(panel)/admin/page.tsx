@@ -88,6 +88,7 @@ export default async function AdminPage() {
             email: true,
             correctionLimit: true,
             maxTokensPerCorrection: true,
+            costLimitUsd: true,
         },
     });
 
@@ -120,6 +121,7 @@ export default async function AdminPage() {
             email: prof.email,
             correctionLimit: prof.correctionLimit,
             maxTokensPerCorrection: prof.maxTokensPerCorrection,
+            costLimitUsd: prof.costLimitUsd,
             totalCorrections,
             totalPromptTokens,
             totalCompletionTokens,
@@ -264,7 +266,7 @@ export default async function AdminPage() {
                     Profesores
                     <span className="badge text-bg-secondary">{professors.length}</span>
                 </h2>
-                <span className="text-secondary small">Click en el lápiz para editar el límite de correcciones</span>
+                <span className="text-secondary small">Click en el lápiz para editar el límite de correcciones o el tope de gasto</span>
             </div>
 
             <Card hover={false} className="border-0 mb-4">
@@ -275,6 +277,7 @@ export default async function AdminPage() {
                                 <th>Profesor</th>
                                 <th>Correcciones IA</th>
                                 <th>Límite correc.</th>
+                                <th>Tope de gasto</th>
                                 <th>Límite tokens</th>
                                 <th>Tokens entrada</th>
                                 <th>Tokens salida</th>
@@ -285,15 +288,19 @@ export default async function AdminPage() {
                         <tbody>
                             {professorStats.length === 0 && (
                                 <tr>
-                                    <td colSpan={7} className="text-center text-secondary py-4">
+                                    <td colSpan={9} className="text-center text-secondary py-4">
                                         No hay profesores registrados.
                                     </td>
                                 </tr>
                             )}
                             {professorStats.map((prof) => {
+                                const overCost =
+                                    prof.costLimitUsd !== null &&
+                                    prof.estimatedCost >= prof.costLimitUsd;
                                 const overLimit =
-                                    prof.correctionLimit !== null &&
-                                    prof.totalCorrections >= prof.correctionLimit;
+                                    (prof.correctionLimit !== null &&
+                                        prof.totalCorrections >= prof.correctionLimit) ||
+                                    overCost;
                                 const avgPerCorr = prof.totalCorrections > 0
                                     ? prof.estimatedCost / prof.totalCorrections
                                     : 0;
@@ -319,6 +326,17 @@ export default async function AdminPage() {
                                                 field="correctionLimit"
                                                 initialValue={prof.correctionLimit}
                                             />
+                                        </td>
+                                        <td>
+                                            <ProfessorLimitEditor
+                                                professorId={prof.id}
+                                                field="costLimitUsd"
+                                                initialValue={prof.costLimitUsd}
+                                                nullLabel="Sin tope"
+                                            />
+                                            {overCost && (
+                                                <span className="badge text-bg-danger mt-1">Tope alcanzado</span>
+                                            )}
                                         </td>
                                         <td>
                                             <ProfessorLimitEditor

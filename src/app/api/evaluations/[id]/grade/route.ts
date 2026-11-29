@@ -28,13 +28,13 @@ export async function POST(
     let submissionForLog: string | null = null;
 
     try {
-        // Los ADMIN no están sujetos al límite de correcciones del profesor.
+        // Los ADMIN no están sujetos al límite de correcciones ni al tope de gasto del profesor.
         const limitCheck = await checkCorrectionLimit(auth.assessment.course.professorId);
         if (auth.session.role !== "ADMIN" && !limitCheck.allowed) {
             return NextResponse.json(
                 {
                     success: false,
-                    error: `Límite de correcciones IA alcanzado (${limitCheck.used}/${limitCheck.limit}). Contacta al administrador para ampliar el límite.`,
+                    error: limitCheck.message ?? "Límite de uso de IA alcanzado. Contacta al administrador.",
                 },
                 { status: 429 },
             );
