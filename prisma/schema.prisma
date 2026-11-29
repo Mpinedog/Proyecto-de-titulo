@@ -46,6 +46,10 @@ model User {
   createdAt       DateTime     @default(now()) @map("created_at")
   correctionLimit        Int?  @map("correction_limit")
   maxTokensPerCorrection Int?  @map("max_tokens_per_correction")
+  // 29-nov-2026: tope de gasto en IA (US$) de los cursos a cargo del profesor,
+  // sumando todas sus llamadas a un LLM. NULL = sin tope. Los profesores nuevos
+  // parten con DEFAULT_PROFESSOR_COST_LIMIT_USD (ver src/lib/costLimit.ts).
+  costLimitUsd           Float? @map("cost_limit_usd")
   // 27-nov-2026: último momento en que la cuenta usó la app (se actualiza
   // como mucho cada 5 minutos, ver src/lib/activity.ts).
   lastSeenAt      DateTime?    @map("last_seen_at")

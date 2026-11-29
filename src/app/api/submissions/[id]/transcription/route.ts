@@ -121,7 +121,7 @@ export async function POST(_request: NextRequest, context: { params: Promise<{ i
     const limit = await checkCorrectionLimit(submission.assessment.course.professorId);
     if (auth.session.role !== "ADMIN" && !limit.allowed) {
         return NextResponse.json(
-            { success: false, error: `Límite de correcciones IA alcanzado (${limit.used}/${limit.limit}). Contacta al administrador para ampliar el límite.` },
+            { success: false, error: limit.message ?? "Límite de uso de IA alcanzado. Contacta al administrador." },
             { status: 429 },
         );
     }

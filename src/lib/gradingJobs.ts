@@ -176,7 +176,7 @@ export async function processNext(jobId: string): Promise<boolean> {
             : null;
         const limit = await checkCorrectionLimit(job.assessment.course.professorId);
         if (creator?.role !== "ADMIN" && !limit.allowed) {
-            const reason = `Límite de correcciones IA alcanzado (${limit.used}/${limit.limit}). Contacta al administrador para ampliar el límite.`;
+            const reason = limit.message ?? "Límite de uso de IA alcanzado. Contacta al administrador.";
             await prisma.gradingJobItem.update({
                 where: { id: item.id },
                 data: { status: "pending", attempts: { decrement: 1 }, startedAt: null },

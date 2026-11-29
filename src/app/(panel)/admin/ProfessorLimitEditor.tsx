@@ -4,7 +4,7 @@ import { Check, X, Pencil, Infinity } from "lucide-react";
 
 interface Props {
     professorId: string;
-    field: "correctionLimit" | "maxTokensPerCorrection";
+    field: "correctionLimit" | "maxTokensPerCorrection" | "costLimitUsd";
     initialValue: number | null;
     nullLabel?: string;
     min?: number;
@@ -14,6 +14,7 @@ function formatValue(field: Props["field"], n: number): string {
     if (field === "maxTokensPerCorrection") {
         return `${(n / 1000).toFixed(n % 1000 === 0 ? 0 : 1)}K`;
     }
+    if (field === "costLimitUsd") return `US$ ${n.toFixed(2).replace(".", ",")}`;
     return String(n);
 }
 
@@ -31,7 +32,13 @@ export function ProfessorLimitEditor({
 
     async function save() {
         setSaving(true);
-        const parsed = value === "" ? null : parseInt(value, 10);
+        // El tope de gasto acepta centavos (y coma decimal); los demás, enteros.
+        const parsed = value === ""
+            ? null
+            : field === "costLimitUsd"
+                ? Number(value.replace(",", "."))
+                : parseInt(value, 10);
+        if (parsed !== null && !Number.isFinite(parsed)) return setSaving(false);
         const res = await fetch(`/api/admin/professors/${professorId}`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
@@ -81,6 +88,7 @@ export function ProfessorLimitEditor({
                 autoFocus
                 type="number"
                 min={min}
+                step={field === "costLimitUsd" ? 0.5 : 1}
                 className="form-control form-control-sm limit-editor-input"
                 value={value}
                 placeholder="∞"
