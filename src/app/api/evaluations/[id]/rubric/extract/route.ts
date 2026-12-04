@@ -8,6 +8,7 @@ import { extractRubricStructureFromPauta } from "@/lib/pautaStructure";
 import { parseUploadUrl, pautaFolder, saveUpload, uploadExists } from "@/lib/storage";
 import { getRoutingPolicies } from "@/lib/routingPolicies";
 import { rubricMaxTotal } from "@/lib/grading";
+import { sortCriteria } from "@/lib/criteriaOrder";
 
 // 30-ago-2026: corrección holística — este endpoint solo sube/reemplaza el
 // archivo de la pauta y lo deja como `rubricFileUrl` de la evaluación — la
@@ -152,7 +153,7 @@ export async function POST(
 
         const updated = await prisma.assessment.findUnique({
             where: { id },
-            include: { rubricCriteria: { orderBy: { name: "asc" } } },
+            include: { rubricCriteria: true },
         });
 
         await logActivity({
@@ -165,7 +166,7 @@ export async function POST(
         return NextResponse.json({
             success: true,
             rubricFileUrl,
-            evaluation: updated,
+            evaluation: updated && { ...updated, rubricCriteria: sortCriteria(updated.rubricCriteria) },
             structureWarning,
             structureNotice,
             pautaModel,

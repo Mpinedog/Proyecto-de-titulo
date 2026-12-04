@@ -4,6 +4,7 @@ import { DEFAULT_PASSING_PCT, percentageToGrade, rubricBonusTotal } from "@/lib/
 import { GRADING_TOOLS, runGradingTool } from "@/lib/gradingTools";
 import { markTraceFailed, runLlm } from "@/lib/llmRun";
 import type { RoutingDecision } from "@/lib/router";
+import { RETRIED_TRACE_PREFIX } from "@/lib/gradingHealth";
 import { DEFAULT_MAX_TOKENS, scannedExamError, type Effort, type ThinkingMode } from "@/lib/models";
 
 // El modelo, el razonamiento, el esfuerzo, la temperatura y la guía de
@@ -319,6 +320,83 @@ interface ClaudeGradingResponse {
     puntajes_por_pregunta?: Array<{ nombre: string; puntaje: number; comentario?: string }>;
 }
 
+/** 04-dic-2026: intentos del Grader cuando la respuesta no sirve (ver gradeSubmission). */
+export const GRADER_MAX_ATTEMPTS = 2;
+
+/** Recordatorio que se agrega al final del mensaje en el segundo intento. */
+export const GRADER_RETRY_NOTE =
+    "IMPORTANTE: tu respuesta anterior no se pudo usar porque no traía el puntaje de cada pregunta. " +
+    "Responde con el objeto JSON completo, con las cinco claves de las instrucciones " +
+    "(puntaje_total, razonamiento, retroalimentacion_general, confianza y puntajes_por_pregunta), " +
+    "y en puntajes_por_pregunta una entrada por cada pregunta de la lista, con el nombre exacto.";
+
+export type GraderReading =
+    | {
+          ok: true;
+          parsed: ClaudeGradingResponse;
+          holisticTotalScore: number;
+          questionScores: GradingResult["questionScores"];
+      }
+    | { ok: false; status: "json_invalido" | "sin_resultado"; message: string };
+
+/**
+ * Lee la respuesta del Grader (función pura, sin base ni IA). Falla si no es
+ * JSON o si la pauta tiene preguntas y la IA no puntuó ninguna; el mensaje
+ * dice cuál de las dos cosas pasó y va al registro y al profesor.
+ */
+export function readGraderResponse(
+    rawText: string,
+    criteria: NonNullable<GradingContext["criteria"]>,
+    scoreCeiling: number,
+): GraderReading {
+    const excerpt = rawText.slice(0, 200);
+    // 11-oct-2026: lectura tolerante en un solo lugar (llmJson.ts): acepta el
+    // bloque ```json y repara el LaTeX con una sola barra invertida, que antes
+    // hacía perder la corrección completa.
+    let parsed: ClaudeGradingResponse;
+    try {
+        parsed = parseLlmJson<ClaudeGradingResponse>(rawText);
+    } catch {
+        return { ok: false, status: "json_invalido", message: `La IA devolvió una respuesta que no es JSON válido: ${excerpt}` };
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return { ok: false, status: "json_invalido", message: `La IA no devolvió un objeto JSON: ${excerpt}` };
+    }
+
+    const holisticTotalScore = Math.max(0, Math.min(scoreCeiling, Number(parsed.puntaje_total) || 0));
+
+    // 09-sep-2026: mapea el desglose que devolvió la IA (por nombre) contra
+    // criteria (la lista canónica que se le pasó en el prompt) para obtener el
+    // criteriaId real. Si algún nombre no calza (no debería pasar porque se le
+    // pidió que usara los códigos tal cual, pero un LLM puede desviarse), esa
+    // pregunta no queda con desglose y la nota sale del total holístico.
+    const normalize = (n: string) => n.trim().toLowerCase();
+    const reported = Array.isArray(parsed.puntajes_por_pregunta) ? parsed.puntajes_por_pregunta : [];
+    const scoresByName = new Map(reported.map((p) => [normalize(String(p?.nombre ?? "")), p]));
+    const questionScores = criteria.flatMap((c) => {
+        const match = scoresByName.get(normalize(c.name));
+        if (!match) return [];
+        return [{
+            criteriaId: c.id,
+            score: Math.max(0, Math.min(c.maxScore, Number(match.puntaje) || 0)),
+            comment: typeof match.comentario === "string" ? match.comentario.trim() : "",
+        }];
+    });
+
+    // 06-nov-2026: si la pauta tiene preguntas y la IA no puntuó ninguna, la
+    // respuesta no sirve (en el piloto, Gemini devolvió el JSON sin ninguna
+    // letra "s" y la clave puntajes_por_pregunta no se reconoció). Antes se
+    // guardaba el total global, que en ese caso era 0, y quedaba un 1,0 como si
+    // fuera una corrección válida. Ahora falla y se puede volver a corregir.
+    if (criteria.length > 0 && questionScores.length === 0) {
+        const message = reported.length === 0
+            ? `La IA respondió sin el puntaje de cada pregunta (faltó «puntajes_por_pregunta» en el JSON): ${excerpt}`
+            : `Ninguna de las ${reported.length} preguntas que puntuó la IA calza con los nombres de la pauta: ${excerpt}`;
+        return { ok: false, status: "sin_resultado", message };
+    }
+    return { ok: true, parsed, holisticTotalScore, questionScores };
+}
+
 /**
  * Califica una entrega de forma holística. El modelo, el razonamiento, el
  * esfuerzo, la temperatura y la guía vienen decididos por el Agente Router
@@ -399,78 +477,66 @@ export async function gradeSubmission(
 
     // 26-sep-2026: la llamada pasa por runLlm(), que la deja registrada en
     // EvaluationTrace (también si falla).
-    const run = await runLlm({
-        agentRole: "Grader",
-        model,
-        thinking: routing.thinking,
-        effort: routing.effort,
-        temperature: routing.temperature,
-        // 27-sep-2026: el límite del profesor solo puede bajar el máximo por defecto.
-        maxTokens: Math.min(cfg?.maxTokens ?? DEFAULT_MAX_TOKENS, DEFAULT_MAX_TOKENS),
-        routingPolicyId: routing.policyId,
-        system: systemPrompt,
-        userPrompt: finalUserPrompt,
+    // 04-dic-2026: si la respuesta no sirve (no es JSON o no trae el puntaje de
+    // ninguna pregunta) se reintenta una vez. En el examen de Organización
+    // Industrial Gemini devolvió un JSON válido con el total y el desglose solo
+    // como texto en «razonamiento», sin «puntajes_por_pregunta», y el alumno
+    // quedó sin nota en el lote. Cada intento es una fila del registro; el
+    // fallido queda marcado como «Reintentada» para que el monitor no lo cuente
+    // como falla si el segundo intento resolvió.
+    const examContent: Anthropic.ContentBlockParam[] = ctx.transcription
         // 18-oct-2026: en dos pasos, la transcripción reemplaza al archivo del examen.
-        content: ctx.transcription
-            ? [pautaBlock, instructionsBlock, { type: "text", text: `${TRANSCRIPTION_HEADER}\n${ctx.transcription}` }, closingBlock]
-            : [pautaBlock, instructionsBlock, examBlock, closingBlock],
-        assessmentId: ctx.assessmentId,
-        submissionId: ctx.submissionId,
-        professorId: ctx.professorId ?? null,
-        tools: withTools ? { definitions: GRADING_TOOLS, run: runGradingTool } : undefined,
-    });
-    const rawText = run.text;
-
-    // 11-oct-2026: lectura tolerante en un solo lugar (llmJson.ts): acepta el
-    // bloque ```json y repara el LaTeX con una sola barra invertida, que antes
-    // hacía perder la corrección completa.
-    let parsed: ClaudeGradingResponse;
-    try {
-        parsed = parseLlmJson<ClaudeGradingResponse>(rawText);
-    } catch {
-        const message = `La IA devolvió una respuesta que no es JSON válido: ${rawText.slice(0, 200)}`;
-        await markTraceFailed(run.traceId, "json_invalido", message);
-        throw new Error(message);
-    }
-
+        ? [{ type: "text", text: `${TRANSCRIPTION_HEADER}\n${ctx.transcription}` }]
+        : [examBlock];
     const maxScore = ctx.maxTotalScore;
     // 26-nov-2026: con preguntas bonus el puntaje puede pasar del máximo; la
     // nota igual queda topada en 7,0 (percentageToGrade).
     const scoreCeiling = maxScore + rubricBonusTotal(ctx.criteria ?? []);
-    const holisticTotalScore = Math.max(0, Math.min(scoreCeiling, Number(parsed.puntaje_total) || 0));
+    const usage = { promptTokens: 0, completionTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0 };
 
-    // 09-sep-2026: mapea el desglose que devolvió la IA (por nombre) contra
-    // ctx.criteria (la lista canónica que se le pasó en el prompt) para
-    // obtener el criteriaId real. Si no venía ctx.criteria, o la IA no
-    // devolvió puntajes_por_pregunta, o algún nombre no calza (no debería
-    // pasar porque se le pidió que usara los códigos tal cual, pero un LLM
-    // puede desviarse), esa pregunta simplemente no queda con desglose —
-    // no bloquea la corrección, puntaje_total sigue siendo la fuente de la
-    // nota.
-    const normalize = (n: string) => n.trim().toLowerCase();
-    const scoresByName = new Map(
-        (parsed.puntajes_por_pregunta ?? []).map((p) => [normalize(p.nombre ?? ""), p]),
-    );
-    const questionScores = (ctx.criteria ?? []).flatMap((c) => {
-        const match = scoresByName.get(normalize(c.name));
-        if (!match) return [];
-        return [{
-            criteriaId: c.id,
-            score: Math.max(0, Math.min(c.maxScore, Number(match.puntaje) || 0)),
-            comment: match.comentario?.trim() ?? "",
-        }];
-    });
+    let retryNote: string | null = null;
+    let run: Awaited<ReturnType<typeof runLlm>>;
+    let reading: Extract<GraderReading, { ok: true }>;
+    for (let attempt = 1; ; attempt++) {
+        // El recordatorio va al final: no cambia el prefijo que cachea el proveedor.
+        const retryBlocks: Anthropic.ContentBlockParam[] = retryNote ? [{ type: "text", text: retryNote }] : [];
+        run = await runLlm({
+            agentRole: "Grader",
+            model,
+            thinking: routing.thinking,
+            effort: routing.effort,
+            temperature: routing.temperature,
+            // 27-sep-2026: el límite del profesor solo puede bajar el máximo por defecto.
+            maxTokens: Math.min(cfg?.maxTokens ?? DEFAULT_MAX_TOKENS, DEFAULT_MAX_TOKENS),
+            routingPolicyId: routing.policyId,
+            system: systemPrompt,
+            userPrompt: retryNote ? `${finalUserPrompt}\n\n${retryNote}` : finalUserPrompt,
+            content: [pautaBlock, instructionsBlock, ...examContent, closingBlock, ...retryBlocks],
+            assessmentId: ctx.assessmentId,
+            submissionId: ctx.submissionId,
+            professorId: ctx.professorId ?? null,
+            tools: withTools ? { definitions: GRADING_TOOLS, run: runGradingTool } : undefined,
+        });
+        usage.promptTokens += run.promptTokens;
+        usage.completionTokens += run.completionTokens;
+        usage.cacheCreationTokens += run.cacheCreationTokens;
+        usage.cacheReadTokens += run.cacheReadTokens;
 
-    // 06-nov-2026: si la pauta tiene preguntas y la IA no puntuó ninguna, la
-    // respuesta vino deforme (en el piloto, Gemini devolvió el JSON sin ninguna
-    // letra "s" y la clave puntajes_por_pregunta no se reconoció). Antes se
-    // guardaba el total global, que en ese caso era 0, y quedaba un 1,0 como si
-    // fuera una corrección válida. Ahora falla y se puede volver a corregir.
-    if ((ctx.criteria?.length ?? 0) > 0 && questionScores.length === 0) {
-        const message = `La IA no devolvió el puntaje de ninguna pregunta (respuesta deforme): ${rawText.slice(0, 200)}`;
-        await markTraceFailed(run.traceId, "sin_resultado", message);
-        throw new Error(message);
+        const result = readGraderResponse(run.text, ctx.criteria ?? [], scoreCeiling);
+        if (result.ok) {
+            reading = result;
+            break;
+        }
+        if (attempt >= GRADER_MAX_ATTEMPTS) {
+            await markTraceFailed(run.traceId, result.status, result.message);
+            throw new Error(result.message);
+        }
+        await markTraceFailed(run.traceId, result.status, `${RETRIED_TRACE_PREFIX}${result.message}`);
+        retryNote = GRADER_RETRY_NOTE;
     }
+
+    const parsed = reading.parsed;
+    const { holisticTotalScore, questionScores } = reading;
 
     // 27-sep-2026: la nota se calcula como lo define la pauta — suma de los
     // puntajes por pregunta. Solo si la IA puntuó TODAS las preguntas; si
@@ -498,10 +564,8 @@ export async function gradeSubmission(
         thinkingMode: run.effective.thinking,
         effort: run.effective.effort,
         temperature: run.effective.temperature,
-        promptTokens: run.promptTokens,
-        completionTokens: run.completionTokens,
-        cacheCreationTokens: run.cacheCreationTokens,
-        cacheReadTokens: run.cacheReadTokens,
+        // 04-dic-2026: suma de los intentos (un reintento también se paga).
+        ...usage,
         executionTimeMs,
         systemPromptUsed: systemPrompt,
         userPromptUsed: finalUserPrompt,

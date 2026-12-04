@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GRADER_INSTRUCTIONS_TEMPLATE, buildGraderPrompts, renderTemplate, type GradingContext } from "./grader";
+import { GRADER_INSTRUCTIONS_TEMPLATE, buildGraderPrompts, readGraderResponse, renderTemplate, type GradingContext } from "./grader";
 
 // 06-nov-2026: copia literal del armado del prompt anterior a las plantillas.
 // Las plantillas por defecto tienen que dar exactamente el mismo texto.
@@ -148,5 +148,57 @@ describe("preguntas bonus en el prompt del Grader", () => {
         expect(p.user).toContain('- "P14" (puntaje máximo: 10; BONUS: puntos extra que se suman al total, pero no forman parte de los 12 puntos de la prueba)');
         expect(p.user).toContain("entre 0 y 22");
         expect(p.user).toContain("por eso puede pasar de 12");
+    });
+});
+
+describe("readGraderResponse", () => {
+    const criteria = [
+        { id: "c1", name: "P1", maxScore: 4 },
+        { id: "c2", name: "P2", maxScore: 6 },
+    ];
+    const wrap = (o: unknown) => "```json\n" + JSON.stringify(o) + "\n```";
+
+    it("lee el desglose por pregunta y acota los puntajes", () => {
+        const r = readGraderResponse(wrap({
+            puntaje_total: 50,
+            razonamiento: "r",
+            retroalimentacion_general: "g",
+            confianza: 0.9,
+            puntajes_por_pregunta: [{ nombre: " p1 ", puntaje: 9, comentario: " bien " }, { nombre: "P2", puntaje: -1 }],
+        }), criteria, 10);
+        expect(r.ok).toBe(true);
+        if (!r.ok) return;
+        expect(r.holisticTotalScore).toBe(10);
+        expect(r.questionScores).toEqual([
+            { criteriaId: "c1", score: 4, comment: "bien" },
+            { criteriaId: "c2", score: 0, comment: "" },
+        ]);
+    });
+
+    it("sin «puntajes_por_pregunta» falla y lo dice (caso Organización Industrial, 03-dic-2026)", () => {
+        const r = readGraderResponse(wrap({ puntaje_total: 38.5, razonamiento: "P1: 1/1 ..." }), criteria, 10);
+        expect(r).toMatchObject({ ok: false, status: "sin_resultado" });
+        if (r.ok) return;
+        expect(r.message).toContain("faltó «puntajes_por_pregunta»");
+    });
+
+    it("si ningún nombre calza, el mensaje lo distingue", () => {
+        const r = readGraderResponse(wrap({ puntaje_total: 3, puntajes_por_pregunta: [{ nombre: "Pregunta 1", puntaje: 3 }] }), criteria, 10);
+        expect(r).toMatchObject({ ok: false, status: "sin_resultado" });
+        if (r.ok) return;
+        expect(r.message).toContain("Ninguna de las 1 preguntas");
+    });
+
+    it("una respuesta que no es JSON, o no es un objeto, falla como json_invalido", () => {
+        expect(readGraderResponse("no sé", criteria, 10)).toMatchObject({ ok: false, status: "json_invalido" });
+        expect(readGraderResponse("[1, 2]", criteria, 10)).toMatchObject({ ok: false, status: "json_invalido" });
+    });
+
+    it("sin preguntas en la pauta basta el total", () => {
+        const r = readGraderResponse(wrap({ puntaje_total: 7 }), [], 10);
+        expect(r.ok).toBe(true);
+        if (!r.ok) return;
+        expect(r.holisticTotalScore).toBe(7);
+        expect(r.questionScores).toEqual([]);
     });
 });

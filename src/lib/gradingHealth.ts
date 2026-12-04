@@ -17,6 +17,17 @@ export const MONITOR_MAX_HOURS = 24 * 7;
 /** Un lote «corriendo» sin cambios por más de esto se considera trabado. */
 export const STUCK_JOB_MS = 30 * 60_000;
 
+/**
+ * 04-dic-2026: prefijo del mensaje de un intento del Grader que no sirvió y se
+ * reintentó (grader.ts). Si el reintento también falla, esa segunda fila va sin
+ * prefijo y es la que cuenta como falla; las reintentadas solo se informan.
+ */
+export const RETRIED_TRACE_PREFIX = "Reintentada: ";
+
+export function isRetriedFailure(t: TraceFailure): boolean {
+    return (t.errorMessage ?? "").startsWith(RETRIED_TRACE_PREFIX);
+}
+
 export type TraceFailure = { agentRole: string; errorMessage: string | null };
 
 export type GradingHealthInput = {
@@ -30,7 +41,7 @@ export type GradingHealthInput = {
 export type GradingHealth = {
     ok: boolean;
     hours: number;
-    counts: { grader: number; pauta: number; ingesta: number; failedItems: number; stuckJobs: number; resumedJobs: number };
+    counts: { grader: number; graderRetried: number; pauta: number; ingesta: number; failedItems: number; stuckJobs: number; resumedJobs: number };
     problems: string[];
     errors: Array<{ agent: string; message: string; count: number }>;
 };
@@ -45,9 +56,10 @@ export function parseMonitorHours(raw: string | null): number {
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 export function summarizeGradingHealth(input: GradingHealthInput): GradingHealth {
-    const byRole = (role: string) => input.traceFailures.filter((t) => t.agentRole === role).length;
+    const byRole = (role: string) => input.traceFailures.filter((t) => t.agentRole === role && !isRetriedFailure(t)).length;
     const counts = {
         grader: byRole("Grader"),
+        graderRetried: input.traceFailures.filter((t) => t.agentRole === "Grader" && isRetriedFailure(t)).length,
         pauta: byRole("Pauta"),
         ingesta: byRole("Ingesta"),
         failedItems: input.failedItems,
