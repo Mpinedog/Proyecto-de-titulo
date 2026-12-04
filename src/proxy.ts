@@ -11,7 +11,7 @@ import {
 // rutas src/app/(panel)/, que no aparece en la URL), así que se protege cada
 // sección por su prefijo. Si se agrega una sección nueva al panel, sumarla a
 // PANEL_PREFIXES y al matcher de abajo.
-const PANEL_PREFIXES = ["/inicio", "/cursos", "/evaluaciones", "/entregas", "/configuracion", "/admin"];
+const PANEL_PREFIXES = ["/inicio", "/cursos", "/evaluaciones", "/entregas", "/configuracion", "/uso", "/admin"];
 
 // 26-nov-2026: rutas de la API que se pueden llamar con un método que cambia
 // algo mientras el ADMIN personifica: terminar la personificación y salir.
@@ -68,6 +68,7 @@ export const config = {
         "/evaluaciones/:path*",
         "/entregas/:path*",
         "/configuracion/:path*",
+        "/uso/:path*",
         "/admin/:path*",
         "/student/:path*",
         "/api/:path*",
