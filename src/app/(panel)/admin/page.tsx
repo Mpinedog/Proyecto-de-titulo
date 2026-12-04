@@ -266,7 +266,7 @@ export default async function AdminPage() {
                     Profesores
                     <span className="badge text-bg-secondary">{professors.length}</span>
                 </h2>
-                <span className="text-secondary small">Click en el lápiz para editar el límite de correcciones o el tope de gasto</span>
+                <span className="text-secondary small">Click en el nombre para ver su ficha de uso; en el lápiz, para editar los límites</span>
             </div>
 
             <Card hover={false} className="border-0 mb-4">
@@ -307,7 +307,7 @@ export default async function AdminPage() {
                                 return (
                                     <tr key={prof.id} className={overLimit ? "table-warning" : ""}>
                                         <td>
-                                            <div className="fw-medium">{prof.name}</div>
+                                            <Link href={`/admin/profesores/${prof.id}`} className="fw-medium d-block" title="Ver cuánto le queda, en qué gastó y qué hizo">{prof.name}</Link>
                                             <div className="text-secondary small">{prof.email}</div>
                                         </td>
                                         <td>
