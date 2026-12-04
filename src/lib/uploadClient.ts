@@ -11,6 +11,8 @@
 // /api/upload y /api/evaluations/[id]/rubric/extract, para que los callers lo
 // lean igual que siempre.
 
+import { unsupportedFormatMessage } from "./uploadFormats";
+
 type UploadKind = "submission" | "pauta";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -55,6 +57,8 @@ async function directUpload(file: File, evaluationId: string, kind: UploadKind):
 
 /** Sube la prueba escaneada de una entrega. Responde { success, url } como /api/upload. */
 export async function uploadSubmissionFile(file: File, evaluationId: string): Promise<Response> {
+    const unsupported = unsupportedFormatMessage(file.name);
+    if (unsupported) return jsonResponse({ success: false, error: unsupported }, 415);
     const direct = await directUpload(file, evaluationId, "submission");
     if (direct instanceof Response) return direct;
     if (direct) return jsonResponse({ success: true, url: direct });
@@ -69,6 +73,8 @@ export async function uploadSubmissionFile(file: File, evaluationId: string): Pr
 /** Sube la pauta y dispara el Agente de pauta. Responde lo mismo que rubric/extract. */
 export async function uploadPautaFile(file: File, evaluationId: string): Promise<Response> {
     const endpoint = `/api/evaluations/${evaluationId}/rubric/extract`;
+    const unsupported = unsupportedFormatMessage(file.name);
+    if (unsupported) return jsonResponse({ success: false, error: unsupported }, 415);
     const direct = await directUpload(file, evaluationId, "pauta");
     if (direct instanceof Response) return direct;
     if (direct) {

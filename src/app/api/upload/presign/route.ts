@@ -7,6 +7,7 @@ import {
     pautaFolder,
     submissionsFolder,
 } from "@/lib/storage";
+import { unsupportedFormatMessage } from "@/lib/uploadFormats";
 
 // 10-oct-2026: URL firmada para subir una prueba o una pauta directo al bucket
 // de S3 desde el navegador, sin pasar el archivo por la función (en Vercel el
@@ -39,8 +40,10 @@ export async function POST(request: NextRequest) {
         if (size > MAX_DIRECT_UPLOAD_BYTES) {
             return NextResponse.json({ success: false, error: "El archivo pesa más de 50 MB" }, { status: 413 });
         }
-        if (contentTypeFor(fileName) === "application/octet-stream") {
-            return NextResponse.json({ success: false, error: "Formato no soportado: sube un PDF o una imagen" }, { status: 415 });
+        // 04-dic-2026: solo lo que el corrector lee (PDF e imágenes); Word ya no.
+        const unsupported = unsupportedFormatMessage(fileName);
+        if (unsupported || contentTypeFor(fileName) === "application/octet-stream") {
+            return NextResponse.json({ success: false, error: unsupported ?? "Formato no soportado: sube un PDF o una imagen" }, { status: 415 });
         }
 
         const folder = kind === "pauta" ? pautaFolder(evaluationId) : submissionsFolder(evaluationId);

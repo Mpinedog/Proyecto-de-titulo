@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isDoubtfulGrade, isUnreviewed, needsPriorityReview } from "./reviewFlags";
+import { isDoubtfulGrade, isMaxScore, isUnreviewed, priorityReviewReason } from "./reviewFlags";
 
 describe("reviewFlags", () => {
     it("solo AI_GRADED cuenta como sin revisar", () => {
@@ -18,9 +18,23 @@ describe("reviewFlags", () => {
         expect(isDoubtfulGrade(Number.NaN)).toBe(false);
     });
 
-    it("revisar primero = sin revisar y cerca del 4,0", () => {
-        expect(needsPriorityReview("AI_GRADED", 3.9)).toBe(true);
-        expect(needsPriorityReview("HUMAN_AUDITED", 3.9)).toBe(false);
-        expect(needsPriorityReview("AI_GRADED", 6.2)).toBe(false);
+    it("puntaje máximo: igual o mayor al máximo (con bonus puede pasarlo)", () => {
+        expect(isMaxScore(48, 48)).toBe(true);
+        expect(isMaxScore(50, 48)).toBe(true);
+        expect(isMaxScore(47.5, 48)).toBe(false);
+        expect(isMaxScore(null, 48)).toBe(false);
+        expect(isMaxScore(10, 0)).toBe(false);
+        expect(isMaxScore(10, null)).toBe(false);
+    });
+
+    it("revisar primero: sin revisar y cerca del 4,0 o con puntaje máximo", () => {
+        const r = (status: string, grade: number, totalScore: number) => priorityReviewReason({ status, grade, totalScore, maxTotalScore: 48 });
+        expect(r("AI_GRADED", 3.9, 23)).toBe("cerca_del_4");
+        expect(r("AI_GRADED", 7.0, 48)).toBe("puntaje_maximo");
+        expect(r("AI_GRADED", 6.2, 43)).toBeNull();
+        expect(r("HUMAN_AUDITED", 3.9, 23)).toBeNull();
+        expect(r("PUBLISHED", 7.0, 48)).toBeNull();
+        // Si las dos aplican (escala con exigencia muy alta), manda la del aprobado.
+        expect(priorityReviewReason({ status: "AI_GRADED", grade: 4.5, totalScore: 10, maxTotalScore: 10 })).toBe("cerca_del_4");
     });
 });

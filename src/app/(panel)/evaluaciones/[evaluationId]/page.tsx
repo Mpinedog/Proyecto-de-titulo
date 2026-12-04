@@ -8,16 +8,17 @@ import { DEFAULT_PASSING_PCT, percentageToGrade, rubricBonusTotal, rubricMaxTota
 import { exportEvaluationExcel } from "@/lib/excelExport";
 import { reportActivity } from "@/lib/activityClient";
 import { formatDuration } from "@/lib/duration";
-import { DOUBTFUL_RANGE_HELP, DOUBTFUL_RANGE_LABEL, needsPriorityReview } from "@/lib/reviewFlags";
+import { PRIORITY_HELP, PRIORITY_LABELS, priorityReviewReason, type PriorityReason } from "@/lib/reviewFlags";
 import { uploadPautaFile } from "@/lib/uploadClient";
 import { effortLabel, getModel, modelBadgeClass, modelLabel, modelsByProvider, thinkingLabel, type Provider } from "@/lib/models";
+import { GRADABLE_ACCEPT, isGradableFileName } from "@/lib/uploadFormats";
 import { AnalyticsTab } from "./AnalyticsTab";
 
 // 28-ago-2026: sin OCR, "¿se puede calificar?" ahora depende de si el
 // archivo de la entrega es un formato soportado.
 // 30-ago-2026: se suma PDF (Claude lo procesa nativo, ver src/lib/grader.ts).
 function isGradableFile(fileUrl: string | null | undefined): boolean {
-    return !!fileUrl && /\.(jpe?g|png|webp|gif|pdf)$/i.test(fileUrl);
+    return isGradableFileName(fileUrl);
 }
 
 type RubricCriteria = {
@@ -777,8 +778,23 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
     const aiGradedCount = submissions.filter((s) => s.grading?.status === "AI_GRADED").length;
     const auditedCount = submissions.filter((s) => s.grading?.status === "HUMAN_AUDITED").length;
     const publishedCount = submissions.filter((s) => s.grading?.status === "PUBLISHED").length;
-    // 28-nov-2026: notas de la IA sin revisar que quedaron cerca del 4,0 (src/lib/reviewFlags.ts).
-    const priorityCount = submissions.filter((s) => needsPriorityReview(s.grading?.status, num(s.grading?.finalGrade ?? s.grading?.aiGrade))).length;
+    // Notas de la IA sin revisar que conviene revisar primero (src/lib/reviewFlags.ts):
+    // cerca del 4,0 (28-nov-2026) o con el puntaje máximo (04-dic-2026).
+    const priorityOf = (s: (typeof submissions)[number]): PriorityReason | null =>
+        s.grading
+            ? priorityReviewReason({
+                  status: s.grading.status,
+                  grade: num(s.grading.finalGrade ?? s.grading.aiGrade),
+                  totalScore: num(s.grading.finalTotalScore ?? s.grading.aiTotalScore),
+                  maxTotalScore: num(assessment.maxTotalScore),
+              })
+            : null;
+    const priorityNearPass = submissions.filter((s) => priorityOf(s) === "cerca_del_4").length;
+    const priorityMax = submissions.filter((s) => priorityOf(s) === "puntaje_maximo").length;
+    const priorityParts = [
+        priorityNearPass > 0 && `${priorityNearPass === 1 ? "la marcada" : `las ${priorityNearPass} marcadas`} «${PRIORITY_LABELS.cerca_del_4}», donde un error pequeño cambia el aprobado`,
+        priorityMax > 0 && `${priorityMax === 1 ? "la marcada" : `las ${priorityMax} marcadas`} «${PRIORITY_LABELS.puntaje_maximo}», donde la IA suele ser más generosa`,
+    ].filter((x): x is string => !!x);
     const notas = gradedSubmissions.map((s) => num(s.grading?.aiGrade));
     const totales = gradedSubmissions.map((s) => num(s.grading?.aiTotalScore));
     // 30-ago-2026: corrección holística — "hay rúbrica" ahora significa "hay
@@ -960,7 +976,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                         <div className="alert alert-warning small py-2 px-3 mb-3" role="note">
                             <strong>{aiGradedCount === 1 ? "1 nota es una propuesta de la IA" : `${aiGradedCount} notas son propuestas de la IA`}</strong>
                             {" "}que nadie ha revisado. Revísalas antes de entregarlas a los alumnos
-                            {priorityCount > 0 && <>, empezando por {priorityCount === 1 ? "la marcada" : `las ${priorityCount} marcadas`} «{DOUBTFUL_RANGE_LABEL}», donde un error pequeño cambia el aprobado</>}.
+                            {priorityParts.length > 0 && <>, empezando por {priorityParts.join(" y por ")}</>}.
                             {" "}En el Excel aparecen como «Sin revisar».
                         </div>
                     )}
@@ -1078,13 +1094,18 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                         <span className={`app-soft-badge ${statusClass(submission.grading.status)}`}>
                                                             {statusLabel(submission.grading.status)}
                                                         </span>
-                                                        {needsPriorityReview(submission.grading.status, num(submission.grading.finalGrade ?? submission.grading.aiGrade)) && (
-                                                            <div>
-                                                                <span className="badge bg-danger-subtle text-danger fw-medium mt-1" title={DOUBTFUL_RANGE_HELP}>
-                                                                    {DOUBTFUL_RANGE_LABEL}
-                                                                </span>
-                                                            </div>
-                                                        )}
+                                                        {(() => {
+                                                            const reason = priorityOf(submission);
+                                                            if (!reason) return null;
+                                                            const tone = reason === "cerca_del_4" ? "bg-danger-subtle text-danger" : "bg-warning-subtle text-warning-emphasis";
+                                                            return (
+                                                                <div>
+                                                                    <span className={`badge ${tone} fw-medium mt-1`} title={PRIORITY_HELP[reason]}>
+                                                                        {PRIORITY_LABELS[reason]}
+                                                                    </span>
+                                                                </div>
+                                                            );
+                                                        })()}
                                                     </>
                                                 ) : <span className="text-secondary small">—</span>}
                                             </td>
@@ -1231,7 +1252,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                 <input
                                     ref={rubricInputRef}
                                     type="file"
-                                    accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.doc,.docx"
+                                    accept={GRADABLE_ACCEPT}
                                     className="d-none"
                                     aria-label="Subir pauta de corrección"
                                     onChange={(e) => { const f = e.target.files?.[0]; if (f) { void uploadPauta(f); e.target.value = ""; } }}
