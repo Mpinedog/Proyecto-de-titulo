@@ -5,7 +5,7 @@ import { Download } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { Card } from "@/components/common";
-import { effortLabel, estimateCostUsd, modelBadgeClass, modelLabel } from "@/lib/models";
+import { effortLabel, estimateCostUsd, modelBadgeClass, modelLabel, pricePeriods } from "@/lib/models";
 import { AdminTabs } from "../AdminTabs";
 import { ClickableRow } from "@/components/ClickableRow";
 import {
@@ -74,13 +74,20 @@ export default async function EjecucionesPage({
                 routingPolicy: { select: { label: true } },
             },
         }),
-        // Totales de todo lo filtrado (no solo de esta página), por modelo para costear.
-        prisma.evaluationTrace.groupBy({
-            by: ["modelUsed"],
-            where,
-            _count: { _all: true },
-            _sum: { promptTokens: true, completionTokens: true, cacheCreationTokens: true, cacheReadTokens: true, executionTimeMs: true },
-        }),
+        // Totales de todo lo filtrado (no solo de esta página), por modelo y por
+        // tramo de precio (13-dic-2026) para costear con el precio de cada momento.
+        Promise.all(
+            pricePeriods().map((period) =>
+                prisma.evaluationTrace
+                    .groupBy({
+                        by: ["modelUsed"],
+                        where: { AND: [where, { createdAt: { ...(period.from ? { gte: period.from } : {}), ...(period.to ? { lt: period.to } : {}) } }] },
+                        _count: { _all: true },
+                        _sum: { promptTokens: true, completionTokens: true, cacheCreationTokens: true, cacheReadTokens: true, executionTimeMs: true },
+                    })
+                    .then((groups) => groups.map((g) => ({ ...g, periodFrom: period.from }))),
+            ),
+        ).then((byPeriod) => byPeriod.flat()),
         prisma.evaluationTrace.findMany({ distinct: ["modelUsed"], select: { modelUsed: true }, orderBy: { modelUsed: "asc" } }),
         prisma.user.findMany({
             where: { traces: { some: {} } },
@@ -101,7 +108,7 @@ export default async function EjecucionesPage({
             cacheCreationTokens: g._sum.cacheCreationTokens ?? 0,
             cacheReadTokens: g._sum.cacheReadTokens ?? 0,
         };
-        totalCost += estimateCostUsd(g.modelUsed, usage) ?? 0;
+        totalCost += estimateCostUsd(g.modelUsed, { ...usage, createdAt: g.periodFrom }) ?? 0;
         totalIn += usage.promptTokens + usage.cacheCreationTokens + usage.cacheReadTokens;
         totalOut += usage.completionTokens;
         totalCacheRead += usage.cacheReadTokens;

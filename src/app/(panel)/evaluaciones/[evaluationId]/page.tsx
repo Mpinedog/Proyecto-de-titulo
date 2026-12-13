@@ -10,7 +10,7 @@ import { reportActivity } from "@/lib/activityClient";
 import { formatDuration } from "@/lib/duration";
 import { PRIORITY_HELP, PRIORITY_LABELS, priorityReviewReason, type PriorityReason } from "@/lib/reviewFlags";
 import { uploadPautaFile } from "@/lib/uploadClient";
-import { effortLabel, getModel, modelBadgeClass, modelLabel, modelsByProvider, thinkingLabel, type Provider } from "@/lib/models";
+import { effortLabel, getModel, modelBadgeClass, modelLabel, modelsByProvider, pricingAt, thinkingLabel, type Provider } from "@/lib/models";
 import { GRADABLE_ACCEPT, isGradableFileName } from "@/lib/uploadFormats";
 import { AnalyticsTab } from "./AnalyticsTab";
 
@@ -1511,7 +1511,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                         <optgroup key={group.provider} label={group.label}>
                                             {group.models.map((m) => (
                                                 <option key={m.id} value={m.id} disabled={providerKeys[group.provider] === false && m.id !== aiModel}>
-                                                    {m.label}{m.generation === "anterior" ? " — generación anterior" : ""} (US${m.pricing.input} / US${m.pricing.output} por millón de tokens)
+                                                    {m.label}{m.generation === "anterior" ? " — generación anterior" : ""} (US${pricingAt(m).input} / US${pricingAt(m).output} por millón de tokens)
                                                     {providerKeys[group.provider] === false ? " — sin clave API" : ""}
                                                 </option>
                                             ))}

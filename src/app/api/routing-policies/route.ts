@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { logActivity } from "@/lib/activity";
 import { isAdmin, requireStaff } from "@/lib/authz";
-import { PROVIDERS, catalogModels, modelLabel, supportsToolLoop, type Provider } from "@/lib/models";
+import { PROVIDERS, catalogModels, modelLabel, pricingAt, supportsToolLoop, type Provider } from "@/lib/models";
 import { ensureModelCatalog } from "@/lib/bedrockCatalog";
 import { prisma } from "@/lib/prisma";
 import { parsePolicyInput } from "@/lib/routingPolicyEdit";
@@ -59,7 +59,7 @@ export async function GET() {
                           supportsTemperature: m.supportsTemperature,
                           efforts: m.efforts,
                           preview: !!m.preview,
-                          pricing: m.pricing,
+                          pricing: pricingAt(m),
                           toolsCapable: supportsToolLoop(m.id),
                       })),
                   }

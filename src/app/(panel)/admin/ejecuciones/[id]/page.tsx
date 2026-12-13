@@ -5,7 +5,7 @@ import { ArrowLeft } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { Card } from "@/components/common";
-import { effortLabel, getModel, modelBadgeClass, modelLabel, providerLabel, thinkingLabel } from "@/lib/models";
+import { effortLabel, getModel, modelBadgeClass, modelLabel, pricingAt, providerLabel, thinkingLabel } from "@/lib/models";
 import { AdminTabs } from "../../AdminTabs";
 import { agentLabel, costBreakdown, executionStatusLabel, formatCost, formatDateTime, statusBadgeClass } from "../../executions";
 
@@ -60,6 +60,7 @@ export default async function EjecucionDetallePage({ params }: { params: Promise
 
     const isRouter = t.agentRole === "Router";
     const model = getModel(t.modelUsed);
+    const price = model ? pricingAt(model, t.createdAt) : null;
     const cost = isRouter ? null : costBreakdown(t.modelUsed, t);
     const inputTotal = t.promptTokens + t.cacheCreationTokens + t.cacheReadTokens;
 
@@ -150,25 +151,25 @@ export default async function EjecucionDetallePage({ params }: { params: Promise
                                     <tr>
                                         <td>Entrada (sin caché)</td>
                                         <td className="text-end">{t.promptTokens.toLocaleString("es-CL")}</td>
-                                        <td className="text-end">{model ? `$${model.pricing.input}` : "—"}</td>
+                                        <td className="text-end">{price ? `$${price.input}` : "—"}</td>
                                         <td className="text-end">{formatCost(cost?.input ?? null)}</td>
                                     </tr>
                                     <tr>
                                         <td>Escritura en caché</td>
                                         <td className="text-end">{t.cacheCreationTokens.toLocaleString("es-CL")}</td>
-                                        <td className="text-end">{model ? `$${model.pricing.cacheWrite}` : "—"}</td>
+                                        <td className="text-end">{price ? `$${price.cacheWrite}` : "—"}</td>
                                         <td className="text-end">{formatCost(cost?.cacheWrite ?? null)}</td>
                                     </tr>
                                     <tr>
                                         <td>Lectura de caché</td>
                                         <td className="text-end">{t.cacheReadTokens.toLocaleString("es-CL")}</td>
-                                        <td className="text-end">{model ? `$${model.pricing.cacheRead}` : "—"}</td>
+                                        <td className="text-end">{price ? `$${price.cacheRead}` : "—"}</td>
                                         <td className="text-end">{formatCost(cost?.cacheRead ?? null)}</td>
                                     </tr>
                                     <tr>
                                         <td>Salida (incluye razonamiento)</td>
                                         <td className="text-end">{t.completionTokens.toLocaleString("es-CL")}</td>
-                                        <td className="text-end">{model ? `$${model.pricing.output}` : "—"}</td>
+                                        <td className="text-end">{price ? `$${price.output}` : "—"}</td>
                                         <td className="text-end">{formatCost(cost?.output ?? null)}</td>
                                     </tr>
                                     <tr className="fw-semibold">
