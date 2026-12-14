@@ -27,6 +27,7 @@ export async function archiveHumanAudit(tx: Tx, gradingId: string, submissionFil
             finalGrade: true,
             finalGeneralFeedback: true,
             auditedById: true,
+            gradingDetails: { select: { rubricCriteriaId: true, aiScore: true, aiFeedback: true, finalScore: true, finalFeedback: true } },
         },
     });
     if (!grading) return;
@@ -47,8 +48,17 @@ export async function archiveHumanAudit(tx: Tx, gradingId: string, submissionFil
         orderBy: { versionNumber: "desc" },
         select: { id: true },
     });
+    // 13-dic-2026: también la revisión de cada pregunta (puntaje y comentario
+    // que cambió el profesor), en el desglose de la versión.
+    const reviewed = grading.gradingDetails.filter((d) => d.finalScore !== null || d.finalFeedback !== null);
     if (latest) {
         await tx.gradingVersion.update({ where: { id: latest.id }, data: audit });
+        for (const d of reviewed) {
+            await tx.gradingVersionDetail.updateMany({
+                where: { versionId: latest.id, rubricCriteriaId: d.rubricCriteriaId },
+                data: { auditedScore: d.finalScore, auditedFeedback: d.finalFeedback },
+            });
+        }
         return;
     }
 
@@ -62,6 +72,15 @@ export async function archiveHumanAudit(tx: Tx, gradingId: string, submissionFil
             grade: audit.auditedGrade,
             generalFeedback: grading.finalGeneralFeedback ?? grading.aiGeneralFeedback,
             ...audit,
+            details: {
+                create: grading.gradingDetails.map((d) => ({
+                    rubricCriteriaId: d.rubricCriteriaId,
+                    score: d.finalScore ?? d.aiScore,
+                    feedback: d.finalFeedback ?? d.aiFeedback,
+                    auditedScore: d.finalScore,
+                    auditedFeedback: d.finalFeedback,
+                })),
+            },
         },
     });
 }

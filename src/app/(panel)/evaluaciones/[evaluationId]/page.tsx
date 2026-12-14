@@ -12,6 +12,7 @@ import { PRIORITY_HELP, PRIORITY_LABELS, priorityReviewReason, type PriorityReas
 import { uploadPautaFile } from "@/lib/uploadClient";
 import { effortLabel, getModel, modelBadgeClass, modelLabel, modelsByProvider, pricingAt, thinkingLabel, type Provider } from "@/lib/models";
 import { GRADABLE_ACCEPT, isGradableFileName } from "@/lib/uploadFormats";
+import { effectiveFeedback } from "@/lib/questionFeedback";
 import { AnalyticsTab } from "./AnalyticsTab";
 
 // 28-ago-2026: sin OCR, "¿se puede calificar?" ahora depende de si el
@@ -36,6 +37,7 @@ type GradingDetail = {
     aiScore: string | number;
     aiFeedback: string;
     finalScore: string | number | null;
+    finalFeedback?: string | null;
     rubricCriteria: { id: string; name: string; maxScore: string | number };
 };
 
@@ -1723,7 +1725,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                                     style={{ width: `${pct}%` }}
                                                                 />
                                                             </div>
-                                                            <p className="small text-secondary mb-0">{d.aiFeedback}</p>
+                                                            <p className="small text-secondary mb-0">{effectiveFeedback(d)}</p>
                                                         </div>
                                                     );
                                                 })}
@@ -2052,7 +2054,7 @@ export default function EvaluacionDetallePage({ params }: { params: Promise<{ ev
                                                         <tr key={d.id}>
                                                             <td>
                                                                 <div className="small fw-medium">{d.rubricCriteria.name}</div>
-                                                                {d.aiFeedback && <div className="text-secondary edit-criterion-hint">{d.aiFeedback}</div>}
+                                                                {effectiveFeedback(d) && <div className="text-secondary edit-criterion-hint">{effectiveFeedback(d)}</div>}
                                                             </td>
                                                             <td className="text-center text-secondary small">
                                                                 {numFmt(num(d.aiScore))}

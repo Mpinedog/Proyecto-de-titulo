@@ -220,6 +220,9 @@ model GradingDetail {
   aiScore          Decimal        @map("ai_score")
   aiFeedback       String         @map("ai_feedback")
   finalScore       Decimal?       @map("final_score")
+  // 13-dic-2026: comentario de la pregunta editado por el profesor en la consola
+  // de revisión. NULL = se muestra el de la IA (aiFeedback).
+  finalFeedback    String?        @map("final_feedback")
   grading          Grading        @relation(fields: [gradingId], references: [id], onDelete: Cascade)
   rubricCriteria   RubricCriteria @relation(fields: [rubricCriteriaId], references: [id])
 
@@ -294,6 +297,10 @@ model GradingVersionDetail {
   rubricCriteriaId String         @map("rubric_criteria_id")
   score            Decimal
   feedback         String
+  // 13-dic-2026: revisión del profesor en esta pregunta, archivada al volver a
+  // corregir (archiveHumanAudit). NULL = no la cambió o no hubo revisión.
+  auditedScore     Decimal?       @map("audited_score")
+  auditedFeedback  String?        @map("audited_feedback")
   version          GradingVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
   rubricCriteria   RubricCriteria @relation(fields: [rubricCriteriaId], references: [id])
 

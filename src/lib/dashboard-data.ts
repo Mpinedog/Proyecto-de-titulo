@@ -1,4 +1,5 @@
 import type { DashboardRecord, AppGradingDetail } from "./types";
+import { effectiveFeedback } from "./questionFeedback";
 
 export type { DashboardRecord };
 
@@ -55,7 +56,7 @@ export function parseAnswers(record: DashboardRecord): ParsedAnswer[] {
             score: String(aiScore),
             maxScore: String(maxScore),
             status: pct >= 0.5 ? "Correcta" : "Incorrecta",
-            feedback: detail.aiFeedback,
+            feedback: effectiveFeedback(detail),
         };
     });
 }

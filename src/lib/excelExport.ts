@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { effectiveFeedback } from "./questionFeedback";
 import { isPlaceholderEmail } from "./studentIdentity";
 import { PRIORITY_LABELS, isUnreviewed, priorityReviewReason } from "./reviewFlags";
 
@@ -25,6 +26,7 @@ export function exportEvaluationExcel(params: {
                 aiScore: number | string;
                 aiFeedback?: string | null;
                 finalScore: number | string | null;
+                finalFeedback?: string | null;
             }>;
         } | null;
     }>;
@@ -152,7 +154,7 @@ export function exportEvaluationExcel(params: {
         const g = s.grading && s.grading.status !== "PENDING" ? s.grading : null;
         const perQuestion = criteria.flatMap((c) => {
             const d = g?.gradingDetails.find((x) => x.rubricCriteriaId === c.id);
-            return d != null ? [fmt(n(d.finalScore ?? d.aiScore)), d.aiFeedback?.trim() ?? ""] : ["", ""];
+            return d != null ? [fmt(n(d.finalScore ?? d.aiScore)), effectiveFeedback(d).trim()] : ["", ""];
         });
         return [
             s.student.name,

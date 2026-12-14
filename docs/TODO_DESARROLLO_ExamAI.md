@@ -146,6 +146,7 @@ Tareas, en orden:
 19. [ ] Probar "Re-calificar con IA" sobre una entrega auditada (requiere una llamada real a la API).
 20. [x] Migraciones versionadas de Prisma en vez de `db push` (11-oct; ver `docs/deploy-vercel.md`).
 21. [ ] Al actualizar `@anthropic-ai/sdk` (hoy 0.105): pasar el respaldo de Opus 5 a `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`), que Anthropic recomienda porque elige el respaldo según el motivo del rechazo. Hoy va fijo a Opus 4.8 porque el SDK no tipa la forma nueva.
+22. [x] Comentario por pregunta editable en la consola de revisión (13-dic-2026): `GradingDetail.finalFeedback` (migración `20261213200000_question_feedback`, aditiva), editable por pregunta en la consola, archivado en `GradingVersionDetail.auditedScore/auditedFeedback` al volver a corregir, y usado en el Excel, el panel y el modal de la evaluación (`questionFeedback.ts`). Hay que aplicar la migración en Supabase (`npm run db:deploy:prod`) antes de subir el código.
 
 ### P4 — Despliegue en la nube — hecho el 10 y 11-oct-2026
 
