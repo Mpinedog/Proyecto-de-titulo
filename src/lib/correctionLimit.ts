@@ -2,6 +2,7 @@ import { prisma } from "./prisma";
 import { isDevStage } from "./stage";
 import { ensureModelCatalog } from "./bedrockCatalog";
 import { evaluateLimits, usageCostUsd } from "./costLimit";
+import { pricePeriods } from "./models";
 
 export type CorrectionLimitCheck = {
     allowed: boolean;
@@ -20,19 +21,33 @@ export type CorrectionLimitCheck = {
 export async function professorCostUsd(professorId: string): Promise<number> {
     await ensureModelCatalog();
     // El Router no llama a un LLM (su fila guarda el modelo elegido, sin tokens).
-    const rows = await prisma.evaluationTrace.groupBy({
-        by: ["modelUsed"],
-        where: { professorId, agentRole: { not: "Router" } },
-        _sum: { promptTokens: true, completionTokens: true, cacheCreationTokens: true, cacheReadTokens: true },
-    });
+    // 13-dic-2026: se suma por tramo de precio (pricePeriods), para que cada
+    // llamada se costee con el precio vigente cuando ocurrió.
+    const periods = pricePeriods();
+    const grouped = await Promise.all(
+        periods.map((period) =>
+            prisma.evaluationTrace.groupBy({
+                by: ["modelUsed"],
+                where: {
+                    professorId,
+                    agentRole: { not: "Router" },
+                    createdAt: { ...(period.from ? { gte: period.from } : {}), ...(period.to ? { lt: period.to } : {}) },
+                },
+                _sum: { promptTokens: true, completionTokens: true, cacheCreationTokens: true, cacheReadTokens: true },
+            }),
+        ),
+    );
     return usageCostUsd(
-        rows.map((r) => ({
-            modelUsed: r.modelUsed,
-            promptTokens: r._sum.promptTokens ?? 0,
-            completionTokens: r._sum.completionTokens ?? 0,
-            cacheCreationTokens: r._sum.cacheCreationTokens ?? 0,
-            cacheReadTokens: r._sum.cacheReadTokens ?? 0,
-        })),
+        grouped.flatMap((rows, i) =>
+            rows.map((r) => ({
+                modelUsed: r.modelUsed,
+                promptTokens: r._sum.promptTokens ?? 0,
+                completionTokens: r._sum.completionTokens ?? 0,
+                cacheCreationTokens: r._sum.cacheCreationTokens ?? 0,
+                cacheReadTokens: r._sum.cacheReadTokens ?? 0,
+                createdAt: periods[i].from,
+            })),
+        ),
     );
 }
 

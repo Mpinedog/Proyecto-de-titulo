@@ -4,10 +4,12 @@ import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { courseAccess } from "@/lib/authz";
 import { loadStudentInput } from "@/lib/studentImage";
+import { unsupportedFormatMessage } from "@/lib/uploadFormats";
 import { extractRubricStructureFromPauta } from "@/lib/pautaStructure";
 import { parseUploadUrl, pautaFolder, saveUpload, uploadExists } from "@/lib/storage";
 import { getRoutingPolicies } from "@/lib/routingPolicies";
 import { rubricMaxTotal } from "@/lib/grading";
+import { sortCriteria } from "@/lib/criteriaOrder";
 
 // 30-ago-2026: corrección holística — este endpoint solo sube/reemplaza el
 // archivo de la pauta y lo deja como `rubricFileUrl` de la evaluación — la
@@ -82,6 +84,8 @@ export async function POST(
             if (!parsed || parsed.folder !== pautaFolder(id) || !(await uploadExists(fileUrl))) {
                 return NextResponse.json({ success: false, error: "No se encontró la pauta subida. Vuelve a subirla." }, { status: 400 });
             }
+            const unsupported = unsupportedFormatMessage(fileUrl);
+            if (unsupported) return NextResponse.json({ success: false, error: unsupported }, { status: 415 });
             rubricFileUrl = fileUrl;
         } else {
             const formData = await request.formData();
@@ -89,6 +93,9 @@ export async function POST(
             if (!file || file.size === 0) {
                 return NextResponse.json({ success: false, error: "Archivo vacío o ausente" }, { status: 400 });
             }
+            // 04-dic-2026: una pauta en Word quedaba subida sin preguntas (el Agente de pauta no la lee).
+            const unsupported = unsupportedFormatMessage(file.name);
+            if (unsupported) return NextResponse.json({ success: false, error: unsupported }, { status: 415 });
             // 26-sep-2026: almacenamiento privado (src/lib/storage.ts), con nombre
             // único para no sobrescribir una pauta anterior que el historial
             // (GradingVersion.pautaFileUrlUsed) todavía referencia.
@@ -152,7 +159,7 @@ export async function POST(
 
         const updated = await prisma.assessment.findUnique({
             where: { id },
-            include: { rubricCriteria: { orderBy: { name: "asc" } } },
+            include: { rubricCriteria: true },
         });
 
         await logActivity({
@@ -165,7 +172,7 @@ export async function POST(
         return NextResponse.json({
             success: true,
             rubricFileUrl,
-            evaluation: updated,
+            evaluation: updated && { ...updated, rubricCriteria: sortCriteria(updated.rubricCriteria) },
             structureWarning,
             structureNotice,
             pautaModel,

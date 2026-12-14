@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAssessmentAccess } from "@/lib/authz";
+import { unsupportedFormatMessage } from "@/lib/uploadFormats";
 import { saveUpload, submissionsFolder } from "@/lib/storage";
 
 // Sube el archivo de una entrega (prueba escaneada) a la carpeta de su
@@ -22,6 +23,9 @@ export async function POST(request: NextRequest) {
         if (!file || file.size === 0) {
             return NextResponse.json({ success: false, error: "Archivo vacío o ausente" }, { status: 400 });
         }
+
+        const unsupported = unsupportedFormatMessage(file.name);
+        if (unsupported) return NextResponse.json({ success: false, error: unsupported }, { status: 415 });
 
         const url = await saveUpload(submissionsFolder(evaluationId), file.name, Buffer.from(await file.arrayBuffer()));
         return NextResponse.json({ success: true, url });

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { DEFAULT_BEDROCK_REGION, ensureModelCatalog } from "@/lib/bedrockCatalog";
 import { parseBedrockModelInput } from "@/lib/bedrockModelEdit";
-import { BEDROCK_PREFIX, MODELS, PROVIDERS, supportsToolLoop } from "@/lib/models";
+import { BEDROCK_PREFIX, MODELS, PROVIDERS, pricingAt, supportsToolLoop } from "@/lib/models";
 import { prisma } from "@/lib/prisma";
 import { requireLabAdmin } from "@/lib/transcriptionLabServer";
 
@@ -32,7 +32,7 @@ export async function GET() {
             generation: m.generation,
             preview: !!m.preview,
             available: !!process.env[PROVIDERS[m.provider].envKey]?.trim(),
-            pricing: m.pricing,
+            pricing: pricingAt(m),
             supportsTemperature: m.supportsTemperature,
             tools: supportsToolLoop(m.id),
             usedBy: policies.filter((p) => p.model === m.id).map((p) => p.label),

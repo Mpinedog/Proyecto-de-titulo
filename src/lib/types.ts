@@ -42,6 +42,7 @@ export interface AppGradingDetail {
     aiScore: number;
     aiFeedback: string;
     finalScore: number | null;
+    finalFeedback?: string | null;
     rubricCriteria?: AppRubricCriteria;
 }
 

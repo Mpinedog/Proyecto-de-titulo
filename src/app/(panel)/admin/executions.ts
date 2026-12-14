@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { getModel } from "@/lib/models";
+import { getModel, pricingAt } from "@/lib/models";
 
 // 27-sep-2026: utilidades del registro de ejecuciones (EvaluationTrace) que
 // comparten el panel de admin, la pestaña "Ejecuciones" y su exportación a CSV.
@@ -70,11 +70,12 @@ export interface CostBreakdown {
 /** Costo por componente (USD). null si el modelo no está en el catálogo. */
 export function costBreakdown(
     modelId: string,
-    t: { promptTokens: number; completionTokens: number; cacheCreationTokens: number; cacheReadTokens: number },
+    t: { promptTokens: number; completionTokens: number; cacheCreationTokens: number; cacheReadTokens: number; createdAt?: Date | null },
 ): CostBreakdown | null {
     const model = getModel(modelId);
     if (!model) return null;
-    const p = model.pricing;
+    // Precio vigente cuando ocurrió la llamada (cambios programados en models.ts).
+    const p = pricingAt(model, t.createdAt ?? null);
     const input = (t.promptTokens * p.input) / 1_000_000;
     const cacheWrite = (t.cacheCreationTokens * p.cacheWrite) / 1_000_000;
     const cacheRead = (t.cacheReadTokens * p.cacheRead) / 1_000_000;

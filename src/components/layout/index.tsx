@@ -15,6 +15,7 @@ import {
     TrendingUp,
     Zap,
     Cpu,
+    Wallet,
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { useRouter, usePathname } from "next/navigation";
@@ -117,6 +118,8 @@ export function Sidebar() {
         {
             label: "Cuenta",
             items: [
+                // 04-dic-2026: gasto en IA, cuánto queda y en qué se usó (src/app/(panel)/uso).
+                { href: "/uso", label: "Uso de IA", icon: Wallet },
                 { href: "/configuracion", label: "Configuración", icon: Settings },
                 // 11-oct-2026: se quitó "Portal del estudiante" del menú: el portal
                 // está cerrado (ver src/proxy.ts) y el enlace llevaba al login.

@@ -6,6 +6,7 @@ import { ArrowLeft, ArrowRight, ChevronDown, ChevronUp, CheckCircle, Download, F
 import { Card } from "@/components/common";
 import { DEFAULT_PASSING_PCT, percentageToGrade } from "@/lib/grading";
 import { effortLabel, modelLabel, thinkingLabel } from "@/lib/models";
+import { MAX_QUESTION_FEEDBACK_LENGTH, effectiveFeedback } from "@/lib/questionFeedback";
 import { TranscriptionPanel } from "./TranscriptionPanel";
 
 type RubricCriteria = { id: string; name: string; maxScore: string | number; description: string | null };
@@ -15,6 +16,7 @@ type GradingDetail = {
     aiScore: string | number;
     aiFeedback: string;
     finalScore: string | number | null;
+    finalFeedback: string | null;
     rubricCriteria: RubricCriteria;
 };
 type EvaluationTraceItem = {
@@ -115,6 +117,8 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
     // Editable state — corrección por criterio (legado, entregas de antes de
     // pasar a corrección holística)
     const [criteriaScores, setCriteriaScores] = useState<Record<string, number>>({});
+    // 13-dic-2026: comentario de cada pregunta, editable; parte del de la IA.
+    const [criteriaFeedback, setCriteriaFeedback] = useState<Record<string, string>>({});
     // Editable state — corrección holística (30-ago-2026): un solo puntaje total
     const [totalScoreInput, setTotalScoreInput] = useState<number>(0);
     const [generalFeedback, setGeneralFeedback] = useState("");
@@ -135,13 +139,16 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
         if (data.success && data.submission) {
             setSubmission(data.submission);
             const scores: Record<string, number> = {};
+            const comments: Record<string, string> = {};
             data.submission.grading?.gradingDetails.forEach((d) => {
+                comments[d.id] = effectiveFeedback(d);
                 // Lo que ya revisó el profesor gana sobre la propuesta de la IA: si no,
                 // al reabrir y guardar se sobrescribe su revisión. Recorregir limpia
                 // estos campos (gradingService.ts), así que no quedan valores viejos.
                 scores[d.id] = num(d.finalScore ?? d.aiScore);
             });
             setCriteriaScores(scores);
+            setCriteriaFeedback(comments);
             setGeneralFeedback(data.submission.grading?.finalGeneralFeedback ?? data.submission.grading?.aiGeneralFeedback ?? "");
             setTotalScoreInput(num(data.submission.grading?.finalTotalScore ?? data.submission.grading?.aiTotalScore ?? 0));
         }
@@ -179,6 +186,9 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
                           criteriaScores: Object.entries(criteriaScores).map(([gradingDetailId, finalScore]) => ({
                               gradingDetailId,
                               finalScore,
+                              ...(criteriaFeedback[gradingDetailId] !== undefined
+                                  ? { finalFeedback: criteriaFeedback[gradingDetailId] }
+                                  : {}),
                           })),
                       }
                     : {}),
@@ -384,6 +394,7 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
                                 {details.map((detail) => {
                                     const maxScore = num(detail.rubricCriteria.maxScore);
                                     const currentScore = criteriaScores[detail.id] ?? num(detail.finalScore ?? detail.aiScore);
+                                    const comment = criteriaFeedback[detail.id] ?? effectiveFeedback(detail);
 
                                     return (
                                         <div key={detail.id} className="border rounded-3 p-3">
@@ -413,7 +424,27 @@ export default function AuditarPage({ params }: { params: Promise<{ evaluationId
                                                 </div>
                                             </div>
 
-                                            <p className="text-secondary small mt-2 mb-1">{detail.aiFeedback}</p>
+                                            <textarea
+                                                className="form-control form-control-sm text-secondary mt-2"
+                                                rows={2}
+                                                maxLength={MAX_QUESTION_FEEDBACK_LENGTH}
+                                                value={comment}
+                                                onChange={(e) => setCriteriaFeedback((prev) => ({ ...prev, [detail.id]: e.target.value }))}
+                                                aria-label={`Comentario para ${detail.rubricCriteria.name}`}
+                                            />
+                                            {comment.trim() !== detail.aiFeedback.trim() && (
+                                                <div className="d-flex align-items-center gap-2 mt-1" style={{ fontSize: "0.72rem" }}>
+                                                    <span className="text-secondary">Comentario editado por el profesor.</span>
+                                                    <button
+                                                        type="button"
+                                                        className="btn btn-link btn-sm p-0"
+                                                        style={{ fontSize: "0.72rem" }}
+                                                        onClick={() => setCriteriaFeedback((prev) => ({ ...prev, [detail.id]: detail.aiFeedback }))}
+                                                    >
+                                                        Volver al de la IA
+                                                    </button>
+                                                </div>
+                                            )}
 
                                         </div>
                                     );

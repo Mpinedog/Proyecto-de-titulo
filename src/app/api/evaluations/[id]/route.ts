@@ -6,6 +6,7 @@ import { deleteUploadFolders, pautaFolder, submissionsFolder } from "@/lib/stora
 import { getModel } from "@/lib/models";
 import { getRoutingPolicies } from "@/lib/routingPolicies";
 import { assessmentTiming } from "@/lib/gradingTiming";
+import { sortCriteria } from "@/lib/criteriaOrder";
 
 export async function GET(
     _request: NextRequest,
@@ -27,7 +28,7 @@ export async function GET(
                         },
                     },
                 },
-                rubricCriteria: { orderBy: { name: "asc" } },
+                rubricCriteria: true,
                 // 27-sep-2026: para que "Ingresar exámenes" avise cuando un
                 // alumno ya tiene una entrega (y su estado/nota) antes de
                 // reemplazarla.
@@ -45,7 +46,8 @@ export async function GET(
         }
         // 27-sep-2026: tiempos de corrección con IA (promedio, total y estimación del próximo lote).
         const timing = await assessmentTiming(id);
-        return NextResponse.json({ success: true, evaluation: assessment, timing });
+        // 04-dic-2026: orden natural (Pregunta 2 antes que 10, Parte I antes que II); lo usan la pestaña Preguntas y el Excel.
+        return NextResponse.json({ success: true, evaluation: { ...assessment, rubricCriteria: sortCriteria(assessment.rubricCriteria) }, timing });
     } catch {
         return NextResponse.json({ success: false, error: "Error al obtener evaluación" }, { status: 500 });
     }

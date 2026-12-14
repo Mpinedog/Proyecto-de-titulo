@@ -1,5 +1,6 @@
 import { readUpload } from "@/lib/storage";
 import type { StudentInput, StudentImageMediaType } from "@/lib/grader";
+import { isGradableFileName, unsupportedFormatMessage } from "@/lib/uploadFormats";
 
 // 28-ago-2026: se saca el OCR de todos los flujos de corrección — la IA
 // corrige mirando directamente el archivo del examen (bloque "image" o
@@ -21,9 +22,7 @@ const EXT_TO_IMAGE_MEDIA_TYPE: Record<string, StudentImageMediaType> = {
 
 /** true si el fileUrl apunta a un formato soportado para calificación directa (imagen o PDF). */
 export function isGradableFileUrl(fileUrl: string | null | undefined): boolean {
-    if (!fileUrl) return false;
-    const ext = fileUrl.split(".").pop()?.toLowerCase() ?? "";
-    return ext in EXT_TO_IMAGE_MEDIA_TYPE || ext === "pdf";
+    return isGradableFileName(fileUrl);
 }
 
 /**
@@ -47,9 +46,7 @@ export async function loadStudentInput(fileUrl: string): Promise<StudentInput> {
 
     const mediaType = EXT_TO_IMAGE_MEDIA_TYPE[ext];
     if (!mediaType) {
-        throw new Error(
-            `Este archivo (.${ext || "?"}) no se puede calificar directamente todavía — se soportan imágenes (JPG, PNG, WEBP, GIF) y PDF. Word no está soportado por ahora.`,
-        );
+        throw new Error(unsupportedFormatMessage(fileUrl) ?? `Este archivo (.${ext || "?"}) no se puede leer para corregir.`);
     }
 
     try {

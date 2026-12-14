@@ -5,6 +5,7 @@ import { ArrowLeft, Upload, X, CheckCircle, AlertCircle, FolderOpen, FileText, I
 import { Card } from "@/components/common";
 import { uploadSubmissionFile } from "@/lib/uploadClient";
 import { displayStudentEmail, normalizeStudentName, resolveTypedStudent } from "@/lib/studentIdentity";
+import { GRADABLE_ACCEPT, isGradableFileName } from "@/lib/uploadFormats";
 import { matchStudentFile } from "@/lib/studentFileMatch";
 
 type Student = { id: string; name: string; email: string };
@@ -102,7 +103,7 @@ function isImage(file: File): boolean {
 // 30-ago-2026: PDF también se puede calificar directo (Claude lo procesa
 // nativo, ver src/lib/grader.ts) — pero no tiene vista previa tipo imagen.
 function isGradable(file: File): boolean {
-    return isImage(file) || /\.pdf$/i.test(file.name);
+    return isGradableFileName(file.name);
 }
 
 function makeEntry(file: File, students: Student[]): FileEntry {
@@ -525,7 +526,7 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                     ref={inputFilesRef}
                     type="file"
                     multiple
-                    accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx"
+                    accept={GRADABLE_ACCEPT}
                     className="d-none"
                     aria-label="Seleccionar archivos de exámenes"
                     onChange={(e) => { if (e.target.files) { addFiles(e.target.files); e.target.value = ""; } }}
@@ -534,7 +535,7 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                     ref={inputFolderRef}
                     type="file"
                     multiple
-                    accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx"
+                    accept={GRADABLE_ACCEPT}
                     className="d-none"
                     aria-label="Seleccionar carpeta de exámenes"
                     onChange={(e) => { if (e.target.files) { addFiles(e.target.files); e.target.value = ""; } }}
@@ -597,7 +598,7 @@ export default function IngresarPage({ params }: { params: Promise<{ evaluationI
                             )}
                             {succeeded.some((f) => f.message.startsWith("Subido")) && (
                                 <p className="text-warning small mb-3">
-                                    {succeeded.filter((f) => f.message.startsWith("Subido")).length} en formato no soportado (Word, etc.) — se subieron pero no se pueden calificar automáticamente por ahora.
+                                    {succeeded.filter((f) => f.message.startsWith("Subido")).length} en un formato que no se puede corregir — se subieron, pero hay que volver a subirlos como PDF o imagen.
                                 </p>
                             )}
                             {succeeded.some((f) => f.message.startsWith("Ingresado — no se pudo calificar") || f.message.startsWith("Ingresado — sin pauta")) && (

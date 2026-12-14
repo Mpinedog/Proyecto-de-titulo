@@ -172,7 +172,9 @@ export default async function ActividadPage({
                                             <span className={`app-soft-badge ms-2 ${u.role === "ADMIN" ? "bg-warning-subtle text-warning-emphasis" : "bg-secondary-subtle text-secondary-emphasis"}`}>
                                                 {u.role === "ADMIN" ? "Admin" : "Profesor"}
                                             </span>
-                                            <div className="small text-secondary">{u.email}</div>
+                                            <div className="small text-secondary">
+                                                {u.email} · <Link href={`/admin/profesores/${u.id}`} className="text-decoration-none">ficha de uso</Link>
+                                            </div>
                                         </td>
                                         <td className="text-nowrap" title={u.lastSeenAt ? formatChile(u.lastSeenAt) : undefined}>
                                             {timeAgo(u.lastSeenAt)}

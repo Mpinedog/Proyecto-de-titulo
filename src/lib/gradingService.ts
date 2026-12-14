@@ -7,6 +7,7 @@ import { archiveHumanAudit } from "./gradingReset";
 import { linkTrace } from "./llmRun";
 import { transcribeExam, type Transcription } from "./transcriber";
 import { describeProviderError } from "./pautaStructure";
+import { sortCriteria } from "./criteriaOrder";
 
 // 27-sep-2026: servicio único de corrección. Antes esta lógica vivía entera
 // dentro de /api/evaluations/[id]/grade; separada en pasos, la usan la ruta
@@ -109,7 +110,8 @@ export async function prepareGrading(assessmentId: string, submissionId: string)
             aiPassingPct: assessment.aiPassingPct,
             aiSystemPrompt: assessment.aiSystemPrompt,
             aiExtraContext: assessment.aiExtraContext,
-            criteria: assessment.rubricCriteria.map((c) => ({ id: c.id, name: c.name, maxScore: Number(c.maxScore), isBonus: c.isBonus })),
+            // 04-dic-2026: en el orden de la pauta (sin ORDER BY, Postgres las devolvía revueltas).
+            criteria: sortCriteria(assessment.rubricCriteria).map((c) => ({ id: c.id, name: c.name, maxScore: Number(c.maxScore), isBonus: c.isBonus })),
         },
         submission: {
             id: submission.id,

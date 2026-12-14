@@ -3,6 +3,7 @@ import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { requireAssessmentAccess } from "@/lib/authz";
 import { rubricMaxTotal } from "@/lib/grading";
+import { sortCriteria } from "@/lib/criteriaOrder";
 
 type CriteriaInput = {
     name: string;
@@ -60,7 +61,7 @@ export async function PUT(
 
         const updated = await prisma.assessment.findUnique({
             where: { id },
-            include: { rubricCriteria: { orderBy: { name: "asc" } } },
+            include: { rubricCriteria: true },
         });
 
         await logActivity({
@@ -70,7 +71,7 @@ export async function PUT(
             assessmentId: id,
             details: { questions: updated?.rubricCriteria.length ?? 0 },
         });
-        return NextResponse.json({ success: true, evaluation: updated });
+        return NextResponse.json({ success: true, evaluation: updated && { ...updated, rubricCriteria: sortCriteria(updated.rubricCriteria) } });
     } catch {
         return NextResponse.json({ success: false, error: "Error al guardar rúbrica" }, { status: 500 });
     }

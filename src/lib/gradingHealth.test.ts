@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MONITOR_DEFAULT_HOURS, parseMonitorHours, summarizeGradingHealth } from "./gradingHealth";
+import { MONITOR_DEFAULT_HOURS, RETRIED_TRACE_PREFIX, parseMonitorHours, summarizeGradingHealth } from "./gradingHealth";
 
 const base = { hours: 3, traceFailures: [], failedItems: 0, stuckJobs: 0, resumedJobs: 0 };
 
@@ -16,6 +16,30 @@ describe("summarizeGradingHealth", () => {
         expect(h.ok).toBe(true);
         expect(h.counts.ingesta).toBe(1);
         expect(h.errors).toEqual([{ agent: "Ingesta", message: "503", count: 1 }]);
+    });
+
+    it("un intento del Grader que se reintentó solo se informa", () => {
+        const h = summarizeGradingHealth({
+            ...base,
+            traceFailures: [{ agentRole: "Grader", errorMessage: `${RETRIED_TRACE_PREFIX}La IA respondió sin el puntaje de cada pregunta` }],
+        });
+        expect(h.ok).toBe(true);
+        expect(h.counts.grader).toBe(0);
+        expect(h.counts.graderRetried).toBe(1);
+        expect(h.errors).toHaveLength(1);
+    });
+
+    it("si el reintento también falla, cuenta como falla", () => {
+        const h = summarizeGradingHealth({
+            ...base,
+            traceFailures: [
+                { agentRole: "Grader", errorMessage: `${RETRIED_TRACE_PREFIX}La IA respondió sin el puntaje de cada pregunta` },
+                { agentRole: "Grader", errorMessage: "La IA respondió sin el puntaje de cada pregunta" },
+            ],
+        });
+        expect(h.ok).toBe(false);
+        expect(h.counts.grader).toBe(1);
+        expect(h.counts.graderRetried).toBe(1);
     });
 
     it("fallas del Grader, la pauta, entregas en error o lotes trabados no están ok", () => {

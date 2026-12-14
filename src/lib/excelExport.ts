@@ -1,6 +1,7 @@
 import * as XLSX from "xlsx";
+import { effectiveFeedback } from "./questionFeedback";
 import { isPlaceholderEmail } from "./studentIdentity";
-import { DOUBTFUL_RANGE_LABEL, isUnreviewed, needsPriorityReview } from "./reviewFlags";
+import { PRIORITY_LABELS, isUnreviewed, priorityReviewReason } from "./reviewFlags";
 
 type GradeEntry = { grade: number | null; status: string } | null;
 
@@ -25,6 +26,7 @@ export function exportEvaluationExcel(params: {
                 aiScore: number | string;
                 aiFeedback?: string | null;
                 finalScore: number | string | null;
+                finalFeedback?: string | null;
             }>;
         } | null;
     }>;
@@ -49,7 +51,7 @@ export function exportEvaluationExcel(params: {
         `Total (/${maxTotalScore})`,
         "Nota",
         "Estado",
-        // 28-nov-2026: notas de la IA sin revisar que quedaron cerca del 4,0 (ver reviewFlags.ts).
+        // Notas de la IA sin revisar: cerca del 4,0 (28-nov) o con el puntaje máximo (04-dic). Ver reviewFlags.ts.
         "Revisar primero",
         "Retroalimentación general",
     ];
@@ -71,7 +73,10 @@ export function exportEvaluationExcel(params: {
         const total = g ? fmt(n(g.finalTotalScore ?? g.aiTotalScore)) : "";
         const grade = g ? fmt(n(g.finalGrade ?? g.aiGrade)) : "";
         const status = s.grading ? (STATUS_LABELS[s.grading.status] ?? s.grading.status) : "Sin calificar";
-        const priority = g && needsPriorityReview(g.status, n(g.finalGrade ?? g.aiGrade)) ? DOUBTFUL_RANGE_LABEL : "";
+        const reason = g
+            ? priorityReviewReason({ status: g.status, grade: n(g.finalGrade ?? g.aiGrade), totalScore: n(g.finalTotalScore ?? g.aiTotalScore), maxTotalScore })
+            : null;
+        const priority = reason ? PRIORITY_LABELS[reason] : "";
         return [s.student.name, s.student.rut ?? "", ...criteriaScores, total, grade, status, priority, g ? generalFeedback(g) : ""];
     });
 
@@ -149,7 +154,7 @@ export function exportEvaluationExcel(params: {
         const g = s.grading && s.grading.status !== "PENDING" ? s.grading : null;
         const perQuestion = criteria.flatMap((c) => {
             const d = g?.gradingDetails.find((x) => x.rubricCriteriaId === c.id);
-            return d != null ? [fmt(n(d.finalScore ?? d.aiScore)), d.aiFeedback?.trim() ?? ""] : ["", ""];
+            return d != null ? [fmt(n(d.finalScore ?? d.aiScore)), effectiveFeedback(d).trim()] : ["", ""];
         });
         return [
             s.student.name,

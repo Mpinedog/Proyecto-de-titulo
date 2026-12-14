@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, Check, FileText, Upload, X } from "lucide-react";
 import { Card } from "@/components/common";
+import { GRADABLE_ACCEPT } from "@/lib/uploadFormats";
 import { uploadPautaFile } from "@/lib/uploadClient";
 
 // 10-sep-2026: se eliminó el paso de "criterios" manuales del wizard. Con la
@@ -149,7 +150,7 @@ export default function NuevaEvaluacionPage({ params }: { params: Promise<{ cour
                     <input
                         ref={pautaInputRef}
                         type="file"
-                        accept=".pdf,.jpg,.jpeg,.png,.webp,.gif,.doc,.docx"
+                        accept={GRADABLE_ACCEPT}
                         className="d-none"
                         aria-label="Subir pauta de corrección"
                         onChange={(e) => { const f = e.target.files?.[0]; if (f) setPautaFile(f); e.target.value = ""; }}

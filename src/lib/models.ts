@@ -44,6 +44,28 @@ export interface BedrockInfo {
     maxOutputTokens: number;
 }
 
+/** Precios en US$ por millón de tokens. */
+export interface Pricing {
+    input: number;
+    output: number;
+    cacheWrite: number;
+    cacheRead: number;
+}
+
+export interface PricingChange {
+    /** Instante desde el que rige (ISO 8601). */
+    from: string;
+    pricing: Pricing;
+}
+
+// 13-dic-2026: Google sube Gemini 3.6 Flash y 3.8 Flash a $1,50 / $7,50 desde el
+// 1-ene-2027 (aistudio.google.com/docs/pricing, verificado el 13-dic-2026). Rige
+// desde la medianoche UTC: si Google lo aplica más tarde, el error es cobrar unas
+// horas de más, que para el tope de gasto es el lado seguro.
+const GEMINI_FLASH_2027: PricingChange[] = [
+    { from: "2027-01-01T00:00:00Z", pricing: { input: 1.5, output: 7.5, cacheWrite: 1.5, cacheRead: 0.15 } },
+];
+
 export interface ModelInfo {
     id: string;
     label: string;
@@ -53,7 +75,10 @@ export interface ModelInfo {
     generation: "actual" | "anterior";
     // Modelo en vista previa: el proveedor puede cambiarlo o retirarlo.
     preview?: boolean;
-    pricing: { input: number; output: number; cacheWrite: number; cacheRead: number };
+    pricing: Pricing;
+    // 13-dic-2026: cambios de precio programados por el proveedor. Cada llamada se
+    // cobra con el precio vigente cuando ocurrió (pricingAt), no con el de hoy.
+    pricingChanges?: PricingChange[];
     pricingNote?: string;
     // Gemini: acepta thinkingLevel "MINIMAL" (verificado con la API). Gemini 3.8 Flash no.
     minimalThinking?: boolean;
@@ -234,7 +259,8 @@ export const MODELS: ModelInfo[] = [
         provider: "google",
         generation: "actual",
         pricing: { input: 0.75, output: 3.75, cacheWrite: 0.75, cacheRead: 0.075 },
-        pricingNote: "Precio promocional hasta el 31-dic-2026; después $1,50 / $7,50.",
+        pricingChanges: GEMINI_FLASH_2027,
+        pricingNote: "Precio vigente hasta el 31-dic-2026; desde el 1-ene-2027, $1,50 / $7,50.",
         supportsTemperature: false,
         thinkingStyle: "level",
         thinksByDefault: true,
@@ -247,10 +273,14 @@ export const MODELS: ModelInfo[] = [
     // día por modelo). Precios del catálogo público al 05-oct-2026.
     {
         id: "gemini-3.7-flash",
+        // 13-dic-2026: Google atiende este identificador con gemini-3.8-flash
+        // (aistudio.google.com/docs/deprecations) y ya no le publica precio propio.
         label: "Gemini 3.7 Flash",
         provider: "google",
         generation: "actual",
         pricing: { input: 0.75, output: 3.75, cacheWrite: 0.75, cacheRead: 0.075 },
+        pricingChanges: GEMINI_FLASH_2027,
+        pricingNote: "Google lo atiende con Gemini 3.8 Flash; se usa ese precio (vigente hasta el 31-dic-2026; desde el 1-ene-2027, $1,50 / $7,50).",
         supportsTemperature: false,
         thinkingStyle: "level",
         thinksByDefault: true,
@@ -265,6 +295,7 @@ export const MODELS: ModelInfo[] = [
         generation: "actual",
         pricing: { input: 0.75, output: 3.75, cacheWrite: 0.75, cacheRead: 0.075 },
         // 08-nov-2026: confirmado en la página de precios de Google (aistudio.google.com/docs/pricing).
+        pricingChanges: GEMINI_FLASH_2027,
         pricingNote: "Precio vigente hasta el 31-dic-2026; desde el 1-ene-2027, $1,50 / $7,50.",
         minimalThinking: true,
         supportsTemperature: false,
@@ -283,6 +314,7 @@ export const MODELS: ModelInfo[] = [
         provider: "google",
         generation: "actual",
         pricing: { input: 0.75, output: 3.75, cacheWrite: 0.75, cacheRead: 0.075 },
+        pricingChanges: GEMINI_FLASH_2027,
         pricingNote: "Google lo atiende con Gemini 3.6 Flash; se usa ese precio (vigente hasta el 31-dic-2026; desde el 1-ene-2027, $1,50 / $7,50).",
         minimalThinking: true,
         supportsTemperature: false,
@@ -459,13 +491,44 @@ export interface TokenUsage {
     completionTokens: number;
     cacheCreationTokens?: number;
     cacheReadTokens?: number;
+    /** Cuándo ocurrió la llamada, para usar el precio de ese momento. Sin dato: ahora. */
+    createdAt?: Date | string | null;
+}
+
+/** Precio vigente del modelo en un instante (por defecto, ahora). */
+export function pricingAt(model: ModelInfo, at: Date | string | null = null): Pricing {
+    const t = at == null ? Date.now() : new Date(at).getTime();
+    let current = model.pricing;
+    let since = -Infinity;
+    for (const c of model.pricingChanges ?? []) {
+        const from = Date.parse(c.from);
+        if (from <= t && from > since) {
+            current = c.pricing;
+            since = from;
+        }
+    }
+    return current;
+}
+
+/**
+ * Tramos de tiempo con precios constantes en todo el catálogo, para sumar tokens
+ * con groupBy sin mezclar precios: dentro de un tramo, sumar y luego costear es exacto.
+ * El primer tramo no tiene inicio y el último no tiene fin.
+ */
+export function pricePeriods(): { from: Date | null; to: Date | null }[] {
+    const instants = [...new Set(catalogModels().flatMap((m) => (m.pricingChanges ?? []).map((c) => Date.parse(c.from))))].sort((a, b) => a - b);
+    const edges: (number | null)[] = [null, ...instants, null];
+    return edges.slice(0, -1).map((from, i) => ({
+        from: from == null ? null : new Date(from),
+        to: edges[i + 1] == null ? null : new Date(edges[i + 1] as number),
+    }));
 }
 
 /** Costo estimado en USD. null si el modelo no está en el catálogo. */
 export function estimateCostUsd(modelId: string, usage: TokenUsage): number | null {
     const model = getModel(modelId);
     if (!model) return null;
-    const p = model.pricing;
+    const p = pricingAt(model, usage.createdAt ?? null);
     return (
         (usage.promptTokens * p.input +
             usage.completionTokens * p.output +

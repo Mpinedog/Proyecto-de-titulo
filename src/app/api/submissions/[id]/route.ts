@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { logActivity } from "@/lib/activity";
 import { prisma } from "@/lib/prisma";
 import { requireSubmissionAccess } from "@/lib/authz";
+import { finalFeedbackToSave } from "@/lib/questionFeedback";
 
 export async function GET(
     _request: NextRequest,
@@ -73,12 +74,14 @@ export async function PATCH(
             finalTotalScore: number;
             finalGrade: number;
             finalGeneralFeedback: string;
-            criteriaScores?: { gradingDetailId: string; finalScore: number }[];
+            // finalFeedback (13-dic-2026): comentario de la pregunta editado en la
+            // consola. Si no viene, el comentario guardado no cambia.
+            criteriaScores?: { gradingDetailId: string; finalScore: number; finalFeedback?: string | null }[];
         };
 
         const submission = await prisma.submission.findUnique({
             where: { id },
-            include: { grading: true },
+            include: { grading: { include: { gradingDetails: { select: { id: true, aiFeedback: true } } } } },
         });
 
         if (!submission) {
@@ -117,13 +120,20 @@ export async function PATCH(
                 });
             }
 
-            // Legado: solo aplica a entregas calificadas por criterio antes de
-            // la corrección holística (ver [[sa-grading-logic]]).
-            if (body.criteriaScores?.length) {
+            // Puntaje y comentario por pregunta. Solo se tocan las preguntas de
+            // esta entrega: un id de otra corrección se ignora.
+            if (body.criteriaScores?.length && submission.grading) {
+                const details = new Map(submission.grading.gradingDetails.map((d) => [d.id, d]));
                 for (const cs of body.criteriaScores) {
+                    const detail = details.get(cs.gradingDetailId);
+                    if (!detail) continue;
+                    const finalFeedback = finalFeedbackToSave(cs.finalFeedback, detail.aiFeedback);
                     await tx.gradingDetail.update({
-                        where: { id: cs.gradingDetailId },
-                        data: { finalScore: cs.finalScore },
+                        where: { id: detail.id },
+                        data: {
+                            finalScore: cs.finalScore,
+                            ...(finalFeedback !== undefined ? { finalFeedback } : {}),
+                        },
                     });
                 }
             }

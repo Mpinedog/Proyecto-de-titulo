@@ -5,6 +5,7 @@ import { ArrowLeft, CheckCircle, AlertCircle, Download, FileText } from "lucide-
 import { prisma } from "@/lib/prisma";
 import { getSession } from "@/lib/auth";
 import { Card } from "@/components/common";
+import { effectiveFeedback } from "@/lib/questionFeedback";
 
 function noteColor(grade: number) {
     if (grade >= 5) return "text-success";
@@ -165,7 +166,7 @@ export default async function StudentFeedbackPage({ params }: { params: Promise<
                                     <div className="progress mb-2" style={{ height: 6 }}>
                                         <div className={`progress-bar ${pct >= 0.5 ? "bg-success" : "bg-danger"}`} style={{ width: `${Math.round(pct * 100)}%` }} role="progressbar" aria-valuenow={Math.round(pct * 100)} aria-valuemin={0} aria-valuemax={100} />
                                     </div>
-                                    <p className="text-secondary small mb-0">{detail.aiFeedback}</p>
+                                    <p className="text-secondary small mb-0">{effectiveFeedback(detail)}</p>
                                 </div>
                             );
                         })}
